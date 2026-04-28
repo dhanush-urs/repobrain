@@ -53,8 +53,11 @@ class Settings(BaseSettings):
     GEMINI_EMBEDDING_MODEL: str = "models/text-embedding-004"
 
     model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
+        # Do NOT load a physical .env file inside the container.
+        # Docker Compose injects all vars via env_file: at the process level,
+        # so pydantic-settings reads them from os.environ directly.
+        # This avoids brittle file bind-mount issues on macOS Docker Desktop.
+        env_file=None,
         case_sensitive=True,
         extra="ignore",
     )

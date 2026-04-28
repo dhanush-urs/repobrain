@@ -27,7 +27,6 @@ services:
       - "8000:8000"
     volumes:
       - ../../apps/api:/app
-      - ../../.env:/app/.env
       - ../../data:/app/data
     env_file:
       - ../../.env
@@ -55,7 +54,6 @@ services:
     command: celery -A app.workers.celery_app.celery_app worker --loglevel=info
     volumes:
       - ../../apps/api:/app
-      - ../../.env:/app/.env
       - ../../data:/app/data
     env_file:
       - ../../.env

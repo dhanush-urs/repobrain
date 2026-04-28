@@ -274,12 +274,30 @@ def _build_cluster_graph(
         cluster_degree[tc] += agg["count"]
 
     # Select top clusters by degree + file count
+    # Prioritize connected clusters over isolated single-file leaf nodes.
+    # Strategy: always include all connected clusters first, then fill remaining
+    # budget with the largest isolated clusters (by file count).
     all_cluster_ids = list(cluster_files.keys())
-    if len(all_cluster_ids) > max_nodes:
-        all_cluster_ids = sorted(
-            all_cluster_ids,
-            key=lambda c: -(cluster_degree.get(c, 0) + len(cluster_files[c]))
-        )[:max_nodes]
+    connected_clusters = [c for c in all_cluster_ids if cluster_degree.get(c, 0) > 0]
+    isolated_clusters = [c for c in all_cluster_ids if cluster_degree.get(c, 0) == 0]
+
+    # Sort connected by degree desc, isolated by file count desc
+    connected_clusters.sort(key=lambda c: -cluster_degree.get(c, 0))
+    isolated_clusters.sort(key=lambda c: -len(cluster_files[c]))
+
+    # When isolated clusters dominate (>3x connected), cap isolated to avoid
+    # a graph that looks like "4 connected + 47 disconnected boxes".
+    # Show at most 2x the number of connected clusters as isolated ones,
+    # with a minimum of 5 isolated clusters always shown.
+    if connected_clusters:
+        max_isolated = max(5, len(connected_clusters) * 2)
+    else:
+        max_isolated = max_nodes  # no connected clusters — show all
+
+    # Apply max_nodes cap
+    budget_connected = min(len(connected_clusters), max_nodes)
+    budget_isolated = min(len(isolated_clusters), min(max_isolated, max_nodes - budget_connected))
+    all_cluster_ids = connected_clusters[:budget_connected] + isolated_clusters[:budget_isolated]
     cluster_set = set(all_cluster_ids)
 
     # Build nodes

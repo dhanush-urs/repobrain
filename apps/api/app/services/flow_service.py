@@ -655,6 +655,16 @@ def _score_entrypoint(fi: dict, outgoing_count: int, incoming_count: int = 0) ->
     if role in _NON_ENTRYPOINT_ROLES:
         return 0.0
 
+    # Penalize files in playground / example / demo / fixture directories
+    # These are sample files, not real application entrypoints
+    _EXAMPLE_DIR_PENALTY = {
+        "playground", "examples", "example", "demo", "demos",
+        "samples", "sample", "fixtures", "fixture", "stubs",
+        "e2e", "integration", "benchmarks", "benchmark",
+    }
+    if any(p in _EXAMPLE_DIR_PENALTY for p in parts[:-1]):
+        return 0.0
+
     score = 0.0
 
     # 1. Stem match
@@ -845,6 +855,32 @@ def _flow_primary(topo: RepoTopology, hint: str, depth: int) -> dict:
 
     if not downstream:
         downstream = [selected_fi]
+
+    # If the selected entrypoint yields only itself (no downstream), try the
+    # highest-outgoing-degree non-test source file as a better starting point.
+    # This handles cases where the detected entrypoint is isolated (e.g. a
+    # playground file with no edges in the topology).
+    if len(downstream) == 1 and downstream[0]["id"] == selected_fi["id"]:
+        all_source = [
+            fi for fi in topo.all_files()
+            if not fi.get("is_test") and not fi.get("is_generated") and not fi.get("is_vendor")
+            and len(topo.outgoing(fi["id"])) > 0
+        ]
+        if all_source:
+            # Pick the file with the most outgoing edges that isn't the same as selected
+            best_alt = max(all_source, key=lambda fi: len(topo.outgoing(fi["id"])))
+            if best_alt["id"] != selected_fi["id"]:
+                alt_downstream = _bfs_downstream(
+                    topo, best_alt["id"],
+                    max_depth=min(depth + 1, 6),
+                    max_nodes=12,
+                    exclude_roles={"test"},
+                )
+                if len(alt_downstream) > 1:
+                    downstream = alt_downstream
+                    # Update selected to the better entrypoint
+                    selected_fi = best_alt
+                    selected_conf = min(selected_conf, 0.55)  # lower confidence — fallback
 
     # Deduplicate and ensure entrypoint is first
     seen: set[str] = set()

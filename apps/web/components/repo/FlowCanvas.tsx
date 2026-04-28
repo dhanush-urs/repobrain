@@ -119,17 +119,22 @@ function layoutNodesLayered(nodes: FlowNode[], W: number, H: number): LayoutNode
     : nodes.map(n => [n]);  // sequential fallback
 
   const numLayers = effectiveLayers.length;
-  const layerW = W / (numLayers + 1);
+
+  // Generous horizontal spacing — at least 160px per layer
+  const layerSpacing = Math.max(160, W / (numLayers + 1));
 
   const result: LayoutNode[] = [];
   effectiveLayers.forEach((layer, layerIdx) => {
-    const x = layerW * (layerIdx + 1);
-    const layerH = H / (layer.length + 1);
+    const x = layerSpacing * (layerIdx + 1);
+    // Generous vertical spacing — at least 90px between nodes
+    const nodeSpacing = Math.max(90, H / (layer.length + 1));
     layer.forEach((n, nodeIdx) => {
+      const nx = isFinite(x) ? x : W / 2;
+      const ny = nodeSpacing * (nodeIdx + 1);
       result.push({
         ...n,
-        x,
-        y: layerH * (nodeIdx + 1),
+        x: isFinite(nx) ? nx : W / 2,
+        y: isFinite(ny) ? ny : H / 2,
       });
     });
   });
@@ -163,7 +168,7 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
   const panStart = useRef({ x: 0, y: 0, tx: 0, ty: 0 });
   const reqSeq = useRef(0);
 
-  const W = 820, H = 480;
+  const W = 820, H = 520;
 
   const runFlow = useCallback(async (m: FlowMode, q: string) => {
     // primary mode runs with empty query (auto-detect)
@@ -463,8 +468,14 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
                     onClick={() => setSelectedNode(null)}
                   >
                     <defs>
-                      <marker id="flow-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-                        <path d="M0,0 L0,8 L8,4 z" fill="rgba(99,102,241,0.7)" />
+                      <marker id="flow-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+                        <path d="M0,0 L0,10 L10,5 z" fill="rgba(99,102,241,0.9)" />
+                      </marker>
+                      <marker id="flow-arrow-response" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+                        <path d="M0,0 L0,10 L10,5 z" fill="rgba(6,182,212,0.9)" />
+                      </marker>
+                      <marker id="flow-arrow-semantic" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+                        <path d="M0,0 L0,10 L10,5 z" fill="rgba(139,92,246,0.9)" />
                       </marker>
                     </defs>
 
@@ -474,6 +485,8 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
                         const s = nodeMap.get(edge.source);
                         const t = nodeMap.get(edge.target);
                         if (!s || !t) return null;
+                        // Guard against invalid positions
+                        if (!isFinite(s.x) || !isFinite(s.y) || !isFinite(t.x) || !isFinite(t.y)) return null;
                         const dx = t.x - s.x, dy = t.y - s.y;
                         const len = Math.sqrt(dx * dx + dy * dy) || 1;
                         // Shorten line to node boundary
@@ -510,15 +523,15 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
                             <line
                               x1={x1} y1={y1} x2={x2} y2={y2}
                               stroke={isResponseEdge ? "#06b6d4" : isSemanticEdge ? "#8b5cf6" : "#6366f1"}
-                              strokeWidth={isSemanticEdge || isResponseEdge ? 2 : 1.5}
-                              strokeOpacity={isResponseEdge ? 0.6 : isSemanticEdge ? 0.7 : 0.5}
+                              strokeWidth={isSemanticEdge || isResponseEdge ? 2.5 : 2}
+                              strokeOpacity={isResponseEdge ? 0.75 : isSemanticEdge ? 0.8 : 0.65}
                               strokeDasharray={isResponseEdge ? "5 3" : undefined}
-                              markerEnd="url(#flow-arrow)"
+                              markerEnd={isResponseEdge ? "url(#flow-arrow-response)" : isSemanticEdge ? "url(#flow-arrow-semantic)" : "url(#flow-arrow)"}
                             />
                             <text
                               x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 8}
                               textAnchor="middle" fontSize={8}
-                              fill={isSemanticEdge ? "rgba(139,92,246,0.7)" : "rgba(148,163,184,0.5)"}
+                              fill={isSemanticEdge ? "rgba(139,92,246,0.8)" : isResponseEdge ? "rgba(6,182,212,0.7)" : "rgba(148,163,184,0.55)"}
                               style={{ pointerEvents: "none" }}
                             >
                               {edgeLabel}

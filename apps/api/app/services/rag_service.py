@@ -3022,8 +3022,30 @@ class RAGService:
                 ext = "." + parts[-1].rsplit(".", 1)[-1] if "." in parts[-1] else ""
                 basename = parts[-1]
 
-                # Entrypoints
-                if stem in _EP_STEMS and len(parts) <= 3:
+                # Skip noise files that should never be classified as entrypoints/services/models
+                _NOISE_STEMS = {
+                    "format", "prestart", "lint", "prettier", "eslint", "jest",
+                    "babel", "webpack", "rollup", "vite", "postcss", "tailwind",
+                }
+                _NOISE_EXTS = {".sh", ".yml", ".yaml", ".css", ".scss", ".less",
+                               ".png", ".jpg", ".jpeg", ".svg", ".ico", ".gif",
+                               ".woff", ".woff2", ".ttf", ".eot", ".map"}
+                _NOISE_PATH_PARTS = {
+                    "migration", "alembic", "versions", ".github", "workflows",
+                    "node_modules", "dist", "build", "__pycache__", ".pytest_cache",
+                    "coverage", "htmlcov", ".venv", "venv", "env",
+                }
+                is_noise = (
+                    stem in _NOISE_STEMS
+                    or ext in _NOISE_EXTS
+                    or any(n in parts for n in _NOISE_PATH_PARTS)
+                    or any(n in p for n in ("alembic/versions/", ".github/workflows/", "node_modules/"))
+                )
+                if is_noise:
+                    continue
+
+                # Entrypoints — only real app bootstrap files
+                if stem in _EP_STEMS and len(parts) <= 4 and ext in (".py", ".js", ".ts", ".go", ".java", ".rb", ".php", ""):
                     result["entrypoints"].append(path)
                     result["key_files"].append(path)
 
@@ -3037,8 +3059,8 @@ class RAGService:
                     result["services"].append(path)
                     result["key_files"].append(path)
 
-                # Models / schemas
-                elif any(kw in p for kw in _MODEL_KWORDS):
+                # Models / schemas — only real source files
+                elif any(kw in p for kw in _MODEL_KWORDS) and ext in (".py", ".ts", ".js", ".java", ".go", ".rb"):
                     result["models"].append(path)
                     result["key_files"].append(path)
 
@@ -3264,6 +3286,11 @@ class RAGService:
             _score("full-stack web app", 1.0, bool(fetch_targets) and has_routes, "frontend fetches backend routes")
             _score("full-stack web app", 0.5, _any_in(import_blob, ("next", "nuxt", "remix", "sveltekit")), "full-stack framework import")
 
+            # ── Penalize frontend_app when backend is clearly present ─────────
+            # Prevents misclassifying full-stack repos as "frontend app"
+            if has_backend and has_routes:
+                scores["frontend app"] = scores.get("frontend app", 0.0) - 2.0
+
             # --- Select top categories ---
             sorted_cats = sorted(
                 [(cat, sc) for cat, sc in scores.items() if sc > 0],
@@ -3296,13 +3323,29 @@ class RAGService:
                     "generic_codebase": "software project",
                 }
 
+                # If top archetype is frontend_app but backend signals are strong,
+                # prefer full-stack or backend classification
+                arch_names = [a.get("name") for a in result["repo_archetypes"][:3]]
+                arch_scores = {a.get("name"): a.get("score", 0) for a in result["repo_archetypes"][:3]}
+
+                if arch_name == "frontend_app" and "backend_api" in arch_names:
+                    # Both frontend and backend detected — classify as full-stack
+                    backend_score = arch_scores.get("backend_api", 0)
+                    frontend_score = arch_scores.get("frontend_app", 0)
+                    if backend_score >= frontend_score * 0.8:  # backend is close in score
+                        arch_name = "fullstack_web"
+                elif arch_name == "frontend_app" and has_routes:
+                    # Has HTTP routes — likely full-stack or backend, not pure frontend
+                    arch_name = "fullstack_web"
+
                 # Use archetype as primary purpose, enhanced by multi-signal analysis
                 archetype_purpose = archetype_purposes.get(arch_name, arch_name.replace("_", " "))
                 
                 # Enhance with top scoring categories from multi-signal analysis
                 if top_cats and top_cats[0][1] >= 2.0:  # Strong signal evidence
                     signal_purpose = top_cats[0][0]
-                    if signal_purpose != archetype_purpose:
+                    # Only add parenthetical if it adds meaningful new info
+                    if signal_purpose.lower() not in archetype_purpose.lower():
                         result["repo_purpose_guess"] = f"{archetype_purpose} ({signal_purpose})"
                     else:
                         result["repo_purpose_guess"] = archetype_purpose
@@ -3992,14 +4035,8 @@ class RAGService:
             sections: list[str] = []
 
             # ── Pre-computed intelligence (highest priority) ──────────────────
-            intel_item = next(
-                (c for c in context_pack if c.get("match_type") == "repo_intelligence"),
-                None,
-            )
-            if intel_item:
-                intel_text = (intel_item.get("snippet") or "").strip()
-                if intel_text:
-                    sections.append(f"REPO INTELLIGENCE:\n{intel_text[:1500]}")
+            # Skip this section — it duplicates the REPOSITORY SUMMARY we build below
+            # and often contains raw/noisy content
 
             # ── README: extract first meaningful paragraph ────────────────────
             readme_item = next(
@@ -4008,17 +4045,26 @@ class RAGService:
             )
             if readme_item:
                 readme_text = (readme_item.get("snippet") or "").strip()
-                # Extract first non-header, non-badge paragraph
+                # Extract first non-header, non-badge, non-HTML paragraph
                 paragraphs = [
                     p.strip() for p in _re_ov.split(r"\n{2,}", readme_text)
                     if p.strip()
                     and not p.strip().startswith("#")
                     and not p.strip().startswith("[![")
+                    and not p.strip().startswith("<")
                     and not p.strip().startswith("---")
+                    and not p.strip().startswith("![")
+                    and not p.strip().startswith("[!")
                     and len(p.strip()) > 40
+                    # Skip paragraphs that are mostly badges/links
+                    and p.strip().count("](") < 3
                 ]
                 if paragraphs:
-                    sections.append(f"README DESCRIPTION:\n{paragraphs[0][:600]}")
+                    # Take the first paragraph that looks like prose (not a list of links)
+                    for para in paragraphs[:3]:
+                        if len(para) > 60 and para.count("http") < 3:
+                            sections.append(f"README DESCRIPTION:\n{para[:500]}")
+                            break
 
             # ── Framework / stack detection from config files ─────────────────
             # Detect framework from dependency manifests
@@ -4075,24 +4121,31 @@ class RAGService:
             if stack_parts:
                 sections.append("\n".join(stack_parts))
 
-            # ── Entrypoint: extract top-level structure ───────────────────────
+            # ── Entrypoint: show file path + key framework lines only ────────
             entry_item = next(
                 (c for c in context_pack if c.get("match_type") == "entrypoint"),
                 None,
             )
             if entry_item:
+                entry_fp = entry_item.get("file_path") or ""
                 entry_text = (entry_item.get("snippet") or "").strip()
-                # Extract meaningful lines: imports, app creation, route registration
+                # Extract only framework-relevant lines (imports, app creation, route registration)
+                # Skip raw code dumps
                 entry_lines = [
                     l.strip() for l in entry_text.splitlines()
                     if l.strip()
                     and not l.strip().startswith("#")
                     and not l.strip().startswith("//")
                     and len(l.strip()) > 5
-                ][:20]
+                    and any(kw in l for kw in (
+                        "import ", "from ", "app = ", "app=", "FastAPI", "Flask", "Express",
+                        "router", "include_router", "app.add_middleware", "app.mount",
+                        "createApp", "createServer", "new App",
+                    ))
+                ][:8]
                 if entry_lines:
                     sections.append(
-                        f"ENTRYPOINT ({entry_item.get('file_path')}):\n"
+                        f"ENTRYPOINT ({entry_fp}):\n"
                         + "\n".join(entry_lines)
                     )
 
@@ -4153,23 +4206,66 @@ class RAGService:
                 return ""
 
             # ── Inject repo-wide code analysis as top section ─────────────────
-            # This ensures purpose is inferred from code, not just README
+            # This ensures purpose is inferred from code, not just README.
+            # Produces a clean, demo-friendly structured summary instead of raw dumps.
             try:
                 repo_ctx = self._build_repo_understanding_context(repository_id)
                 if repo_ctx.get("repo_purpose_guess") and repo_ctx["repo_purpose_guess"] != "unknown — insufficient indexed code signals":
-                    code_analysis_lines: list[str] = [f"CODE-INFERRED PURPOSE: {repo_ctx['repo_purpose_guess']}"]
-                    if repo_ctx.get("entrypoints"):
-                        code_analysis_lines.append(f"ENTRYPOINTS: {', '.join(repo_ctx['entrypoints'][:3])}")
-                    if repo_ctx.get("services"):
-                        code_analysis_lines.append(f"SERVICE MODULES: {', '.join(s.split('/')[-1] for s in repo_ctx['services'][:4])}")
-                    if repo_ctx.get("models"):
-                        code_analysis_lines.append(f"MODELS/SCHEMAS: {', '.join(m.split('/')[-1] for m in repo_ctx['models'][:3])}")
+                    code_analysis_lines: list[str] = []
+
+                    # Purpose — clean single line
+                    purpose = repo_ctx["repo_purpose_guess"]
+                    confidence = repo_ctx.get("confidence", "low")
+                    code_analysis_lines.append(f"PURPOSE: {purpose} (confidence: {confidence})")
+
+                    # Entrypoints — filter out noise (migrations, CI, CSS, test files)
+                    _NOISE_PATTERNS = (
+                        "migration", "alembic", "test", ".yml", ".yaml", ".css",
+                        ".png", ".jpg", ".svg", ".ico", "node_modules", "dist/", "build/",
+                        "__pycache__", ".pyc", "format.sh", "prestart.sh",
+                    )
+                    clean_entrypoints = [
+                        ep for ep in (repo_ctx.get("entrypoints") or [])
+                        if not any(n in ep.lower() for n in _NOISE_PATTERNS)
+                    ]
+                    if clean_entrypoints:
+                        code_analysis_lines.append(f"ENTRYPOINTS: {', '.join(clean_entrypoints[:3])}")
+
+                    # Services — filter noise
+                    clean_services = [
+                        s.split("/")[-1] for s in (repo_ctx.get("services") or [])
+                        if not any(n in s.lower() for n in _NOISE_PATTERNS)
+                    ]
+                    if clean_services:
+                        code_analysis_lines.append(f"CORE MODULES: {', '.join(clean_services[:4])}")
+
+                    # Models — filter noise (skip migration files, shell scripts)
+                    clean_models = [
+                        m.split("/")[-1] for m in (repo_ctx.get("models") or [])
+                        if not any(n in m.lower() for n in _NOISE_PATTERNS)
+                        and m.split("/")[-1].endswith((".py", ".ts", ".js", ".java", ".go"))
+                    ]
+                    if clean_models:
+                        code_analysis_lines.append(f"DATA MODELS: {', '.join(clean_models[:3])}")
+
+                    # Integrations
                     if repo_ctx.get("integrations"):
-                        code_analysis_lines.append(f"INTEGRATIONS: {', '.join(repo_ctx['integrations'][:4])}")
-                    if repo_ctx.get("request_flow"):
-                        code_analysis_lines.append(f"REQUEST FLOW: {' → '.join(str(f).split('/')[-1] for f in repo_ctx['request_flow'][:4])}")
-                    code_analysis_lines.append(f"ANALYSIS CONFIDENCE: {repo_ctx.get('confidence', 'low').upper()}")
-                    sections.insert(0, "CODE ANALYSIS:\n" + "\n".join(code_analysis_lines))
+                        # Strip file paths from integration labels, keep just the service name
+                        clean_integrations = [
+                            i.split("(")[0].strip() for i in repo_ctx["integrations"][:4]
+                        ]
+                        code_analysis_lines.append(f"INTEGRATIONS: {', '.join(clean_integrations)}")
+
+                    # Request flow — only if meaningful (>1 hop)
+                    if repo_ctx.get("request_flow") and len(repo_ctx["request_flow"]) >= 2:
+                        flow_names = [str(f).split("/")[-1] for f in repo_ctx["request_flow"][:4]]
+                        # Filter noise from flow
+                        flow_names = [f for f in flow_names if not any(n in f.lower() for n in _NOISE_PATTERNS)]
+                        if len(flow_names) >= 2:
+                            code_analysis_lines.append(f"REQUEST FLOW: {' → '.join(flow_names)}")
+
+                    if code_analysis_lines:
+                        sections.insert(0, "REPOSITORY SUMMARY:\n" + "\n".join(code_analysis_lines))
             except Exception:
                 pass  # never fail overview synthesis
 

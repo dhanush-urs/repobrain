@@ -107,7 +107,7 @@ function runLayout(nodes: SimNode[], edges: SimEdge[], W: number, H: number, ite
         const dx = a.x - b.x, dy = a.y - b.y;
         const d2 = dx * dx + dy * dy + 1;
         const d = Math.sqrt(d2);
-        const rep = 3200 / d2 * alpha;
+        const rep = 4800 / d2 * alpha;  // stronger repulsion for better spacing
         const fx = dx / d * rep, fy = dy / d * rep;
         a.vx += fx; a.vy += fy;
         b.vx -= fx; b.vy -= fy;
@@ -120,8 +120,8 @@ function runLayout(nodes: SimNode[], edges: SimEdge[], W: number, H: number, ite
       if (!s || !t) continue;
       const dx = t.x - s.x, dy = t.y - s.y;
       const d = Math.sqrt(dx * dx + dy * dy) + 0.01;
-      const ideal = 130 + Math.min(e.weight, 8) * 8;
-      const f = (d - ideal) * 0.035 * alpha;
+      const ideal = 160 + Math.min(e.weight, 8) * 10;  // more ideal distance
+      const f = (d - ideal) * 0.03 * alpha;
       const fx = dx / d * f, fy = dy / d * f;
       s.vx += fx; s.vy += fy;
       t.vx -= fx; t.vy -= fy;
@@ -136,8 +136,13 @@ function runLayout(nodes: SimNode[], edges: SimEdge[], W: number, H: number, ite
     // Integrate
     for (const n of nodes) {
       n.vx *= 0.84; n.vy *= 0.84;
+      // Guard against NaN/Infinity from degenerate positions
+      if (!isFinite(n.vx)) n.vx = 0;
+      if (!isFinite(n.vy)) n.vy = 0;
       n.x = Math.max(40, Math.min(W - 40, n.x + n.vx));
       n.y = Math.max(40, Math.min(H - 40, n.y + n.vy));
+      if (!isFinite(n.x)) n.x = W / 2;
+      if (!isFinite(n.y)) n.y = H / 2;
     }
   }
   return nodes;
@@ -227,10 +232,18 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
     const nodes = initLayout(graphData.nodes, W, H);
     const edges: SimEdge[] = graphData.edges.map(e => ({ ...e }));
     setTimeout(() => {
-      const laid = runLayout(nodes, edges, W, H, 240);
-      const nm = new Map(laid.map(n => [n.id, n]));
-      setSimNodes(laid);
-      setSimEdges(edges.map(e => ({ ...e, sourceNode: nm.get(e.source), targetNode: nm.get(e.target) })));
+      try {
+        const laid = runLayout(nodes, edges, W, H, 240);
+        const nm = new Map(laid.map(n => [n.id, n]));
+        setSimNodes(laid);
+        setSimEdges(edges.map(e => ({ ...e, sourceNode: nm.get(e.source), targetNode: nm.get(e.target) })));
+      } catch (err) {
+        // Layout failed — use initial positions as fallback so page never goes blank
+        console.error("[KnowledgeGraph] Layout computation failed, using fallback positions:", err);
+        const nm = new Map(nodes.map(n => [n.id, n]));
+        setSimNodes(nodes);
+        setSimEdges(edges.map(e => ({ ...e, sourceNode: nm.get(e.source), targetNode: nm.get(e.target) })));
+      }
       setLayoutDone(true);
     }, 0);
   }, [graphData]);
@@ -433,7 +446,10 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
         )}
         {graphData.graph_stats?.sparse && graphData.nodes.length > 0 && (
           <span className="inline-flex items-center gap-1 rounded-full border border-slate-600/30 bg-slate-600/5 px-2.5 py-1 text-[10px] text-slate-500">
-            <Info className="h-3 w-3" /> sparse graph — re-index to improve
+            <Info className="h-3 w-3" />
+            {graphData.total_inferred_edges && graphData.total_inferred_edges > 0
+              ? "inferred relationships shown"
+              : "sparse graph — re-index to improve"}
           </span>
         )}
         {view === "impact" && changedInput && (
@@ -526,11 +542,14 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
               onClick={() => setSelectedNode(null)}
             >
               <defs>
-                <marker id="kg-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-                  <path d="M0,0 L0,6 L6,3 z" fill="rgba(99,102,241,0.5)" />
+                <marker id="kg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                  <path d="M0,0 L0,8 L8,4 z" fill="rgba(99,102,241,0.75)" />
                 </marker>
-                <marker id="kg-arrow-inferred" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-                  <path d="M0,0 L0,6 L6,3 z" fill="rgba(99,102,241,0.25)" />
+                <marker id="kg-arrow-inferred" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                  <path d="M0,0 L0,8 L8,4 z" fill="rgba(99,102,241,0.4)" />
+                </marker>
+                <marker id="kg-arrow-hot" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                  <path d="M0,0 L0,8 L8,4 z" fill="rgba(99,102,241,0.95)" />
                 </marker>
               </defs>
 
@@ -540,6 +559,8 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
                   const s = edge.sourceNode, t = edge.targetNode;
                   if (!s || !t) return null;
                   if (!isVisible(s) || !isVisible(t)) return null;
+                  // Guard against invalid positions
+                  if (!isFinite(s.x) || !isFinite(s.y) || !isFinite(t.x) || !isFinite(t.y)) return null;
                   const isHot = hoveredNode === s.id || hoveredNode === t.id
                     || selectedNode?.id === s.id || selectedNode?.id === t.id;
                   const isInferred = edge.meta?.is_inferred === true
@@ -554,11 +575,11 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
                       x1={s.x + nx} y1={s.y + ny}
                       x2={t.x + nx} y2={t.y + ny}
                       stroke={isInferred ? "#818cf8" : "#6366f1"}
-                      strokeWidth={isHot ? 1.8 : Math.min(1 + (edge.weight || 1) * 0.2, 3)}
-                      strokeOpacity={isHot ? (isInferred ? 0.5 : 0.7) : (isInferred ? 0.1 : 0.15)}
+                      strokeWidth={isHot ? 2.5 : Math.min(1 + (edge.weight || 1) * 0.2, 3)}
+                      strokeOpacity={isHot ? (isInferred ? 0.65 : 0.9) : (isInferred ? 0.15 : 0.22)}
                       strokeDasharray={isInferred ? "4 3" : undefined}
-                      markerEnd={isInferred ? "url(#kg-arrow-inferred)" : "url(#kg-arrow)"}
-                      style={{ transition: "stroke-opacity 0.12s" }}
+                      markerEnd={isHot ? "url(#kg-arrow-hot)" : isInferred ? "url(#kg-arrow-inferred)" : "url(#kg-arrow)"}
+                      style={{ transition: "stroke-opacity 0.12s, stroke-width 0.12s" }}
                     />
                   );
                 })}
