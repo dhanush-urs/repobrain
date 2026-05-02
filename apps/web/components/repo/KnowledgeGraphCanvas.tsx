@@ -195,6 +195,8 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
 
   // Edge family filter: "all" | "semantic" | "structural" | "symbol" | "api"
   const [edgeFilter, setEdgeFilter] = useState<"all" | "semantic" | "structural" | "symbol" | "api">("all");
+  // Graph type filter: "all" | "compile" | "runtime"
+  const [graphType, setGraphType] = useState<"all" | "compile" | "runtime">("all");
   // Hide low-signal nodes toggle
   const [hideLowSignal, setHideLowSignal] = useState(false);
 
@@ -324,11 +326,12 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
   }, [simNodes]);
 
   // ── Load ──────────────────────────────────────────────────────────────────
-  const loadGraph = useCallback(async (v: ViewMode, ch?: string) => {
+  const loadGraph = useCallback(async (v: ViewMode, ch?: string, gt?: "all" | "compile" | "runtime") => {
     setLoading(true); setError(null); setSelectedNode(null);
     try {
       const data = await getKnowledgeGraph(repoId, {
         view: v, changed: ch || undefined, max_nodes: 80,
+        graph_type: gt || graphType,
       });
       setGraphData(data);
       setView(v);
@@ -337,11 +340,16 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
     } finally {
       setLoading(false);
     }
-  }, [repoId]);
+  }, [repoId, graphType]);
 
   const switchView = useCallback((v: ViewMode) => {
     loadGraph(v, v === "impact" ? changedInput : undefined);
   }, [loadGraph, changedInput]);
+
+  const switchGraphType = useCallback((gt: "all" | "compile" | "runtime") => {
+    setGraphType(gt);
+    loadGraph(view, view === "impact" ? changedInput : undefined, gt);
+  }, [loadGraph, view, changedInput]);
 
   // ── Empty state ───────────────────────────────────────────────────────────
   const isEmpty = graphData.nodes.length === 0;
@@ -459,9 +467,36 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
         )}
       </div>
 
-      {/* Edge family filters + low-signal toggle — compact, non-intrusive */}
+      {/* Graph type toggle (Compile / Runtime / All) + Edge family filters */}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[10px] text-slate-600 uppercase tracking-wider font-semibold">Filter Edges:</span>
+        {/* Graph type toggle */}
+        <span className="text-[10px] text-slate-600 uppercase tracking-wider font-semibold">Graph:</span>
+        {(["all", "compile", "runtime"] as const).map(gt => (
+          <button
+            key={gt}
+            onClick={() => switchGraphType(gt)}
+            className={cn(
+              "h-6 px-2.5 rounded-md text-[10px] font-semibold transition-colors border",
+              graphType === gt
+                ? gt === "compile"
+                  ? "bg-blue-500/20 border-blue-500/30 text-blue-400"
+                  : gt === "runtime"
+                  ? "bg-orange-500/20 border-orange-500/30 text-orange-400"
+                  : "bg-indigo-500/20 border-indigo-500/30 text-indigo-400"
+                : "border-white/5 text-slate-600 hover:text-slate-400 hover:bg-white/5"
+            )}
+            title={
+              gt === "compile" ? "Import/dependency relationships only"
+              : gt === "runtime" ? "Method calls, events, and semantic relationships"
+              : "All relationships"
+            }
+          >
+            {gt === "compile" ? "Compile-Time" : gt === "runtime" ? "Runtime" : "All"}
+          </button>
+        ))}
+
+        <span className="text-slate-800 mx-1">·</span>
+        <span className="text-[10px] text-slate-600 uppercase tracking-wider font-semibold">Edges:</span>
         {(["all", "semantic", "structural", "symbol", "api"] as const).map(f => (
           <button
             key={f}
@@ -488,6 +523,42 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
         >
           {hideLowSignal ? "Core Graph Only" : "Hide Low Signal"}
         </button>
+      </div>
+
+      {/* Legend strip */}
+      <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-600">
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block w-6 h-px bg-indigo-500/70" />
+          <span>resolved</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block w-6 border-t border-dashed border-indigo-500/40" />
+          <span>inferred</span>
+        </span>
+        {graphType !== "compile" && (
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-6 h-px bg-orange-500/70" />
+            <span>runtime call</span>
+          </span>
+        )}
+        {graphType !== "runtime" && (
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-6 h-px bg-blue-500/70" />
+            <span>import</span>
+          </span>
+        )}
+        {(graphData as any).graph_confidence && (
+          <span className={cn(
+            "ml-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 border text-[10px]",
+            (graphData as any).graph_confidence === "high"
+              ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-400"
+              : (graphData as any).graph_confidence === "medium"
+              ? "border-amber-500/20 bg-amber-500/5 text-amber-400"
+              : "border-slate-600/20 bg-slate-600/5 text-slate-500"
+          )}>
+            {(graphData as any).graph_confidence === "high" ? "High" : (graphData as any).graph_confidence === "medium" ? "Medium" : "Low"} confidence
+          </span>
+        )}
       </div>
 
       <div className="flex gap-4 items-start animate-in fade-in duration-500">
@@ -554,33 +625,55 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
               </defs>
 
               <g transform={`translate(${transform.x},${transform.y}) scale(${transform.scale})`}>
-                {/* Edges — filtered by edge family */}
+                {/* Edges — filtered by edge family, colored by graph layer */}
                 {layoutDone && filteredEdges.map(edge => {
                   const s = edge.sourceNode, t = edge.targetNode;
                   if (!s || !t) return null;
                   if (!isVisible(s) || !isVisible(t)) return null;
-                  // Guard against invalid positions
                   if (!isFinite(s.x) || !isFinite(s.y) || !isFinite(t.x) || !isFinite(t.y)) return null;
                   const isHot = hoveredNode === s.id || hoveredNode === t.id
                     || selectedNode?.id === s.id || selectedNode?.id === t.id;
                   const isInferred = edge.meta?.is_inferred === true
                     || edge.edge_type === "inferred"
                     || edge.edge_type === "inferred_naming";
+                  const graphLayer = (edge as any).graph_layer || "inferred";
+                  const isRuntime = graphLayer === "runtime";
+                  const isCompile = graphLayer === "compile";
+                  // Color by layer: runtime=orange, compile=blue, inferred=indigo
+                  const edgeColor = isRuntime ? "#f97316" : isCompile ? "#6366f1" : "#818cf8";
                   const dx = t.x - s.x, dy = t.y - s.y;
                   const len = Math.sqrt(dx * dx + dy * dy) || 1;
                   const nx = -dy / len * 3, ny = dx / len * 3;
+                  const midX = (s.x + t.x) / 2 + nx;
+                  const midY = (s.y + t.y) / 2 + ny;
+                  const edgeLabel = (edge as any).label || edge.edge_type || "";
                   return (
-                    <line
-                      key={edge.id}
-                      x1={s.x + nx} y1={s.y + ny}
-                      x2={t.x + nx} y2={t.y + ny}
-                      stroke={isInferred ? "#818cf8" : "#6366f1"}
-                      strokeWidth={isHot ? 2.5 : Math.min(1 + (edge.weight || 1) * 0.2, 3)}
-                      strokeOpacity={isHot ? (isInferred ? 0.65 : 0.9) : (isInferred ? 0.15 : 0.22)}
-                      strokeDasharray={isInferred ? "4 3" : undefined}
-                      markerEnd={isHot ? "url(#kg-arrow-hot)" : isInferred ? "url(#kg-arrow-inferred)" : "url(#kg-arrow)"}
-                      style={{ transition: "stroke-opacity 0.12s, stroke-width 0.12s" }}
-                    />
+                    <g key={edge.id}>
+                      <line
+                        x1={s.x + nx} y1={s.y + ny}
+                        x2={t.x + nx} y2={t.y + ny}
+                        stroke={edgeColor}
+                        strokeWidth={isHot ? 2.5 : Math.min(1 + (edge.weight || 1) * 0.2, 3)}
+                        strokeOpacity={isHot ? (isInferred ? 0.65 : 0.9) : (isInferred ? 0.15 : 0.22)}
+                        strokeDasharray={isInferred ? "4 3" : undefined}
+                        markerEnd={isHot ? "url(#kg-arrow-hot)" : isInferred ? "url(#kg-arrow-inferred)" : "url(#kg-arrow)"}
+                        style={{ transition: "stroke-opacity 0.12s, stroke-width 0.12s" }}
+                      />
+                      {/* Edge label — shown on hover */}
+                      {isHot && edgeLabel && (
+                        <text
+                          x={midX} y={midY}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                          fontSize={9}
+                          fill={edgeColor}
+                          fillOpacity={0.9}
+                          style={{ pointerEvents: "none", userSelect: "none" }}
+                        >
+                          {edgeLabel}
+                        </text>
+                      )}
+                    </g>
                   );
                 })}
 

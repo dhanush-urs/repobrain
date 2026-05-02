@@ -10,6 +10,7 @@ from app.db.models.symbol import Symbol
 from app.db.models.repository import Repository
 from app.parsers.javascript_parser import JavaScriptParser
 from app.parsers.python_parser import PythonParser
+from app.parsers.java_parser import JavaParser
 from app.utils.path_utils import normalize_repo_snapshot_path
 from app.services.graph_service import GraphService
 from app.llm.providers import get_chat_provider
@@ -23,6 +24,7 @@ class SemanticService:
         self.parsers = [
             PythonParser(),
             JavaScriptParser(),
+            JavaParser(),
         ]
         self.graph_service = GraphService(db)
 
@@ -45,6 +47,9 @@ class SemanticService:
 
         if language in {"JavaScript", "TypeScript"}:
             return self.parsers[1]
+
+        if language == "Java":
+            return self.parsers[2]
 
         return None
 

@@ -146,13 +146,19 @@ class JavaScriptParser:
                 "target_ref": None,
             })
 
-        # ── Call detection — only for imported names (reduces noise dramatically) ──
-        # Instead of matching every `word(`, only track calls to names we know
-        # were imported. This keeps call edges meaningful and resolvable.
-        if imported_names:
-            # Build a pattern that only matches imported names
-            # Cap at 50 names to avoid regex explosion
-            names_to_track = list(imported_names)[:50]
+        # ── Call detection ────────────────────────────────────────────────────
+        # Track calls to:
+        # 1. Imported names (high confidence — resolvable to a file)
+        # 2. PascalCase names (class instantiations — likely local components/classes)
+        # Cap at 80 names to avoid regex explosion
+        all_trackable_names = set(imported_names)
+        # Add PascalCase symbols defined in this file (they may be called elsewhere)
+        for sym in symbols:
+            if sym["name"] and sym["name"][0].isupper():
+                all_trackable_names.add(sym["name"])
+
+        if all_trackable_names:
+            names_to_track = list(all_trackable_names)[:80]
             call_pattern = re.compile(
                 r"\b(" + "|".join(re.escape(n) for n in names_to_track) + r")\s*\("
             )
@@ -161,10 +167,13 @@ class JavaScriptParser:
                 name = match.group(1)
                 if name not in seen_calls:
                     seen_calls.add(name)
+                    # Determine if this is an imported call or local instantiation
+                    is_imported = name in imported_names
                     dependencies.append({
                         "edge_type": "call",
                         "source_ref": None,
                         "target_ref": name,
+                        "graph_layer": "runtime",
                     })
 
         # Deduplicate import targets for imports_list

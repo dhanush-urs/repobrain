@@ -131,29 +131,15 @@ class RepositoryService:
         )
         return repo
 
-    def list_repositories(self) -> list[RepoResponse]:
+    def list_repositories(self) -> list[Repository]:
         if self.db:
             try:
                 stmt = select(Repository).order_by(Repository.created_at.desc())
-                db_repos = list(self.db.scalars(stmt).all())
-                return [
-                    RepoResponse(
-                        id=r.id,
-                        repo_url=r.repo_url,
-                        name=r.name,
-                        owner=r.full_name.split("/")[0] if "/" in r.full_name else "unknown",
-                        default_branch=r.default_branch,
-                        status=r.status,
-                        primary_language=r.primary_language,
-                        framework=r.detected_frameworks,
-                        created_at=r.created_at,
-                    )
-                    for r in db_repos
-                ]
+                return list(self.db.scalars(stmt).all())
             except Exception:
                 pass
 
-        return _IN_MEMORY_REPOS
+        return []
 
 
 # Module-level exports for backward compatibility

@@ -377,7 +377,7 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
                 {currentPath.nodes.length} nodes · {currentPath.edges.length} edges
               </span>
             )}
-            {/* Confidence */}
+            {/* Confidence — now based on real call-graph coverage */}
             <span className={cn(
               "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold",
               flowData.summary.estimated_confidence >= 0.7
@@ -385,8 +385,27 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
                 : flowData.summary.estimated_confidence >= 0.4
                 ? "border-amber-500/20 bg-amber-500/10 text-amber-400"
                 : "border-slate-500/20 bg-slate-500/10 text-slate-400"
-            )}>
+            )}
+            title={
+              (flowData.summary as any).confidence_basis === "call_graph"
+                ? "Based on real method call relationships"
+                : (flowData.summary as any).confidence_basis === "semantic"
+                ? "Based on semantic relationships (route→service→model)"
+                : (flowData.summary as any).confidence_basis === "import"
+                ? "Based on compile-time imports only — re-index for better accuracy"
+                : "Based on inferred/naming heuristics"
+            }
+            >
               {Math.round(flowData.summary.estimated_confidence * 100)}% confidence
+              {(flowData.summary as any).confidence_basis === "call_graph" && (
+                <span className="ml-1 opacity-70">· call graph</span>
+              )}
+              {(flowData.summary as any).confidence_basis === "import" && (
+                <span className="ml-1 opacity-70">· imports only</span>
+              )}
+              {(flowData.summary as any).confidence_basis === "inferred" && (
+                <span className="ml-1 opacity-70">· inferred</span>
+              )}
             </span>
             {/* Notes */}
             {flowData.summary.notes.length > 0 && (
@@ -495,38 +514,56 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
                         const y1 = s.y + (dy / len) * nr;
                         const x2 = t.x - (dx / len) * (nr + 4);
                         const y2 = t.y - (dy / len) * (nr + 4);
-                        // Semantic edge label
+                        // Semantic edge label — comprehensive mapping
                         const _EDGE_LABELS: Record<string, string> = {
+                          // Runtime
+                          call: "calls",
+                          event_trigger: "event-trigger",
+                          event_handler: "handles event",
+                          gui_navigation: "navigates to",
+                          gui_action: "triggers",
+                          gui_db_access: "accesses DB",
+                          // Semantic
                           route_to_service: "calls service",
                           service_to_model: "uses model",
-                          uses_symbol: "uses symbol",
+                          uses_symbol: "uses",
                           inferred_api: "calls API",
+                          component_tree: "renders",
+                          router_page: "routes to",
+                          // Compile-time
+                          import: "imports",
+                          from_import: "imports",
+                          require: "requires",
+                          export: "exports",
                           html_loads_script: "loads script",
                           html_loads_style: "loads style",
+                          // Data
                           service_reads_data: "reads data",
                           service_reads_config: "reads config",
                           route_reads_data: "reads data",
                           route_reads_config: "reads config",
+                          // Response
                           service_returns_to_route: "returns data",
                           route_responds_to_frontend: "responds",
+                          // Generic
                           calls: "calls",
                           depends_on: "depends on",
                           impacts: "impacts",
-                          import: "imports",
-                          from_import: "imports",
                         };
-                        const edgeLabel = _EDGE_LABELS[edge.type] || edge.type;
+                        const edgeLabel = _EDGE_LABELS[edge.type] || edge.type.replace(/_/g, " ");
+                        const isCallEdge = ["call", "event_trigger", "gui_navigation", "gui_action", "route_to_service", "service_to_model", "uses_symbol"].includes(edge.type);
                         const isSemanticEdge = ["route_to_service", "service_to_model", "uses_symbol", "inferred_api", "html_loads_script", "html_loads_style", "service_reads_data", "service_reads_config", "route_reads_data", "route_reads_config"].includes(edge.type);
                         const isResponseEdge = ["service_returns_to_route", "route_responds_to_frontend"].includes(edge.type);
+                        const isEventEdge = ["event_trigger", "event_handler", "gui_action"].includes(edge.type);
                         return (
                           <g key={i}>
                             <line
                               x1={x1} y1={y1} x2={x2} y2={y2}
-                              stroke={isResponseEdge ? "#06b6d4" : isSemanticEdge ? "#8b5cf6" : "#6366f1"}
-                              strokeWidth={isSemanticEdge || isResponseEdge ? 2.5 : 2}
-                              strokeOpacity={isResponseEdge ? 0.75 : isSemanticEdge ? 0.8 : 0.65}
+                              stroke={isEventEdge ? "#f59e0b" : isResponseEdge ? "#06b6d4" : isCallEdge ? "#f97316" : isSemanticEdge ? "#8b5cf6" : "#6366f1"}
+                              strokeWidth={isCallEdge || isSemanticEdge || isResponseEdge ? 2.5 : 2}
+                              strokeOpacity={isResponseEdge ? 0.75 : isCallEdge ? 0.85 : isSemanticEdge ? 0.8 : 0.65}
                               strokeDasharray={isResponseEdge ? "5 3" : undefined}
-                              markerEnd={isResponseEdge ? "url(#flow-arrow-response)" : isSemanticEdge ? "url(#flow-arrow-semantic)" : "url(#flow-arrow)"}
+                              markerEnd={isResponseEdge ? "url(#flow-arrow-response)" : isCallEdge ? "url(#flow-arrow-semantic)" : isSemanticEdge ? "url(#flow-arrow-semantic)" : "url(#flow-arrow)"}
                             />
                             <text
                               x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 8}

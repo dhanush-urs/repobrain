@@ -13,13 +13,17 @@ class RepoResponse(BaseModel):
     repo_url: str
     name: str
     owner: str
-    default_branch: str
+    default_branch: str | None = None
     local_path: str | None = None
     status: str
     primary_language: str | None = None
     framework: str | None = None
     languages_used: list[str] = []
     created_at: datetime
+    # Self-healing metadata
+    failure_type: str | None = None
+    last_error: str | None = None
+    retry_count: int = 0
 
 
 class RepoListResponse(BaseModel):

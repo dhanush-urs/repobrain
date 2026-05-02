@@ -5882,8 +5882,12 @@ class RAGService:
                 continue
             if fp in ("replacement_symbol_found", "replacement_symbol_not_found", "repository_intelligence"):
                 continue
+            file_id = item.get("file_id")
+            # Skip citations with no resolvable file_id — they can't be linked in the UI
+            if not file_id:
+                continue
             citations.append({
-                "file_id": item.get("file_id"),
+                "file_id": file_id,
                 "file_path": fp,
                 "start_line": item.get("start_line"),
                 "end_line": item.get("end_line"),

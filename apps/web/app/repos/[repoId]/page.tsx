@@ -5,9 +5,10 @@ import { RepoActions } from "@/components/repo/RepoActions";
 import { RepoSummaryGrid } from "@/components/repo/RepoSummaryGrid";
 import { getRepository, getKnowledgeGraph, getExecutionFlow } from "@/lib/api";
 import { Button } from "@/components/common/Button";
-import { ArrowRight, ExternalLink, Github, GitBranch, Workflow, Search, MessageSquare, Zap, AlertCircle } from "lucide-react";
+import { ArrowRight, ExternalLink, Github, GitBranch, Workflow, Search, MessageSquare, Zap, AlertCircle, Presentation } from "lucide-react";
 import { notFound } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { getRepoReadiness, isAnalysisReady } from "@/lib/repoReadiness";
 
 type Props = {
   params: Promise<{ repoId: string }>;
@@ -77,6 +78,9 @@ export default async function RepoOverviewPage({ params }: Props) {
     hasConfig && "Config",
   ].filter(Boolean) as string[];
 
+  const readiness = getRepoReadiness(repo.status);
+  const analysisReady = isAnalysisReady(repo.status);
+
   return (
     <div className="space-y-6 pb-12">
       {/* Repo header */}
@@ -98,8 +102,46 @@ export default async function RepoOverviewPage({ params }: Props) {
         </a>
       </div>
 
-      <RepoSubnav repoId={repoId} />
+      <RepoSubnav repoId={repoId} repoStatus={repo.status} />
 
+      {/* Failed / not-ready state banner */}
+      {!analysisReady && (
+        <div className={cn(
+          "rounded-xl border px-5 py-4 space-y-3",
+          readiness === "failed" ? "border-rose-500/30 bg-rose-950/15" :
+          readiness === "in_progress" ? "border-amber-500/30 bg-amber-950/15" :
+          "border-slate-500/20 bg-slate-900/30"
+        )}>
+          <div className="flex items-start gap-3">
+            <AlertCircle size={16} className={cn("shrink-0 mt-0.5",
+              readiness === "failed" ? "text-rose-400" :
+              readiness === "in_progress" ? "text-amber-400" : "text-slate-400"
+            )} />
+            <div className="space-y-1">
+              <p className={cn("text-sm font-semibold",
+                readiness === "failed" ? "text-rose-300" :
+                readiness === "in_progress" ? "text-amber-300" : "text-slate-300"
+              )}>
+                {readiness === "failed"
+                  ? "Indexing failed — analysis features are unavailable until the repository is re-indexed successfully."
+                  : readiness === "in_progress"
+                  ? "Indexing in progress — analysis features will unlock when indexing completes."
+                  : "Repository not ready — index this repository to unlock analysis features."}
+              </p>
+              <p className="text-xs text-slate-500">
+                Affected features: Guided Demo, Ask Repo, Knowledge Graph, Execution Map, Impact, Files, Search
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 pl-7">
+            <Link href={`/repos/${repoId}/refresh-jobs`}>
+              <Button variant="outline" size="sm" className="text-xs h-7">
+                View Refresh Logs
+              </Button>
+            </Link>
+          </div>
+        </div>
+      )}
       {/* Summary stats */}
       <RepoSummaryGrid repo={repo} />
 
@@ -207,6 +249,12 @@ export default async function RepoOverviewPage({ params }: Props) {
                 <Button variant="ghost" size="sm" className="w-full justify-start text-[11px] h-7 px-2 hover:bg-white/5">
                   <MessageSquare size={14} className="mr-2 text-indigo-400" />
                   Ask what this does
+                </Button>
+              </Link>
+              <Link href={`/repos/${repoId}/guided-demo`}>
+                <Button variant="ghost" size="sm" className="w-full justify-start text-[11px] h-7 px-2 hover:bg-white/5">
+                  <Presentation size={14} className="mr-2 text-emerald-400" />
+                  Guided Demo
                 </Button>
               </Link>
               <Link href={`/repos/${repoId}/flows`}>

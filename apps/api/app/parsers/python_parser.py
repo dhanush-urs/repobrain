@@ -112,29 +112,42 @@ class PythonParser:
                     )
 
             elif isinstance(node, ast.Call):
-                # Only emit call edges for names that are likely imported symbols
-                # (not builtins, not local variables). This dramatically reduces noise.
+                # Emit call edges for:
+                # 1. Imported names (high confidence — resolvable to a file)
+                # 2. PascalCase names (class instantiations — likely local classes)
+                # 3. Module.method() calls on imported aliases
                 if isinstance(node.func, ast.Name):
                     name = node.func.id
-                    # Only track calls to names that were imported or look like class instantiation
                     if name in imported_names or (name and name[0].isupper()):
                         dependencies.append(
                             {
                                 "edge_type": "call",
                                 "source_ref": None,
                                 "target_ref": name,
+                                "graph_layer": "runtime",
                             }
                         )
                 elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
                     obj = node.func.value.id
                     method = node.func.attr
-                    # Only track calls on imported module aliases
+                    # Track calls on imported module aliases (e.g. db.session.query)
                     if obj in import_aliases:
                         dependencies.append(
                             {
                                 "edge_type": "call",
                                 "source_ref": obj,
                                 "target_ref": method,
+                                "graph_layer": "runtime",
+                            }
+                        )
+                    # Also track calls on PascalCase objects (likely imported class instances)
+                    elif obj and obj[0].isupper() and obj in imported_names:
+                        dependencies.append(
+                            {
+                                "edge_type": "call",
+                                "source_ref": obj,
+                                "target_ref": method,
+                                "graph_layer": "runtime",
                             }
                         )
 

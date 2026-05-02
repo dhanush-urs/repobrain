@@ -1,8 +1,10 @@
 import { PageHeader } from "@/components/common/PageHeader";
 import { RepoSubnav } from "@/components/layout/RepoSubnav";
-import { getKnowledgeGraph } from "@/lib/api";
+import { RepoNotReady } from "@/components/repo/RepoNotReady";
+import { getKnowledgeGraph, getRepository } from "@/lib/api";
 import { GitBranch } from "lucide-react";
 import { KnowledgeGraphCanvas } from "@/components/repo/KnowledgeGraphCanvas";
+import { getRepoReadiness, isAnalysisReady } from "@/lib/repoReadiness";
 
 type Props = {
   params: Promise<{ repoId: string }>;
@@ -17,20 +19,17 @@ export default async function RepoGraphPage({ params, searchParams }: Props) {
   const view = (sp.view as "clusters" | "files" | "hotspots" | "impact") || "clusters";
   const changed = sp.changed || "";
 
-  const graphData = await getKnowledgeGraph(repoId, {
-    view,
-    changed: changed || undefined,
-    max_nodes: 80,
+  const repo = await getRepository(repoId).catch(() => null);
+  const status = repo?.status ?? "unknown";
+  const readiness = getRepoReadiness(status);
+  const ready = isAnalysisReady(status);
+
+  const graphData = ready ? await getKnowledgeGraph(repoId, {
+    view, changed: changed || undefined, max_nodes: 80,
   }).catch(() => ({
-    view,
-    repo_id: repoId,
-    nodes: [],
-    edges: [],
-    legend: {},
-    total_files: 0,
-    total_resolved_edges: 0,
-    truncated: false,
-  } as import("@/lib/types").KnowledgeGraphData));
+    view, repo_id: repoId, nodes: [], edges: [], legend: {},
+    total_files: 0, total_resolved_edges: 0, truncated: false,
+  } as import("@/lib/types").KnowledgeGraphData)) : null;
 
   return (
     <div className="space-y-6 pb-8">
@@ -40,15 +39,17 @@ export default async function RepoGraphPage({ params, searchParams }: Props) {
         icon={<GitBranch className="h-5 w-5" />}
         className="mb-0"
       />
-
-      <RepoSubnav repoId={repoId} />
-
-      <KnowledgeGraphCanvas
-        repoId={repoId}
-        initialData={graphData}
-        initialView={view}
-        initialChanged={changed}
-      />
+      <RepoSubnav repoId={repoId} repoStatus={status} />
+      {!ready ? (
+        <RepoNotReady repoId={repoId} status={status} readiness={readiness} featureName="Knowledge Graph" />
+      ) : (
+        <KnowledgeGraphCanvas
+          repoId={repoId}
+          initialData={graphData!}
+          initialView={view}
+          initialChanged={changed}
+        />
+      )}
     </div>
   );
 }

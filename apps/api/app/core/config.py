@@ -20,7 +20,7 @@ class Settings(BaseSettings):
 
     GITHUB_TOKEN: str | None = None
 
-    REPO_STORAGE_ROOT: str = "/data/repos"
+    REPO_STORAGE_ROOT: str = "/app/data/repos"
 
     NEO4J_URI: str = "bolt://neo4j:7687"
     NEO4J_USER: str = "neo4j"

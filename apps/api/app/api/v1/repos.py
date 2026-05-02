@@ -102,6 +102,9 @@ def get_repos(db: Session = Depends(get_db)):
             framework=getattr(repo, "detected_frameworks", "none"),
             languages_used=_get_languages_used(db, repo.id),
             created_at=repo.created_at,
+            failure_type=getattr(repo, "failure_type", None),
+            last_error=getattr(repo, "last_error", None),
+            retry_count=getattr(repo, "retry_count", 0),
         ))
         
     return RepoListResponse(items=items, total=len(items))
@@ -129,7 +132,41 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
         framework=getattr(repo, "detected_frameworks", "none"),
         languages_used=_get_languages_used(db, repo_id),
         created_at=repo.created_at,
+        failure_type=getattr(repo, "failure_type", None),
+        last_error=getattr(repo, "last_error", None),
+        retry_count=getattr(repo, "retry_count", 0),
     )
+
+
+@router.post("/{repo_id}/reindex", status_code=status.HTTP_202_ACCEPTED)
+def reindex_repo(repo_id: str, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Trigger a full re-index (clone → parse → embed → ready) for any repo regardless of current status."""
+    repository_service = RepositoryService(db)
+    job_service = JobService(db)
+
+    repo = repository_service.get_repository(repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+
+    try:
+        job = job_service.create_job(
+            repository_id=repo_id,
+            job_type="index_repository",
+            status="queued",
+            message="Full re-index queued",
+        )
+        repo.status = "pending"
+        db.commit()
+        background_tasks.add_task(_dispatch_repo_indexing, repo_id, job.id)
+        return {
+            "job_id": job.id,
+            "repo_id": repo_id,
+            "status": "queued",
+            "message": "Full re-index triggered. Status will transition: pending → indexing → ready.",
+        }
+    except Exception as e:
+        logger.error(f"Could not enqueue reindex task: {e}", exc_info=True)
+        raise HTTPException(status_code=503, detail=f"Task broker unavailable: {e}")
 
 
 @router.post("/{repo_id}/parse", status_code=status.HTTP_202_ACCEPTED)

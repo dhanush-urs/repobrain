@@ -1072,6 +1072,7 @@ def _empty_flow(mode: str, query: str, reason: str) -> dict:
         "summary": {
             "entrypoint": query,
             "estimated_confidence": 0.0,
+            "confidence_basis": "none",
             "path_count": 0,
             "notes": [reason],
         },
@@ -1079,16 +1080,96 @@ def _empty_flow(mode: str, query: str, reason: str) -> dict:
     }
 
 
+def _compute_flow_confidence(paths: list[dict]) -> tuple[float, str]:
+    """
+    Compute confidence based on actual call-graph coverage, not heuristics.
+
+    Returns (confidence_score, basis_description).
+
+    Basis:
+    - "call_graph"  — majority of edges are real call/event edges (high confidence)
+    - "semantic"    — majority are semantic edges (route_to_service, etc.) (medium)
+    - "import"      — majority are import edges (low — compile-time only)
+    - "inferred"    — majority are inferred/naming edges (very low)
+    """
+    _CALL_TYPES = frozenset({"call", "event_trigger", "event_handler", "gui_navigation", "gui_action"})
+    _SEMANTIC_TYPES = frozenset({"route_to_service", "service_to_model", "uses_symbol", "inferred_api"})
+    _IMPORT_TYPES = frozenset({"import", "from_import", "require", "export", "depends_on"})
+    _INFERRED_TYPES = frozenset({"inferred", "inferred_naming"})
+
+    total_edges = 0
+    call_edges = 0
+    semantic_edges = 0
+    import_edges = 0
+    inferred_edges = 0
+
+    for path in paths:
+        for edge in path.get("edges", []):
+            etype = edge.get("type", "")
+            total_edges += 1
+            if etype in _CALL_TYPES:
+                call_edges += 1
+            elif etype in _SEMANTIC_TYPES:
+                semantic_edges += 1
+            elif etype in _IMPORT_TYPES:
+                import_edges += 1
+            elif etype in _INFERRED_TYPES:
+                inferred_edges += 1
+
+    if total_edges == 0:
+        return 0.3, "no_edges"
+
+    call_ratio = call_edges / total_edges
+    semantic_ratio = semantic_edges / total_edges
+    import_ratio = import_edges / total_edges
+    inferred_ratio = inferred_edges / total_edges
+
+    if call_ratio >= 0.4:
+        # Majority are real call edges — high confidence
+        score = 0.75 + min(call_ratio * 0.25, 0.24)
+        return round(score, 2), "call_graph"
+    elif (call_ratio + semantic_ratio) >= 0.3:
+        # Mix of call + semantic — medium-high confidence
+        score = 0.60 + min((call_ratio + semantic_ratio) * 0.3, 0.19)
+        return round(score, 2), "semantic"
+    elif import_ratio >= 0.5:
+        # Mostly import edges — compile-time only, lower confidence
+        score = 0.40 + min(import_ratio * 0.2, 0.15)
+        return round(score, 2), "import"
+    else:
+        # Mostly inferred — lowest confidence
+        score = 0.25 + min((1 - inferred_ratio) * 0.2, 0.15)
+        return round(score, 2), "inferred"
+
+
 def _wrap_result(mode: str, query: str, paths: list[dict], notes: list[str] | None = None) -> dict:
+    confidence, basis = _compute_flow_confidence(paths)
     top_score = max((p["score"] for p in paths), default=0.0)
+
+    # Use the higher of path score and computed confidence
+    final_confidence = max(confidence, top_score * 0.8)
+
+    # Add confidence basis to notes
+    basis_notes = {
+        "call_graph": "Confidence based on real method call relationships.",
+        "semantic":   "Confidence based on semantic relationships (route→service→model).",
+        "import":     "Confidence based on compile-time import relationships only.",
+        "inferred":   "Confidence based on inferred/naming heuristics — re-index for better accuracy.",
+        "no_edges":   "No edges found — flow is structural only.",
+    }
+    all_notes = list(notes or [])
+    if basis in basis_notes:
+        all_notes.append(basis_notes[basis])
+
     return {
         "mode": mode,
         "query": query,
         "summary": {
             "entrypoint": query,
-            "estimated_confidence": top_score,
+            "estimated_confidence": round(final_confidence, 2),
+            "confidence_basis": basis,
             "path_count": len(paths),
-            "notes": notes or [],
+            "notes": all_notes,
         },
         "paths": paths[:3],  # cap at 3 paths
     }

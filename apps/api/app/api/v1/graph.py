@@ -71,6 +71,7 @@ def _risk_color(risk_score: float) -> str:
 def get_repo_knowledge_graph(
     repo_id: str,
     view: str = Query(default="clusters", regex="^(clusters|files|hotspots|impact)$"),
+    graph_type: str = Query(default="all", regex="^(compile|runtime|all)$"),
     changed: Optional[str] = Query(default=None, description="Comma-separated changed file paths for impact mode"),
     max_nodes: int = Query(default=80, ge=1, le=300),
     edge_types: str = Query(default="import,from_import,call,require,export"),
@@ -84,16 +85,45 @@ def get_repo_knowledge_graph(
     - files:    individual file nodes with dependency edges
     - hotspots: same as files but nodes carry risk_score for color mapping
     - impact:   same as files but marks changed + impacted nodes
+
+    Graph types:
+    - all      (default): both compile-time and runtime edges
+    - compile:  only import/from_import/require/export edges
+    - runtime:  only call/event_trigger/event_handler/route_to_service/service_to_model edges
     """
     repository_service = RepositoryService(db)
     repo = repository_service.get_repository(repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
 
+    # Compile-time edge types (import/dependency relationships)
+    _COMPILE_TYPES = frozenset({
+        "import", "from_import", "require", "export",
+        "html_loads_script", "html_loads_style",
+    })
+    # Runtime edge types (call/event/semantic relationships)
+    _RUNTIME_TYPES = frozenset({
+        "call", "event_trigger", "event_handler",
+        "route_to_service", "service_to_model", "uses_symbol",
+        "inferred_api", "gui_navigation", "gui_action", "gui_db_access",
+        "component_tree", "router_page", "service_returns_to_route",
+        "route_responds_to_frontend",
+    })
+
     requested_types = [t.strip() for t in edge_types.split(",") if t.strip()]
-    # Always include semantic edge types (route_to_service, service_to_model, uses_symbol, inferred_api)
+    # Always include semantic edge types
     _SEMANTIC_TYPES = {"route_to_service", "service_to_model", "uses_symbol", "inferred_api"}
     all_requested_types = list(dict.fromkeys(requested_types + list(_SEMANTIC_TYPES)))
+
+    # Apply graph_type filter
+    if graph_type == "compile":
+        all_requested_types = [t for t in all_requested_types if t in _COMPILE_TYPES]
+    elif graph_type == "runtime":
+        all_requested_types = [t for t in all_requested_types if t in _RUNTIME_TYPES]
+        # For runtime, always include all runtime semantic types
+        for rt in _RUNTIME_TYPES:
+            if rt not in all_requested_types:
+                all_requested_types.append(rt)
 
     # ── Load all files ───────────────────────────────────────────────────────
     all_files = list(db.execute(
@@ -187,12 +217,35 @@ def get_repo_knowledge_graph(
 
     if view == "clusters":
         cluster_depth = _adaptive_cluster_depth(all_files)
-        return _build_cluster_graph(repo_id, all_files, all_edges, max_nodes, n_resolved, n_inferred, cluster_depth=cluster_depth)
+        result = _build_cluster_graph(repo_id, all_files, all_edges, max_nodes, n_resolved, n_inferred, cluster_depth=cluster_depth)
     else:
-        return _build_file_graph(
+        result = _build_file_graph(
             repo_id, view, all_files, file_map, all_edges,
             risk_map, changed_paths, impacted_ids, max_nodes, n_resolved, n_inferred,
         )
+
+    # Annotate edges with human-readable labels and graph layer
+    result["edges"] = [_annotate_edge(e) for e in result.get("edges", [])]
+    result["graph_type"] = graph_type
+    result["graph_type_legend"] = _graph_type_legend(graph_type)
+
+    # Compute real confidence based on call-graph coverage
+    n_call_edges = sum(1 for e in result.get("edges", []) if e.get("edge_type") in ("call", "event_trigger", "uses_symbol", "route_to_service", "service_to_model"))
+    n_total_edges = len(result.get("edges", []))
+    if n_total_edges > 0:
+        call_ratio = n_call_edges / n_total_edges
+        if call_ratio >= 0.4:
+            graph_confidence = "high"
+        elif call_ratio >= 0.15:
+            graph_confidence = "medium"
+        else:
+            graph_confidence = "low"
+    else:
+        graph_confidence = "low"
+    result["graph_confidence"] = graph_confidence
+    result["call_edge_ratio"] = round(n_call_edges / max(n_total_edges, 1), 2)
+
+    return result
 
 
 def _empty_graph(repo_id: str, view: str) -> dict:
@@ -214,6 +267,89 @@ def _legend(view: str) -> dict:
     if view == "impact":
         return {"red": "directly changed", "orange": "impacted (1-hop)", "blue": "unaffected"}
     return {"indigo": "source", "amber": "test", "emerald": "config", "slate": "generated/vendor"}
+
+
+# ---------------------------------------------------------------------------
+# Edge annotation helpers
+# ---------------------------------------------------------------------------
+
+# Human-readable labels for each edge type
+_EDGE_LABELS: dict[str, str] = {
+    # Compile-time
+    "import":                   "imports",
+    "from_import":              "imports",
+    "require":                  "requires",
+    "export":                   "exports",
+    "html_loads_script":        "loads script",
+    "html_loads_style":         "loads style",
+    # Runtime
+    "call":                     "calls",
+    "event_trigger":            "event-trigger",
+    "event_handler":            "handles event",
+    "gui_navigation":           "navigates to",
+    "gui_action":               "triggers",
+    "gui_db_access":            "accesses DB",
+    # Semantic
+    "route_to_service":         "calls service",
+    "service_to_model":         "uses model",
+    "uses_symbol":              "uses",
+    "inferred_api":             "calls API",
+    "component_tree":           "renders",
+    "router_page":              "routes to",
+    "service_returns_to_route": "returns to",
+    "route_responds_to_frontend": "responds to",
+    # Inferred
+    "inferred":                 "depends on",
+    "inferred_naming":          "depends on",
+    "depends_on":               "depends on",
+}
+
+# Graph layer for each edge type
+_EDGE_LAYER: dict[str, str] = {
+    "import": "compile", "from_import": "compile", "require": "compile",
+    "export": "compile", "html_loads_script": "compile", "html_loads_style": "compile",
+    "call": "runtime", "event_trigger": "runtime", "event_handler": "runtime",
+    "gui_navigation": "runtime", "gui_action": "runtime", "gui_db_access": "runtime",
+    "route_to_service": "runtime", "service_to_model": "runtime",
+    "uses_symbol": "runtime", "inferred_api": "runtime",
+    "component_tree": "runtime", "router_page": "runtime",
+    "service_returns_to_route": "runtime", "route_responds_to_frontend": "runtime",
+    "inferred": "inferred", "inferred_naming": "inferred", "depends_on": "inferred",
+}
+
+
+def _annotate_edge(edge: dict) -> dict:
+    """Add human-readable label and graph_layer to an edge dict."""
+    etype = edge.get("edge_type") or edge.get("type") or "depends_on"
+    edge["label"] = _EDGE_LABELS.get(etype, etype.replace("_", " "))
+    edge["graph_layer"] = _EDGE_LAYER.get(etype, "inferred")
+    edge["is_runtime"] = edge["graph_layer"] == "runtime"
+    edge["is_compile"] = edge["graph_layer"] == "compile"
+    return edge
+
+
+def _graph_type_legend(graph_type: str) -> dict:
+    if graph_type == "compile":
+        return {
+            "description": "Compile-time relationships (imports, dependencies)",
+            "edge_types": ["import", "from_import", "require", "export"],
+            "solid_line": "resolved import",
+            "dashed_line": "inferred dependency",
+        }
+    if graph_type == "runtime":
+        return {
+            "description": "Runtime relationships (method calls, event flow)",
+            "edge_types": ["call", "event_trigger", "route_to_service", "service_to_model"],
+            "solid_line": "verified call",
+            "dashed_line": "inferred call",
+        }
+    return {
+        "description": "All relationships (compile-time + runtime)",
+        "solid_line": "resolved relationship",
+        "dashed_line": "inferred relationship",
+        "compile_color": "#6366f1",
+        "runtime_color": "#f97316",
+    }
 
 
 # ---------------------------------------------------------------------------

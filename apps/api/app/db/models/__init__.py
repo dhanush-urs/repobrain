@@ -5,6 +5,7 @@ from app.db.models.dependency_edge import DependencyEdge
 from app.db.models.embedding_chunk import EmbeddingChunk
 from app.db.models.file import File
 from app.db.models.github_installation import GitHubInstallation
+from app.db.models.guided_demo import GuidedDemo
 from app.db.models.onboarding_document import OnboardingDocument
 from app.db.models.pr_analysis import PRAnalysis
 from app.db.models.repo_job import RepoJob

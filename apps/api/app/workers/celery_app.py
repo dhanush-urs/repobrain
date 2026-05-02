@@ -24,7 +24,15 @@ celery_app.conf.update(
         "app.workers.tasks_parse",
         "app.workers.tasks_graph",
         "app.workers.tasks_embed",
+        "app.workers.tasks_watchdog",
     ),
+    # Watchdog: scan for stuck repos every 60 seconds
+    beat_schedule={
+        "watchdog-scan-every-60s": {
+            "task": "app.workers.tasks_watchdog.watchdog_scan",
+            "schedule": 60.0,
+        },
+    },
 )
 
 

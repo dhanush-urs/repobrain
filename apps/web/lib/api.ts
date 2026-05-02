@@ -373,6 +373,7 @@ export async function getKnowledgeGraph(
     changed?: string;
     max_nodes?: number;
     edge_types?: string;
+    graph_type?: "all" | "compile" | "runtime";
   }
 ): Promise<import("@/lib/types").KnowledgeGraphData> {
   const qs = new URLSearchParams();
@@ -380,6 +381,7 @@ export async function getKnowledgeGraph(
   if (params?.changed) qs.set("changed", params.changed);
   if (params?.max_nodes != null) qs.set("max_nodes", String(params.max_nodes));
   if (params?.edge_types) qs.set("edge_types", params.edge_types);
+  if (params?.graph_type) qs.set("graph_type", params.graph_type);
   const query = qs.toString() ? `?${qs.toString()}` : "";
   return safeFetch(
     `/repos/${repoId}/graph${query}`,
@@ -465,4 +467,112 @@ export async function getFileIntelligence(
     { repository_id: repoId, files: [], total: 0 },
     15000,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Guided Demo
+// ---------------------------------------------------------------------------
+
+export type GuidedDemoSummary = {
+  title: string;
+  what_it_does: string;
+  architecture_style: string;
+  primary_language: string;
+  detected_languages: string[];
+  project_type: string;
+  archetype: string;
+  archetype_confidence: string;
+  archetype_evidence: string[];
+};
+
+export type GuidedDemoModule = {
+  name: string;
+  directory: string;
+  description: string;
+  file_count: number;
+  key_paths: string[];
+};
+
+export type GuidedDemoWorkflow = {
+  name: string;
+  description: string;
+  related_paths: string[];
+  confidence: number;
+  flow_link: string | null;
+};
+
+export type GuidedDemoHotspot = {
+  path: string;
+  reason: string;
+  risk_score: number;
+  risk_level: string;
+  symbol_count: number;
+  inbound_dependencies: number;
+};
+
+export type GuidedDemoStartingPoint = {
+  path: string;
+  reason: string;
+  priority: number;
+};
+
+export type GuidedDemoVivaQuestion = {
+  question: string;
+  short_answer: string;
+  long_answer: string;
+};
+
+export type GuidedDemoResult = {
+  repo_id: string;
+  generated_at: string;
+  generation_mode: string;
+  llm_model: string | null;
+  summary: GuidedDemoSummary;
+  modules: GuidedDemoModule[];
+  workflows: GuidedDemoWorkflow[];
+  hotspots: GuidedDemoHotspot[];
+  starting_points: GuidedDemoStartingPoint[];
+  viva_questions: GuidedDemoVivaQuestion[];
+  links: {
+    graph: string;
+    flows: string;
+    hotspots: string;
+    impact: string;
+    chat: string;
+  };
+  notes: string[];
+};
+
+export async function getGuidedDemo(repoId: string): Promise<GuidedDemoResult | null> {
+  try {
+    const url = `${API_BASE_URL}/repos/${repoId}/guided-demo`;
+    const res = await fetch(url, { cache: "no-store" });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    console.error("[API] getGuidedDemo error:", (err as any).message);
+    return null;
+  }
+}
+
+export async function generateGuidedDemo(repoId: string): Promise<GuidedDemoResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60000); // 60s for generation
+  try {
+    const url = `${API_BASE_URL}/repos/${repoId}/guided-demo/generate`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.detail || `HTTP ${res.status}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
