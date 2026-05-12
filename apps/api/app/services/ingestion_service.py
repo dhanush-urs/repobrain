@@ -15,6 +15,209 @@ from app.utils.git_utils import clone_repository
 from app.utils.hashing import sha256_file
 
 
+import logging as _logging
+_ingest_logger = _logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Config-file → framework_hints injection map
+# Applied during INGEST so stack detection works without waiting for PARSE.
+# key: exact filename (basename) → value: framework hint token(s)
+# ---------------------------------------------------------------------------
+_CONFIG_HINTS: dict[str, list[str]] = {
+    # JavaScript/TypeScript ecosystem
+    "package.json":           [],  # refined by content scan below
+    "next.config.js":         ["next"],
+    "next.config.ts":         ["next"],
+    "next.config.mjs":        ["next"],
+    "nuxt.config.ts":         ["nuxt"],
+    "nuxt.config.js":         ["nuxt"],
+    "vite.config.ts":         ["vite"],
+    "vite.config.js":         ["vite"],
+    "vite.config.mjs":        ["vite"],
+    "angular.json":           ["angular"],
+    "svelte.config.js":       ["svelte"],
+    "svelte.config.ts":       ["svelte"],
+    "astro.config.mjs":       ["astro"],
+    "astro.config.ts":        ["astro"],
+    "remix.config.js":        ["remix"],
+    "gatsby-config.js":       ["gatsby"],
+    "gatsby-config.ts":       ["gatsby"],
+    "nest-cli.json":          ["nestjs"],
+    "tailwind.config.js":     ["tailwindcss"],
+    "tailwind.config.ts":     ["tailwindcss"],
+    "tailwind.config.cjs":    ["tailwindcss"],
+    # Python ecosystem
+    "manage.py":              ["django"],
+    "wsgi.py":                ["django", "flask"],  # narrowed by content
+    "asgi.py":                ["fastapi", "django"],
+    # Java/JVM
+    "pom.xml":                ["spring"],
+    "build.gradle":           ["spring"],
+    "build.gradle.kts":       ["spring"],
+    "application.properties": ["spring"],
+    "application.yml":        ["spring"],
+    "application.yaml":       ["spring"],
+    # Go
+    "go.mod":                 ["go modules"],
+    # Rust
+    "Cargo.toml":             ["rust cargo"],
+    # Infrastructure
+    "Dockerfile":             ["docker"],
+    "docker-compose.yml":     ["docker"],
+    "docker-compose.yaml":    ["docker"],
+    "compose.yml":            ["docker"],
+    "compose.yaml":           ["docker"],
+    "helmfile.yaml":          ["helm"],
+    "Chart.yaml":             ["helm"],
+    "Pulumi.yaml":            ["pulumi"],
+    "Pulumi.yml":             ["pulumi"],
+    # CI/CD
+    "Jenkinsfile":            ["jenkins"],
+    ".travis.yml":            ["travis"],
+    "sonar-project.properties": ["sonarqube"],
+    # Observability
+    "prometheus.yml":         ["prometheus"],
+    "prometheus.yaml":        ["prometheus"],
+}
+
+# package.json dependency keys → framework hint tokens
+# Checked when package.json content is available during ingest.
+_NPM_DEP_HINTS: dict[str, str] = {
+    "next":           "next",
+    "react":          "react",
+    "vue":            "vue",
+    "@angular/core":  "angular",
+    "svelte":         "svelte",
+    "astro":          "astro",
+    "nuxt":           "nuxt",
+    "remix":          "remix",
+    "gatsby":         "gatsby",
+    "tailwindcss":    "tailwindcss",
+    "vite":           "vite",
+    "express":        "express",
+    "fastify":        "fastify",
+    "@nestjs/core":   "nestjs",
+    "koa":            "koa",
+    "hapi":           "hapi",
+    "electron":       "electron",
+    "redis":          "redis",
+    "ioredis":        "redis",
+    "pg":             "postgres",
+    "mongoose":       "mongoose",
+    "prisma":         "prisma",
+    "typeorm":        "typeorm",
+    "sequelize":      "sequelize",
+    "drizzle-orm":    "drizzle",
+    "@prisma/client": "prisma",
+    "bullmq":         "bullmq",
+    "bull":           "bull",
+}
+
+# requirements.txt / pyproject.toml package prefixes → framework hint tokens
+_PY_DEP_HINTS: dict[str, str] = {
+    "fastapi":             "fastapi",
+    "django":              "django",
+    "flask":               "flask",
+    "starlette":           "starlette",
+    "uvicorn":             "fastapi",
+    "gunicorn":            "flask",
+    "sqlalchemy":          "sqlalchemy",
+    "alembic":             "alembic",
+    "pydantic":            "pydantic",
+    "celery":              "celery",
+    "redis":               "redis",
+    "psycopg2":            "postgres",
+    "asyncpg":             "postgres",
+    "motor":               "mongodb",
+    "pymongo":             "mongodb",
+    "langchain":           "langchain",
+    "openai":              "openai",
+    "anthropic":           "anthropic",
+    "transformers":        "transformers",
+    "torch":               "pytorch",
+    "tensorflow":          "tensorflow",
+    "scikit-learn":        "scikit-learn",
+    "numpy":               "numpy",
+    "pandas":              "pandas",
+    "prefect":             "prefect",
+    "airflow":             "airflow",
+    "dagster":             "dagster",
+    "sanic":               "sanic",
+    "aiohttp":             "aiohttp",
+    "tornado":             "tornado",
+    "litestar":            "litestar",
+    "dramatiq":            "dramatiq",
+}
+
+
+def _ingest_framework_hints(path: Path, text: str | None) -> str | None:
+    """
+    Return a comma-separated framework_hints string for a file if it is a
+    well-known config/manifest. Called during INGEST so stack detection works
+    without waiting for the PARSE stage.
+    """
+    import json as _json
+    basename = path.name
+    hints: list[str] = []
+
+    # Static filename → hints
+    static = _CONFIG_HINTS.get(basename)
+    if static is not None:
+        hints.extend(static)
+
+    # .tf / .hcl anywhere → terraform
+    if path.suffix in (".tf", ".hcl"):
+        hints.append("terraform")
+
+    # .github/workflows → github-actions
+    if ".github" in path.parts and "workflows" in path.parts:
+        hints.append("github-actions")
+
+    # nginx config files
+    if basename in ("nginx.conf", "default.conf") or "/nginx/" in str(path):
+        hints.append("nginx")
+
+    # Content-driven refinement for text files
+    if text and basename == "package.json":
+        hints.clear()  # rebuild from actual deps
+        try:
+            data = _json.loads(text)
+            all_deps = {
+                **data.get("dependencies", {}),
+                **data.get("devDependencies", {}),
+            }
+            for pkg, hint in _NPM_DEP_HINTS.items():
+                if pkg in all_deps:
+                    hints.append(hint)
+        except Exception:
+            pass
+
+    elif text and basename in ("requirements.txt", "Pipfile"):
+        hints.clear()
+        text_lower = text.lower()
+        for pkg, hint in _PY_DEP_HINTS.items():
+            if pkg in text_lower:
+                hints.append(hint)
+
+    elif text and basename == "pyproject.toml":
+        hints.clear()
+        text_lower = text.lower()
+        for pkg, hint in _PY_DEP_HINTS.items():
+            if pkg in text_lower:
+                hints.append(hint)
+
+    elif text and basename in ("pom.xml", "build.gradle", "build.gradle.kts"):
+        if "springframework" in (text or "").lower():
+            hints = ["spring boot"]
+        # else keep generic "spring"
+
+    if not hints:
+        return None
+    # Deduplicate preserving order
+    seen: set[str] = set()
+    unique = [h for h in hints if not (h in seen or seen.add(h))]  # type: ignore[func-returns-value]
+    return ", ".join(unique)
+
 class IngestionService:
     def __init__(self, db: Session):
         self.db = db
@@ -83,18 +286,34 @@ class IngestionService:
         }
 
     def ingest_file_inventory(self, repository: Repository, repo_root: Path) -> int:
-        # Collect new inventory FIRST, then atomically replace old records.
-        # This prevents data loss if the pipeline crashes mid-run: the old files
-        # remain visible until the new batch is fully ready to commit.
+        repo_id = repository.id
+
+        # ── Diagnostics: log what iter_repo_files actually discovers ──────────
+        _ingest_logger.info(
+            "[ingest_svc] repo=%s SCAN STARTED repo_root=%s exists=%s",
+            repo_id, repo_root, repo_root.exists() if repo_root else False,
+        )
+
+        # Sanity-check the root path before scanning
+        if not repo_root or not repo_root.exists():
+            _ingest_logger.error(
+                "[ingest_svc] repo=%s repo_root does not exist: %s", repo_id, repo_root
+            )
+            raise ValueError(f"repo_root does not exist: {repo_root}")
+
+        # Quick raw count (os.walk) to compare against iter_repo_files
+        import os as _os
+        raw_count = sum(len(files) for _, _, files in _os.walk(str(repo_root)))
+        _ingest_logger.info(
+            "[ingest_svc] repo=%s RAW FILE COUNT (os.walk) = %d", repo_id, raw_count
+        )
+
         total_files = 0
         error_files = 0
-        # Accumulate ALL new File objects before touching the DB.
         all_new_files: list[File] = []
 
-        # _MAX_STATUS_LEN must match String(50) on parse_status column
         _MAX_STATUS_LEN = 50
 
-        # DISCOVER_FILES & FILTER_FILES — build the full list in memory first
         for path in iter_repo_files(repo_root):
             try:
                 if not path.is_file():
@@ -104,10 +323,8 @@ class IngestionService:
                 relative_path_str = str(relative_path)
                 suffix = path.suffix.lower() or None
 
-                # CLASSIFY_FILES
                 file_meta = classify_file(relative_path)
 
-                # EXTRACT_CONTENT — safe_read_text already handles binary/encoding gracefully
                 is_text = is_probably_text_file(path)
                 language = None
                 text = ""
@@ -118,7 +335,6 @@ class IngestionService:
                     text = safe_read_text(path)
                     line_count = count_lines(text) if text else 0
 
-                # Determine explicit initial parse_status (max 50 chars)
                 should_parse = (
                     (file_meta["file_kind"] in {
                         "source", "test", "config", "build", "script", "doc",
@@ -135,7 +351,6 @@ class IngestionService:
                 else:
                     parse_status = "discovered"
 
-                # Guard: never exceed column width
                 parse_status = parse_status[:_MAX_STATUS_LEN]
 
                 try:
@@ -148,8 +363,14 @@ class IngestionService:
                 except Exception:
                     checksum = None
 
+                # Inject framework_hints for config/manifest files during ingest.
+                # This ensures stack detection works without waiting for PARSE.
+                ingest_hints: str | None = None
+                if file_meta["file_kind"] in {"build", "config"} or path.name in _CONFIG_HINTS:
+                    ingest_hints = _ingest_framework_hints(path, text if is_text else None)
+
                 all_new_files.append(File(
-                    repository_id=repository.id,
+                    repository_id=repo_id,
                     path=relative_path_str,
                     content=text or None,
                     language=language,
@@ -164,43 +385,103 @@ class IngestionService:
                     is_vendor=file_meta["is_vendor"],
                     parse_status=parse_status,
                     checksum=checksum,
+                    framework_hints=ingest_hints,
                 ))
                 total_files += 1
 
             except Exception as e:
-                # NON-FATAL: one file failed — log and continue
                 error_files += 1
-                print(f"[WARN] Skipped file during ingestion ({type(e).__name__}): {path}: {e}")
+                _ingest_logger.warning(
+                    "[ingest_svc] repo=%s skipped file %s: %s(%s)",
+                    repo_id, path, type(e).__name__, e
+                )
 
-        # ATOMIC SWAP: only now delete old records and insert new ones.
-        # If anything above raised, we never reach here and old files are preserved.
-        self.db.query(File).filter(File.repository_id == repository.id).delete()
+        _ingest_logger.info(
+            "[ingest_svc] repo=%s SCAN COMPLETE: iter_repo_files=%d raw_os_walk=%d errors=%d",
+            repo_id, total_files, raw_count, error_files,
+        )
+
+        if total_files == 0 and raw_count > 0:
+            _ingest_logger.error(
+                "[ingest_svc] repo=%s FILTER BUG: iter_repo_files found 0 but os.walk found %d. "
+                "Check IGNORED_DIRS against repo path components.",
+                repo_id, raw_count,
+            )
+
+        # ATOMIC SWAP: delete old records then insert new batch
+        self.db.query(File).filter(File.repository_id == repo_id).delete()
         self.db.commit()
 
-        # Insert in batches of 500 with per-row fallback
         _BATCH = 500
+        inserted = 0
         for i in range(0, len(all_new_files), _BATCH):
-            chunk = all_new_files[i : i + _BATCH]
+            chunk = all_new_files[i: i + _BATCH]
             try:
                 self.db.add_all(chunk)
                 self.db.flush()
                 self.db.commit()
+                inserted += len(chunk)
+                _ingest_logger.info(
+                    "[ingest_svc] repo=%s batch=%d/%d committed (%d files so far)",
+                    repo_id, i // _BATCH + 1,
+                    (len(all_new_files) + _BATCH - 1) // _BATCH,
+                    inserted,
+                )
             except Exception as bulk_err:
-                print(f"[WARN] Bulk insert failed ({type(bulk_err).__name__}), falling back per-row: {bulk_err}")
+                _ingest_logger.warning(
+                    "[ingest_svc] repo=%s bulk insert failed, falling back per-row: %s",
+                    repo_id, bulk_err
+                )
                 self.db.rollback()
                 for row in chunk:
                     try:
                         self.db.add(row)
                         self.db.commit()
+                        inserted += 1
                     except Exception as row_err:
-                        print(f"[WARN] Per-row insert failed for {row.path}: {row_err}")
+                        _ingest_logger.warning(
+                            "[ingest_svc] repo=%s per-row insert failed for %s: %s",
+                            repo_id, getattr(row, "path", "?"), row_err
+                        )
                         self.db.rollback()
 
-        repository.total_files = total_files
-        self.db.commit()
+        # ── CRITICAL: re-fetch repository to avoid stale-object bug ──────────
+        # After multiple batch commits, SQLAlchemy expires the ORM object.
+        # Refreshing ensures we don't write a stale value and that the commit
+        # doesn't fail with DetachedInstanceError.
+        try:
+            # Use a direct SQL UPDATE to guarantee atomicity regardless of ORM state
+            from sqlalchemy import update as _update
+            self.db.execute(
+                _update(Repository)
+                .where(Repository.id == repo_id)
+                .values(total_files=total_files)
+            )
+            self.db.commit()
+            # Also sync the in-memory object so callers see the correct value
+            repository.total_files = total_files
+            _ingest_logger.info(
+                "[ingest_svc] repo=%s total_files=%d PERSISTED via direct SQL UPDATE",
+                repo_id, total_files,
+            )
+        except Exception as count_err:
+            _ingest_logger.error(
+                "[ingest_svc] repo=%s FAILED to persist total_files=%d: %s",
+                repo_id, total_files, count_err,
+            )
+            self.db.rollback()
+            # Set on the in-memory object anyway so the caller has the right value
+            try:
+                repository.total_files = total_files
+            except Exception:
+                pass
 
         if error_files:
-            print(f"[INFO] ingest_file_inventory: {total_files} ingested, {error_files} skipped due to per-file errors")
+            _ingest_logger.info(
+                "[ingest_svc] repo=%s ingest finished: %d ingested, %d skipped",
+                repo_id, total_files, error_files,
+            )
 
         return total_files
+
 

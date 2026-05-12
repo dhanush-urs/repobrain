@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 MAX_RETRIES = 3
-WATCHDOG_STALE_SECONDS = 120  # repos stuck in a running state longer than this
+WATCHDOG_STALE_SECONDS = 300  # 5 minutes — repos stuck longer than this get healed
 
 # Failure types
 FailureType = Literal[
@@ -76,8 +76,10 @@ _EMBED_DONE_STATUSES = frozenset({"embedded", "embedded_with_errors", "ready"})
 # Statuses that mean the pipeline is actively running (used by watchdog)
 _RUNNING_STATUSES = frozenset({
     "pending", "indexing", "indexed",
+    "cloning", "classifying", "ingesting",
     "parsing", "embedding",
 })
+
 
 
 # ---------------------------------------------------------------------------
@@ -408,12 +410,15 @@ class IndexingHealer:
 
             # Determine which stage it was stuck at
             stage_map = {
-                "indexing": "clone",
-                "indexed": "ingest",
-                "parsing": "parse",
-                "embedding": "embed",
-                "pending": "clone",
-                "retrying": "clone",
+                "pending":     "clone",
+                "indexing":    "clone",
+                "cloning":     "clone",
+                "classifying": "classify",
+                "ingesting":   "ingest",
+                "indexed":     "ingest",
+                "parsing":     "parse",
+                "embedding":   "embed",
+                "retrying":    "clone",
             }
             failed_stage = stage_map.get(repository.status, "clone")
 
@@ -461,17 +466,18 @@ class IndexingHealer:
         partial: dict,
         error_msg: str,
     ) -> None:
-        """Mark the repo as ready/indexed based on what content exists."""
-        if partial["chunk_count"] > 0:
-            repository.status = "ready"
-            graph_quality = "partial"
-        else:
-            repository.status = "indexed"
-            graph_quality = "partial"
+        """Mark the repo as ready based on what content exists.
+
+        Any repo with files is marked 'ready' — overview, graph, file browser
+        all work without embeddings.  Only semantic search degrades.
+        """
+        # Always prefer 'ready' when files exist — 'indexed' is a dead-end status
+        # that the frontend has no UX for and nothing routes to.
+        repository.status = "ready"
 
         logger.info(
-            "[Healer] repo=%s partial success: %d files, %d chunks → status=%s",
-            repository.id, partial["file_count"], partial["chunk_count"], repository.status,
+            "[Healer] repo=%s partial success: %d files, %d chunks → status=ready",
+            repository.id, partial["file_count"], partial["chunk_count"],
         )
 
         if job:
@@ -558,16 +564,20 @@ class IndexingHealer:
 def run_watchdog(db: Session) -> dict:
     """
     Scan for repos stuck in a running state for longer than WATCHDOG_STALE_SECONDS.
-    Trigger auto-heal for each one.  Returns a summary dict.
+    Also detect zombie-ready repos (status=ready but 0 files in DB) and re-queue them.
+    Returns a summary dict.
     """
-    healed = []
-    errors = []
+    from app.db.models.file import File
+    from sqlalchemy import exists as _exists
 
+    healed: list[dict] = []
+    errors: list[dict] = []
+
+    # ── Pass 1: repos stuck in a running state ──────────────────────────────
     try:
         now = datetime.now(timezone.utc)
         cutoff = now.timestamp() - WATCHDOG_STALE_SECONDS
 
-        # Find repos whose updated_at is older than the cutoff AND are in a running state
         stuck_repos = list(db.scalars(
             select(Repository).where(
                 Repository.status.in_(list(_RUNNING_STATUSES)),
@@ -575,25 +585,136 @@ def run_watchdog(db: Session) -> dict:
             )
         ).all())
 
-        if not stuck_repos:
-            logger.debug("[Watchdog] No stuck repos found.")
-            return {"healed": [], "errors": [], "scanned": 0}
-
-        logger.warning("[Watchdog] Found %d stuck repo(s)", len(stuck_repos))
-        healer = IndexingHealer(db)
-
-        for repo in stuck_repos:
-            try:
-                result = healer.handle_stuck(repo)
-                healed.append({"repo_id": repo.id, "name": repo.name, "result": result})
-            except Exception as e:
-                errors.append({"repo_id": repo.id, "error": str(e)})
+        if stuck_repos:
+            logger.warning("[Watchdog] Pass-1: Found %d stuck repo(s)", len(stuck_repos))
+            healer = IndexingHealer(db)
+            for repo in stuck_repos:
+                try:
+                    result = healer.handle_stuck(repo)
+                    healed.append({"repo_id": repo.id, "name": repo.name, "pass": 1, "result": result})
+                except Exception as e:
+                    errors.append({"repo_id": repo.id, "error": str(e)})
+        else:
+            logger.debug("[Watchdog] Pass-1: No stuck repos found.")
 
     except Exception as e:
-        logger.error("[Watchdog] run_watchdog raised: %s", e, exc_info=True)
-        errors.append({"repo_id": "watchdog", "error": str(e)})
+        logger.error("[Watchdog] Pass-1 raised: %s", e, exc_info=True)
+        errors.append({"repo_id": "watchdog-pass1", "error": str(e)})
 
-    return {"healed": healed, "errors": errors, "scanned": len(healed) + len(errors)}
+    # ── Pass 2: zombie-ready repos (status=ready but 0 files in files table) ─
+    # These repos appeared to succeed but never had files indexed. The watchdog
+    # ignores them on Pass-1 because "ready" is not in _RUNNING_STATUSES.
+    try:
+        has_files_subq = (
+            select(File.id)
+            .where(File.repository_id == Repository.id)
+            .limit(1)
+        )
+        zombie_repos = list(db.scalars(
+            select(Repository).where(
+                Repository.status == "ready",
+                ~_exists(has_files_subq.correlate(Repository)),
+            )
+        ).all())
+
+        if zombie_repos:
+            logger.warning(
+                "[Watchdog] Pass-2: Found %d zombie-ready repo(s) with 0 files — re-queuing",
+                len(zombie_repos),
+            )
+            healer = IndexingHealer(db)
+            for repo in zombie_repos:
+                try:
+                    # Reset to a running state so the healer can schedule a retry.
+                    # Keep retry_count so exponential backoff applies.
+                    repo.status = "indexing"
+                    db.commit()
+                    result = healer.handle_failure(
+                        repository=repo,
+                        job=None,
+                        error="Watchdog Pass-2: repo marked ready but has 0 files — forced re-index",
+                        failed_stage="clone",
+                    )
+                    healed.append({
+                        "repo_id": repo.id, "name": repo.name, "pass": 2, "result": result
+                    })
+                    logger.info(
+                        "[Watchdog] Pass-2: scheduled re-index for repo=%s name=%s",
+                        repo.id, repo.name,
+                    )
+                except Exception as e:
+                    logger.error(
+                        "[Watchdog] Pass-2: failed to re-queue repo=%s: %s", repo.id, e
+                    )
+                    errors.append({"repo_id": repo.id, "error": str(e)})
+        else:
+            logger.debug("[Watchdog] Pass-2: No zombie-ready repos found.")
+
+    except Exception as e:
+        logger.error("[Watchdog] Pass-2 raised: %s", e, exc_info=True)
+        errors.append({"repo_id": "watchdog-pass2", "error": str(e)})
+
+    # ── Pass 3: positive total_files mismatch ─────────────────────────────────
+    # Repos where repositories.total_files != count(*) in files table.
+    # The GET /repos/<id> endpoint self-heals on read, but the watchdog must
+    # also correct this proactively so repos that are never individually
+    # requested do not persist stale counts indefinitely.
+    try:
+        from sqlalchemy import func, text as _text
+        from app.db.models.file import File as File_
+        count_subq = (
+            select(func.count(File_.id))
+            .where(File_.repository_id == Repository.id)
+            .correlate(Repository)
+            .scalar_subquery()
+        )
+        mismatched_repos = list(db.scalars(
+            select(Repository).where(
+                Repository.status == "ready",
+                Repository.total_files != count_subq,
+            )
+        ).all())
+
+        if mismatched_repos:
+            logger.warning(
+                "[Watchdog] Pass-3: Correcting total_files mismatch for %d repo(s)",
+                len(mismatched_repos),
+            )
+            for repo in mismatched_repos:
+                try:
+                    live_count = db.scalar(
+                        select(func.count(File_.id)).where(File_.repository_id == repo.id)
+                    ) or 0
+                    old_count = repo.total_files
+                    repo.total_files = live_count
+                    db.commit()
+                    logger.info(
+                        "[Watchdog] Pass-3: fixed repo=%s name=%s total_files %d→%d",
+                        repo.id, repo.name, old_count, live_count,
+                    )
+                    healed.append({
+                        "repo_id": repo.id, "name": repo.name, "pass": 3,
+                        "result": {"old_count": old_count, "new_count": live_count},
+                    })
+                except Exception as e:
+                    logger.error("[Watchdog] Pass-3: failed for repo=%s: %s", repo.id, e)
+                    errors.append({"repo_id": repo.id, "error": str(e)})
+        else:
+            logger.debug("[Watchdog] Pass-3: No total_files mismatches found.")
+
+    except Exception as e:
+        logger.error("[Watchdog] Pass-3 raised: %s", e, exc_info=True)
+        errors.append({"repo_id": "watchdog-pass3", "error": str(e)})
+
+    scanned = len(healed) + len(errors)
+    if scanned > 0:
+        logger.info(
+            "[Watchdog] Scan complete: %d healed/requeued, %d errors",
+            len(healed), len(errors),
+        )
+    return {"healed": healed, "errors": errors, "scanned": scanned}
+
+
 
 
 # ---------------------------------------------------------------------------

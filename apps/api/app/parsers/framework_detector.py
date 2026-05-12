@@ -1,6 +1,9 @@
 import json
+import logging
 import re
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # Framework detection rules
 # Requires (Manifest Dependency) AND (Usage Signal).
@@ -171,17 +174,20 @@ def detect_frameworks(repo_root: Path) -> list[str]:
         if not has_usage and "patterns" in rule:
             compiled = [re.compile(p) for p in rule["patterns"]]
             count = 0
+            _SOURCE_EXTS = {".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".java", ".rb", ".rs", ".kt"}
             for p in all_files:
-                # Only scan likely source files
-                if p.suffix in {".py", ".js", ".ts", ".tsx", ".jsx"} and p.stat().st_size < 100000:
+                # Only scan likely source files under a reasonable size
+                if p.suffix in _SOURCE_EXTS and p.stat().st_size < 200_000:
                     try:
                         content = p.read_text(errors="ignore")
                         if any(pat.search(content) for pat in compiled):
                             has_usage = True
                             break
-                    except: pass
+                    except:
+                        pass
                     count += 1
-                    if count >= 15: break # Cap scan for performance
+                    if count >= 50:  # raised from 15 — catches larger repos
+                        break
 
         is_infra = name in INFRA_FRAMEWORKS
         # Stricter infra check: must have dependency AND usage if it's infra

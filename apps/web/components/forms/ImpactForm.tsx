@@ -496,7 +496,7 @@ export function ImpactForm({ repoId }: Props) {
                               <button className="text-slate-500 hover:text-indigo-400 p-1"><FileCode className="h-3 w-3" /></button>
                             </Link>
                           )}
-                          <Link href={`/repos/${repoId}/chat`} title="Ask Repo">
+                          <Link href={`/repos/${repoId}/ask`} title="Ask Repo">
                             <button className="text-slate-500 hover:text-indigo-400 p-1"><MessageSquare className="h-3 w-3" /></button>
                           </Link>
                           <Link href={`/repos/${repoId}/flows?mode=file&query=${encodeURIComponent(file.path)}`} title="Trace flow">
@@ -588,7 +588,7 @@ export function ImpactForm({ repoId }: Props) {
                             <button className="text-slate-500 hover:text-indigo-400 p-1"><FileCode className="h-3 w-3" /></button>
                           </Link>
                         )}
-                        <Link href={`/repos/${repoId}/chat`}>
+                        <Link href={`/repos/${repoId}/ask`}>
                           <button className="text-slate-500 hover:text-indigo-400 p-1"><MessageSquare className="h-3 w-3" /></button>
                         </Link>
                       </div>
@@ -662,7 +662,7 @@ export function ImpactForm({ repoId }: Props) {
                 </Button>
               </Link>
             )}
-            <Link href={`/repos/${repoId}/chat`}>
+            <Link href={`/repos/${repoId}/ask`}>
               <Button variant="ghost" size="sm" className="text-xs h-7">
                 <ArrowRight className="mr-1.5 h-3.5 w-3.5" />Ask Repo
               </Button>

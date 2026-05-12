@@ -13,7 +13,7 @@ import {
   Copy, Check, GitBranch, Workflow, Zap, Flame,
   FileCode, BookOpen, AlertTriangle, Layers,
   ExternalLink, MessageSquare, Clock, Sparkles,
-  Shield, Star, ArrowRight, Play,
+  Shield, Star, ArrowRight, Play, Brain,
 } from "lucide-react";
 
 type Props = {
@@ -163,6 +163,30 @@ function DemoScriptCard({ result }: { result: GuidedDemoResult }) {
     ...(impressive?.points?.slice(0, 2) || []),
   ].filter(Boolean) as string[];
 
+  // Split presentation_script into narrative + analysis block
+  const rawScript = s.presentation_script ?? "";
+  const analysisMarker = "🧠 Analysis:";
+  const analysisIdx = rawScript.indexOf(analysisMarker);
+
+  const narrativePart = analysisIdx >= 0
+    ? rawScript.slice(0, analysisIdx).trim()
+    : rawScript;
+
+  const analysisPart = analysisIdx >= 0
+    ? rawScript.slice(analysisIdx + analysisMarker.length).trim()
+    : "";
+
+  // Parse bullet lines from analysis block
+  const analysisLines = analysisPart
+    .split("\n")
+    .map(l => l.replace(/^[•\-]\s*/, "").trim())
+    .filter(Boolean);
+
+  // Build flow steps for the execution path strip
+  const flowSteps = s.main_flow_summary
+    ? s.main_flow_summary.split(" → ").filter(Boolean)
+    : [];
+
   return (
     <div className="rounded-xl border border-emerald-500/20 bg-emerald-950/10 p-5 space-y-4">
       <div className="flex items-center justify-between gap-3">
@@ -171,14 +195,85 @@ function DemoScriptCard({ result }: { result: GuidedDemoResult }) {
           <h2 className="text-sm font-bold text-white">2-Minute Demo Script</h2>
           <Badge color="emerald">Say This</Badge>
         </div>
-        <CopyButton text={[s.presentation_script, ...bullets].join("\n")} label="Copy Script" />
+        <CopyButton text={rawScript} label="Copy Script" />
       </div>
 
-      {/* Presentation script */}
-      {s.presentation_script && (
-        <div className="rounded-lg border border-emerald-500/15 bg-emerald-950/20 px-4 py-3">
-          <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-500/70 mb-1.5">Say this to open your demo:</div>
-          <p className="text-sm text-emerald-100 leading-relaxed italic">"{s.presentation_script}"</p>
+      {/* Jarvis-mode narrative */}
+      {narrativePart && (
+        <div className="rounded-lg border border-emerald-500/15 bg-emerald-950/20 px-4 py-3 space-y-2">
+          <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-500/70">
+            Say this to open your demo:
+          </div>
+          <p className="text-sm text-emerald-100 leading-relaxed italic">
+            &ldquo;{narrativePart}&rdquo;
+          </p>
+        </div>
+      )}
+
+      {/* 🧠 Agent Analysis Block */}
+      {analysisLines.length > 0 && (
+        <div className="rounded-lg border border-violet-500/20 bg-violet-950/20 px-4 py-3 space-y-2">
+          <div className="flex items-center gap-2 mb-1">
+            <Brain size={13} className="text-violet-400" />
+            <span className="text-[10px] font-bold uppercase tracking-widest text-violet-400">
+              Agent Analysis
+            </span>
+          </div>
+          <ul className="space-y-1.5">
+            {analysisLines.map((line, i) => {
+              // Colour-code by agent prefix
+              const isFlow = line.startsWith("Flow Agent:");
+              const isRisk = line.startsWith("Risk Agent:");
+              const isTest = line.startsWith("Test Agent:");
+              const dotColor = isFlow
+                ? "bg-blue-400"
+                : isRisk
+                ? "bg-rose-400"
+                : isTest
+                ? "bg-amber-400"
+                : "bg-violet-400";
+              const textColor = isFlow
+                ? "text-blue-300"
+                : isRisk
+                ? "text-rose-300"
+                : isTest
+                ? "text-amber-300"
+                : "text-violet-300";
+              return (
+                <li key={i} className="flex items-start gap-2 text-xs">
+                  <span className={cn("h-1.5 w-1.5 rounded-full mt-1.5 shrink-0", dotColor)} />
+                  <span className={cn("leading-relaxed", textColor)}>{line}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {/* Execution flow intelligence strip */}
+      {flowSteps.length > 0 && (
+        <div className="rounded-lg border border-white/5 bg-slate-900/40 px-4 py-3 space-y-2">
+          <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            Execution Path
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {flowSteps.map((step, i) => (
+              <span key={i} className="flex items-center gap-1.5">
+                <span className="rounded border border-indigo-500/20 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-mono text-indigo-300">
+                  {step}
+                </span>
+                {i < flowSteps.length - 1 && (
+                  <ArrowRight size={11} className="text-slate-600 shrink-0" />
+                )}
+              </span>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            Flow confidence is derived from static analysis signals.
+            {s.main_flow_summary
+              ? " Runtime behavior may differ — validate through testing."
+              : " Re-index to improve execution path visibility."}
+          </p>
         </div>
       )}
 
@@ -525,30 +620,49 @@ function VivaCard({ q, index }: { q: GuidedDemoResult["viva_questions"][0]; inde
 
   return (
     <div className={cn("rounded-xl border overflow-hidden", isDefense ? "border-rose-500/20" : "border-white/5")}>
-      <button
-        onClick={() => setOpen(v => !v)}
-        className={cn("w-full flex items-start gap-3 px-4 py-3.5 text-left transition-colors",
-          isDefense ? "hover:bg-rose-500/5" : "hover:bg-white/[0.02]"
-        )}
-      >
-        <span className={cn("h-5 w-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5",
-          `bg-${cfg.color}-500/15 text-${cfg.color}-400`
-        )}>
-          {index + 1}
-        </span>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
-            <Badge color={cfg.color}>{cfg.icon}<span className="ml-1">{cfg.label}</span></Badge>
-            {isDefense && <Badge color="rose">⚔ Defense</Badge>}
+      {/* Header row — outer div, NOT a button, to avoid nested interactive elements */}
+      <div className={cn(
+        "flex items-start gap-3 px-4 py-3.5 transition-colors cursor-pointer",
+        isDefense ? "hover:bg-rose-500/5" : "hover:bg-white/[0.02]"
+      )}>
+        {/* Expand toggle — takes up most of the row */}
+        <button
+          type="button"
+          onClick={() => setOpen(v => !v)}
+          className="flex items-start gap-3 flex-1 min-w-0 text-left"
+          aria-expanded={open}
+        >
+          <span className={cn(
+            "h-5 w-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5",
+            `bg-${cfg.color}-500/15 text-${cfg.color}-400`
+          )}>
+            {index + 1}
+          </span>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 mb-1">
+              <Badge color={cfg.color}>{cfg.icon}<span className="ml-1">{cfg.label}</span></Badge>
+              {isDefense && <Badge color="rose">⚔ Defense</Badge>}
+            </div>
+            <p className="text-sm font-medium text-slate-200 mb-1">{q.question}</p>
+            <p className="text-xs text-slate-400 leading-relaxed">{q.short_answer}</p>
           </div>
-          <div className="text-sm font-medium text-slate-200 mb-1">{q.question}</div>
-          <div className="text-xs text-slate-400 leading-relaxed">{q.short_answer}</div>
-        </div>
+        </button>
+
+        {/* Action buttons — siblings of the toggle, NOT nested inside it */}
         <div className="flex items-center gap-1 shrink-0 mt-0.5">
           <CopyButton text={`Q: ${q.question}\n\nA: ${q.long_answer}`} />
-          {open ? <ChevronDown size={14} className="text-slate-500" /> : <ChevronRight size={14} className="text-slate-500" />}
+          <button
+            type="button"
+            onClick={() => setOpen(v => !v)}
+            className="p-1 text-slate-500 hover:text-slate-300 transition-colors"
+            aria-label={open ? "Collapse" : "Expand"}
+          >
+            {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </button>
         </div>
-      </button>
+      </div>
+
+      {/* Expanded answer */}
       {open && (
         <div className={cn("px-4 pb-4 border-t", isDefense ? "border-rose-500/10" : "border-white/5")}>
           <div className="mt-3 text-xs text-slate-300 leading-relaxed bg-slate-950/40 rounded-lg p-3 border border-white/5 whitespace-pre-line">
@@ -735,24 +849,24 @@ export function GuidedDemoClient({ repoId, initialResult }: Props) {
           <SummarySection summary={result.summary} />
 
           {/* B. Modules */}
-          {result.modules.length > 0 && <ModulesSection modules={result.modules} />}
+          {(result.modules?.length ?? 0) > 0 && <ModulesSection modules={result.modules} />}
 
           {/* C. Workflows */}
-          {result.workflows.length > 0 && <WorkflowsSection workflows={result.workflows} repoId={repoId} />}
+          {(result.workflows?.length ?? 0) > 0 && <WorkflowsSection workflows={result.workflows} repoId={repoId} />}
 
           {/* D. Hotspots */}
-          {result.hotspots.length > 0 && <HotspotsSection hotspots={result.hotspots} repoId={repoId} />}
+          {(result.hotspots?.length ?? 0) > 0 && <HotspotsSection hotspots={result.hotspots} repoId={repoId} />}
 
           {/* E. Starting Points */}
-          {result.starting_points.length > 0 && <StartingPointsSection points={result.starting_points} repoId={repoId} />}
+          {(result.starting_points?.length ?? 0) > 0 && <StartingPointsSection points={result.starting_points} repoId={repoId} />}
 
           {/* F. Viva Q&A */}
-          {result.viva_questions.length > 0 && <VivaSection questions={result.viva_questions} />}
+          {(result.viva_questions?.length ?? 0) > 0 && <VivaSection questions={result.viva_questions} />}
 
           {/* Notes */}
-          {result.notes.length > 0 && (
+          {(result.notes?.length ?? 0) > 0 && (
             <div className="rounded-xl border border-white/5 bg-slate-900/20 px-4 py-3 space-y-1">
-              {result.notes.map((note, i) => (
+              {(result.notes ?? []).map((note, i) => (
                 <p key={i} className="text-[11px] text-slate-600 flex items-start gap-1.5">
                   <span className="mt-0.5 shrink-0">•</span>{note}
                 </p>

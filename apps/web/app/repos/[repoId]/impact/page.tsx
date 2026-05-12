@@ -1,38 +1,77 @@
-import { PageHeader } from "@/components/common/PageHeader";
-import { RepoSubnav } from "@/components/layout/RepoSubnav";
-import { RepoNotReady } from "@/components/repo/RepoNotReady";
-import { getRepository } from "@/lib/api";
+import { getKnowledgeGraph, getExecutionFlow } from "@/lib/api";
+import { ImpactLayout } from "@/components/repo/ImpactLayout";
+
+import type { SystemSignal } from "@/components/repo/SystemSignals";
+import { Suspense } from "react";
+import { ContextStrip } from "@/components/common/ContextStrip";
 import { Zap } from "lucide-react";
-import { ImpactForm } from "@/components/forms/ImpactForm";
-import { getRepoReadiness, isAnalysisReady } from "@/lib/repoReadiness";
 
 type Props = {
   params: Promise<{ repoId: string }>;
+  searchParams: Promise<{ target?: string; source?: string; from?: string; file?: string; node?: string }>;
 };
 
 export const dynamic = "force-dynamic";
 
-export default async function RepoImpactPage({ params }: Props) {
+export default async function RepoImpactPage({ params, searchParams }: Props) {
   const { repoId } = await params;
+  const sp = await searchParams;
 
-  const repo = await getRepository(repoId).catch(() => null);
-  const status = repo?.status ?? "unknown";
-  const readiness = getRepoReadiness(status);
-  const ready = isAnalysisReady(status);
+  const initialTarget = sp.target ?? sp.file ?? "";
+  const contextFile   = sp.file ?? sp.from ?? null;
+  const contextNode   = sp.node ?? null;
+  const contextSource = sp.source ?? null;
+
+  const subtitle = contextFile
+    ? contextNode
+      ? `Impact analysis for ${contextNode}() in ${contextFile.split("/").pop()} (from ${contextSource ?? "graph"})`
+      : `Impact analysis for ${contextFile.split("/").pop()} (from ${contextSource ?? "graph"})`
+    : "Change impact and risk prediction";
+
+
+
+  let graphData: any = null;
+  let flowData: any = null;
+  try { graphData = await getKnowledgeGraph(repoId, { view: "clusters", max_nodes: 20 }); } catch { /* graceful */ }
+  try { flowData = await getExecutionFlow(repoId, { mode: "primary", depth: 3 }); } catch { /* graceful */ }
+
+  const isSparse           = graphData?.graph_stats?.sparse ?? (graphData?.total_resolved_edges ?? 0) < 5;
+  const nodeCount          = Array.isArray(graphData?.nodes) ? graphData.nodes.length : 0;
+  const selectedEntrypoint = flowData?.selected_entrypoint ?? null;
+  const flowNodes          = flowData?.paths?.[0]?.nodes ?? [];
+
+  const signals: SystemSignal[] = [
+    { label: "Graph coverage", value: nodeCount > 0 ? (isSparse ? "Sparse" : `${nodeCount} nodes`) : "Indexing…", tone: nodeCount === 0 ? "critical" : isSparse ? "warning" : "success" },
+    ...(selectedEntrypoint ? [{ label: "Entrypoint", value: selectedEntrypoint.split("/").pop() ?? selectedEntrypoint, tone: "normal" as const, href: `/repos/${repoId}/flows?source=impact` }] : []),
+    ...(flowNodes.length > 0 ? [{ label: "Flow depth", value: `${flowNodes.length} nodes`, tone: "normal" as const, href: `/repos/${repoId}/flows?source=impact` }] : []),
+  ];
+
+  const signalHint     = nodeCount === 0 ? "Re-index → unlock impact analysis" : isSparse ? "Re-index → improve analysis accuracy" : undefined;
+  const signalHintHref = signalHint ? `/repos/${repoId}` : undefined;
 
   return (
-    <div className="space-y-8 pb-16">
-      <PageHeader
-        title="PR Impact Analysis"
-        subtitle="Paste a diff or list changed files to analyze blast radius and review priority."
-        icon={<Zap className="h-5 w-5" />}
-      />
-      <RepoSubnav repoId={repoId} repoStatus={status} />
-      {!ready ? (
-        <RepoNotReady repoId={repoId} status={status} readiness={readiness} featureName="PR Impact Analysis" />
-      ) : (
-        <ImpactForm repoId={repoId} />
+    <>
+      <Suspense><ContextStrip repoId={repoId} /></Suspense>
+
+      {contextFile && (
+        <header className="secondary-focus mb-4">
+          <div className="flex items-center gap-3">
+            <Zap size={20} className="text-muted shrink-0" />
+            <div>
+              <h1 className="text-title">Impact</h1>
+              <p className="text-body">{subtitle}</p>
+            </div>
+          </div>
+        </header>
       )}
-    </div>
+
+      <ImpactLayout
+        repoId={repoId}
+        initialTarget={initialTarget}
+        signals={signals}
+        signalHint={signalHint}
+        signalHintHref={signalHintHref}
+      />
+    </>
   );
 }

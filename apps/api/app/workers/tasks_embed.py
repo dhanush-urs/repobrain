@@ -1,6 +1,6 @@
 from app.db.models.repo_job import RepoJob
 from app.db.models.repository import Repository
-from app.db.session import SessionLocal
+from app.db.session import WorkerSessionLocal
 from app.services.embedding_service import EmbeddingService
 from app.utils.time import utc_now
 from app.workers.celery_app import celery_app
@@ -8,7 +8,7 @@ from app.workers.celery_app import celery_app
 
 @celery_app.task(name="app.workers.tasks_embed.embed_repository")
 def embed_repository(repository_id: str, job_id: str) -> dict:
-    db = SessionLocal()
+    db = WorkerSessionLocal()
 
     try:
         repository = db.get(Repository, repository_id)

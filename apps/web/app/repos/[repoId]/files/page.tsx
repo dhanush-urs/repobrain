@@ -2,10 +2,8 @@ import { Card } from "@/components/common/Card";
 import { PageHeader } from "@/components/common/PageHeader";
 import { RepoSubnav } from "@/components/layout/RepoSubnav";
 import { FileFilters } from "@/components/repo/FileFilters";
-import { RepoNotReady } from "@/components/repo/RepoNotReady";
 import { getRepository, getRepositoryFiles } from "@/lib/api";
 import { Clock, Database } from "lucide-react";
-import { getRepoReadiness, isAnalysisReady } from "@/lib/repoReadiness";
 
 type Props = {
   params: Promise<{ repoId: string }>;
@@ -18,16 +16,13 @@ export default async function RepoFilesPage({ params }: Props) {
 
   const repo = await getRepository(repoId).catch(() => null);
   const repoStatus = repo?.status ?? "unknown";
-  const readiness = getRepoReadiness(repoStatus);
-  const ready = isAnalysisReady(repoStatus);
 
+  // Always attempt to fetch files — degrade gracefully when unavailable
   let data = null;
-  if (ready) {
-    try {
-      data = await getRepositoryFiles(repoId, 300);
-    } catch {
-      data = null;
-    }
+  try {
+    data = await getRepositoryFiles(repoId, 300);
+  } catch {
+    data = null;
   }
 
   return (
@@ -40,20 +35,16 @@ export default async function RepoFilesPage({ params }: Props) {
 
       <RepoSubnav repoId={repoId} repoStatus={repoStatus} />
 
-      {!ready ? (
-        <RepoNotReady repoId={repoId} status={repoStatus} readiness={readiness} featureName="File Explorer" />
-      ) : (
-        <FilesContent repoId={repoId} data={data} />
-      )}
+      <FilesContent repoId={repoId} data={data} repoStatus={repoStatus} />
     </div>
   );
 }
 
-function FilesContent({ repoId, data }: { repoId: string; data: any }) {
+function FilesContent({ repoId, data, repoStatus }: { repoId: string; data: any; repoStatus: string }) {
   const hasData = data && Array.isArray(data.items);
   const isEmpty = !hasData || data.items.length === 0;
-  const dataStatus = (data?.status || "unknown").toLowerCase();
-  const inProgressStates = ["pending", "queued", "running", "syncing", "indexing", "parsing", "embedding"];
+  const dataStatus = (data?.status || repoStatus || "unknown").toLowerCase();
+  const inProgressStates = ["connected", "pending", "queued", "running", "syncing", "indexing", "parsing", "embedding"];
   const isInProgress = inProgressStates.includes(dataStatus);
 
   if (isEmpty) {
@@ -67,17 +58,17 @@ function FilesContent({ repoId, data }: { repoId: string; data: any }) {
           )}
         </div>
         <h3 className="text-base font-bold text-slate-200 mb-1 tracking-tight">
-          {isInProgress ? "Inventory Sync Active" : "No Files Detected"}
+          {isInProgress ? "Files are being indexed…" : "No Files Detected"}
         </h3>
         <p className="text-[12px] text-slate-600 max-w-sm mx-auto leading-relaxed font-medium">
           {isInProgress
-            ? "Building repository file inventory. Files will appear shortly."
+            ? "Repository files will appear here as indexing progresses."
             : "No indexed files found. Try re-indexing the repository."}
         </p>
         {isInProgress && (
           <div className="mt-6 flex items-center gap-2 px-2.5 py-1 rounded border border-indigo-500/20 bg-indigo-500/5 text-[9px] font-bold text-indigo-400 uppercase tracking-widest">
             <div className="h-1 w-1 rounded-full bg-indigo-500/50 animate-pulse" />
-            Building Index
+            Indexing in progress
           </div>
         )}
       </Card>

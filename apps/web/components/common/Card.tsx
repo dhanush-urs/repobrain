@@ -4,18 +4,19 @@ import { cn } from "@/lib/utils";
 type Props = {
   children: ReactNode;
   className?: string;
+  interactive?: boolean;
 };
 
-export function Card({ children, className }: Props) {
+export function Card({ children, className, interactive }: Props) {
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-xl border border-white/5 bg-card/40 p-5 transition-colors duration-300 hover:border-white/10",
-        "inner-glow shadow-sm",
+        "surface-flat p-4 rounded-[4px] space-y-3 transition-minimal",
+        interactive && "interactive-hover cursor-pointer",
         className
       )}
     >
-      <div className="relative z-10">{children}</div>
+      {children}
     </div>
   );
 }

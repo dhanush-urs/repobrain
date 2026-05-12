@@ -6,11 +6,11 @@ export function ActionConsole({ message }: Props) {
   if (!message) return null;
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-black p-4">
-      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-emerald-400">
+    <div className="surface-flat p-4 font-mono">
+      <div className="mb-3 text-meta font-bold uppercase tracking-widest text-success">
         Action Console
       </div>
-      <pre className="text-xs text-slate-300">{message}</pre>
+      <pre className="text-[11px] text-muted-foreground whitespace-pre-wrap">{message}</pre>
     </div>
   );
 }

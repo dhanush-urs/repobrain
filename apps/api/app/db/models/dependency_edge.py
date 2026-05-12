@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -32,5 +32,17 @@ class DependencyEdge(Base):
     edge_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     source_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     target_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Evidence fields — populated by graph_builder_v2
+    line_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    line_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    decorator_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    http_method: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    code_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Verification fields
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    basis: Mapped[str | None] = mapped_column(String(50), nullable=True)  # "call_graph" | "inferred_import" | "semantic"
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -20,13 +20,11 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
 
   const currentStatus = repo?.status || initialStatus;
 
-  // Compute states strictly
   const isProcessing = useMemo(() => {
     const s = (currentStatus || "").toLowerCase();
     return ["queued", "running", "parsing", "indexing", "embedding", "processing"].includes(s);
   }, [currentStatus]);
 
-  // Polling logic
   useEffect(() => {
     let intervalId: NodeJS.Timeout | null = null;
     let isMounted = true;
@@ -36,30 +34,24 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
       try {
         const latest = await getRepository(repoId);
         
-        // Fetch real status text from the latest job so Action Console is truthful
         try {
           const jobsRes = await getJobs(repoId, 1);
           if (jobsRes.items && jobsRes.items.length > 0) {
             setMessage(jobsRes.items[0].message || "Processing...");
           }
-        } catch {
-          // ignore job fetch errors
-        }
+        } catch { /* ignore */ }
 
         if (latest && latest.status !== currentStatus) {
-          router.refresh(); // Trigger Server Component re-render
+          router.refresh();
         }
         if (latest) {
           setRepo(latest);
         }
-      } catch {
-        // ignore polling failures gracefully
-      }
+      } catch { /* ignore */ }
     }
 
     if (isProcessing) {
       setPolling(true);
-      // Fetch immediately on mount if processing, and update action console
       refreshData();
       intervalId = setInterval(refreshData, 2000);
     } else {
@@ -74,12 +66,14 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-white/5 bg-slate-950/60 p-4">
-        <div className="flex items-center gap-3">
-          <RepoStatusBadge status={currentStatus} />
-          {polling && (
-            <span className="text-xs text-amber-300 animate-pulse">Syncing…</span>
-          )}
+      <div className="surface-flat p-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <RepoStatusBadge status={currentStatus} />
+            {polling && (
+              <span className="text-meta text-warning">Syncing…</span>
+            )}
+          </div>
         </div>
       </div>
       <ActionConsole message={message} />

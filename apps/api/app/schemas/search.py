@@ -37,6 +37,11 @@ class SearchResponse(BaseModel):
 class AskRepoRequest(BaseModel):
     question: str = Field(..., min_length=3)
     top_k: int = Field(default=5, ge=1, le=10)
+    # File-scoped querying: restrict retrieval to a single file
+    file_id: str | None = Field(default=None, description="If set, only retrieve from this file (strict file-scoped mode)")
+    file_path: str | None = Field(default=None, description="Alternative to file_id — resolve by path")
+    # Strict grounding: never generate if answer not in context
+    strict_grounding: bool = Field(default=False, description="If True, return 'not found' instead of generating when context is insufficient")
 
 
 class AskRepoCitation(BaseModel):
@@ -59,6 +64,9 @@ class AskRepoResponse(BaseModel):
     query_type: str | None = None
     answer_mode: str | None = None
     snippet_found: bool | None = None
+    # Grounding metadata
+    reason: str | None = None          # populated when mode=not_found
+    debug_trace: dict | None = None    # retrieval_mode, top_score, chunk_count, rejected
     # Line-level resolution fields (populated for line_impact / line_change_impact queries)
     resolved_file: str | None = None
     resolved_line_number: int | None = None

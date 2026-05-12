@@ -22,12 +22,32 @@ def _parse_github_repo_url(repo_url: str) -> tuple[str, str]:
     Accepts:
     - https://github.com/owner/name
     - https://github.com/owner/name.git
+
+    Raises ValueError for any URL that is not a valid HTTPS GitHub URL.
+    This is the primary guard against malformed URLs (e.g. leading quotes,
+    wrong scheme, non-GitHub hosts) entering the pipeline.
     """
-    parsed = urlparse(repo_url)
+    # Strip leading/trailing whitespace before parsing — catches the
+    # common copy-paste artifact of a leading quote: "'https://..."
+    cleaned = repo_url.strip()
+    parsed = urlparse(cleaned)
+
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(
+            f"Invalid repository URL: expected an https://github.com/... URL, "
+            f"got scheme='{parsed.scheme}'. Received: {repo_url!r}"
+        )
+
+    if "github.com" not in (parsed.netloc or "").lower():
+        raise ValueError(
+            f"Invalid repository URL: only github.com repositories are supported. "
+            f"Received: {cleaned!r}"
+        )
+
     path_parts = [part for part in parsed.path.strip("/").split("/") if part]
 
     if len(path_parts) < 2:
-        raise ValueError("Invalid GitHub repository URL")
+        raise ValueError("Invalid GitHub repository URL: expected https://github.com/owner/repo")
 
     owner = path_parts[0]
     name = path_parts[1].removesuffix(".git")

@@ -125,6 +125,15 @@ export async function getRepository(repoId: string): Promise<Repository | null> 
   return data ? normalizeRepository(data) : null;
 }
 
+export async function getOverviewInsights(repoId: string): Promise<import("@/lib/types").OverviewInsights | null> {
+  return safeFetch(
+    `/repos/${repoId}/overview-insights`,
+    { cache: "no-store" },
+    null,
+    8000,
+  );
+}
+
 export async function createRepository(payload: {
   repo_url: string;
   branch: string;
@@ -575,4 +584,301 @@ export async function generateGuidedDemo(repoId: string): Promise<GuidedDemoResu
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Multi-Agent Repo Intelligence
+// ---------------------------------------------------------------------------
+
+export type AgentRunResponse = {
+  repo_id: string;
+  status: "running" | "idle" | "completed" | "failed";
+  message?: string;
+};
+
+export async function runAgents(repoId: string): Promise<AgentRunResponse> {
+  return safeFetch(
+    `/repos/${repoId}/agents/run`,
+    { method: "POST", cache: "no-store" },
+    { repo_id: repoId, status: "failed" as const, message: "Failed to start analysis" },
+    10000,
+  );
+}
+
+export async function getAgents(repoId: string): Promise<import("@/lib/types").AgentAnalysisResult> {
+  return safeFetch(
+    `/repos/${repoId}/agents`,
+    { cache: "no-store" },
+    {
+      repo_id: repoId,
+      status: "idle" as const,
+      agents: {
+        architecture: {} as import("@/lib/types").ArchitectureAgentResult,
+        flow: {} as import("@/lib/types").FlowAgentResult,
+        risk: {} as import("@/lib/types").RiskAgentResult,
+        test: {} as import("@/lib/types").TestAgentResult,
+      },
+      coordinator: { summary: "", insights: [], recommendations: [], health_score: null, health_label: null },
+      generated_at: null,
+    },
+    30000,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Self-Healing System
+// ---------------------------------------------------------------------------
+
+export type SystemHealthReport = {
+  repo_id: string;
+  health_score: number;
+  health_label: "good" | "fair" | "degraded";
+  health_color: "green" | "yellow" | "red";
+  status: string;
+  issues: string[];
+  signals: {
+    indexing_status?: string;
+    failure_type?: string | null;
+    retry_count?: number;
+    file_count?: number;
+    chunk_count?: number;
+    edge_count?: number;
+    graph_density?: number;
+    flow_confidence?: number;
+    flow_basis?: string;
+    test_count?: number;
+    test_ratio?: number;
+    truthful_status?: string;
+  };
+  jarvis_message: string;
+  computed_at: string;
+  available_actions?: string[];
+  can_self_heal?: boolean;
+  // self-heal response extras
+  recovery_triggered?: boolean;
+  actions_triggered?: string[];
+  message?: string;
+};
+
+export async function getSystemHealth(repoId: string): Promise<SystemHealthReport | null> {
+  return safeFetch(
+    `/repos/${repoId}/system-health`,
+    { cache: "no-store" },
+    null,
+    8000,
+  );
+}
+
+export async function triggerSelfHeal(repoId: string): Promise<SystemHealthReport | null> {
+  return safeFetch(
+    `/repos/${repoId}/self-heal`,
+    { method: "POST", cache: "no-store" },
+    null,
+    15000,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Explainability + Limitations
+// ---------------------------------------------------------------------------
+
+export type ScoreFactor = {
+  name: string;
+  impact: number;
+  reason: string;
+};
+
+export type ScoreBreakdown = {
+  repo_id: string;
+  score: number;
+  health_label: string;
+  factors: ScoreFactor[];
+  reasoning: string;
+  issues: string[];
+  recovery_actions: Array<{
+    action: string;
+    recovery_reason: string;
+    priority: number;
+  }>;
+  computed_at: string;
+};
+
+export type SystemLimitations = {
+  repo_id: string;
+  health_score: number;
+  capabilities: string[];
+  limitations: string[];
+  analysis_basis: {
+    flow_type: string;
+    graph_coverage: string;
+    embedding_coverage: string;
+    test_coverage: string;
+  };
+  disclaimer: string;
+  computed_at: string;
+};
+
+export type DebateChallenge = {
+  challenger: string;
+  challenged: string;
+  claim: string;
+  severity: "low" | "medium" | "high";
+};
+
+export type ConfidenceEvolution = {
+  has_previous: boolean;
+  previous_score?: number;
+  current_score?: number;
+  delta?: number;
+  trend?: "improved" | "declined" | "stable";
+  message: string;
+  previous_run_at?: string;
+};
+
+export async function getScoreBreakdown(repoId: string): Promise<ScoreBreakdown | null> {
+  return safeFetch(
+    `/repos/${repoId}/score-breakdown`,
+    { cache: "no-store" },
+    null,
+    8000,
+  );
+}
+
+export async function getSystemLimitations(repoId: string): Promise<SystemLimitations | null> {
+  return safeFetch(
+    `/repos/${repoId}/limitations`,
+    { cache: "no-store" },
+    null,
+    8000,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Predictive Intelligence
+// ---------------------------------------------------------------------------
+
+export type SimulationFactor = {
+  name: string;
+  impact: number;
+  old_deduction: number;
+  new_deduction: number;
+  reason: string;
+};
+
+export type SimulationResult = {
+  repo_id: string;
+  current_score: number;
+  projected_score: number;
+  delta: number;
+  changes_applied: string[];
+  factors: SimulationFactor[];
+  projection_message: string;
+  current_signals: Record<string, number>;
+  projected_signals: Record<string, number>;
+  computed_at: string;
+};
+
+export type ActionPriority = {
+  action: string;
+  label: string;
+  description: string;
+  score_gain: number;
+  projected_score: number;
+  effort: "low" | "medium" | "high";
+  rationale: string;
+};
+
+export type ActionPriorityResult = {
+  repo_id: string;
+  current_score: number;
+  actions: ActionPriority[];
+  top_recommendation: string;
+  computed_at: string;
+};
+
+export type RiskForecastResult = {
+  repo_id: string;
+  changed_files: string[];
+  resolved_changed_files: string[];
+  unresolved_files: string[];
+  affected_files: Array<{
+    file_id: string;
+    path: string;
+    name: string;
+    dependency_depth: number;
+    risk_score: number;
+    risk_level: string;
+  }>;
+  affected_count: number;
+  downstream_dependencies: number;
+  flow_paths_affected: number;
+  risk_increase: number;
+  forecast_message: string;
+  computed_at: string;
+};
+
+export type ConfidenceStability = {
+  repo_id: string;
+  score_history: Array<{ score: number; generated_at: string | null }>;
+  mean_score: number;
+  variance: number;
+  std_dev: number;
+  min_score: number;
+  max_score: number;
+  range: number;
+  stability_label: "stable" | "variable" | "unstable";
+  stability_message: string;
+  computed_at: string;
+};
+
+export async function simulateChanges(
+  repoId: string,
+  changes: Array<{ type: string; value?: number }>,
+): Promise<SimulationResult | null> {
+  return safeFetch(
+    `/repos/${repoId}/simulate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ hypothetical_changes: changes }),
+    },
+    null,
+    10000,
+  );
+}
+
+export async function getActionPriority(repoId: string): Promise<ActionPriorityResult | null> {
+  return safeFetch(
+    `/repos/${repoId}/action-priority`,
+    { cache: "no-store" },
+    null,
+    8000,
+  );
+}
+
+export async function getRiskForecast(
+  repoId: string,
+  changedFiles: string[],
+): Promise<RiskForecastResult | null> {
+  return safeFetch(
+    `/repos/${repoId}/risk-forecast`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ changed_files: changedFiles }),
+    },
+    null,
+    10000,
+  );
+}
+
+export async function getConfidenceStability(repoId: string): Promise<ConfidenceStability | null> {
+  return safeFetch(
+    `/repos/${repoId}/confidence-stability`,
+    { cache: "no-store" },
+    null,
+    8000,
+  );
 }

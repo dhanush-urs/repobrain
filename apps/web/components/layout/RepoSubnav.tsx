@@ -4,96 +4,134 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { isAnalysisReady } from "@/lib/repoReadiness";
-import { 
-  BarChart3, 
-  FileCode, 
-  Search, 
-  MessageSquare, 
-  History,
+import {
+  BarChart3,
+  FileCode,
+  Search,
   GitBranch,
   Zap,
   Workflow,
   Presentation,
-  Lock
+  Bot,
 } from "lucide-react";
 
 type Props = {
   repoId: string;
   repoStatus?: string | null;
+  variant?: "horizontal" | "vertical";
 };
 
-export function RepoSubnav({ repoId, repoStatus }: Props) {
+const NAV_ITEMS = (repoId: string) => [
+  { label: "Overview",    href: `/repos/${repoId}`,             icon: <BarChart3 size={14} /> },
+  { label: "Graph",       href: `/repos/${repoId}/graph`,       icon: <GitBranch size={14} /> },
+  { label: "Agents",      href: `/repos/${repoId}/agents`,      icon: <Bot size={14} /> },
+  { label: "Impact",      href: `/repos/${repoId}/impact`,      icon: <Zap size={14} /> },
+  { label: "Flows",       href: `/repos/${repoId}/flows`,       icon: <Workflow size={14} /> },
+  { label: "Files",       href: `/repos/${repoId}/files`,       icon: <FileCode size={14} /> },
+  { label: "Ask Repo",    href: `/repos/${repoId}/ask`,         icon: <Search size={14} /> },
+  { label: "Guided Demo", href: `/repos/${repoId}/guided-demo`, icon: <Presentation size={14} /> },
+];
+
+function getStatusDot(status: string | null | undefined): string {
+  if (!status) return "bg-slate-500/40";
+  const s = status.toLowerCase();
+  if (s === "ready") return "bg-emerald-400";
+  if (s === "failed" || s === "error") return "bg-rose-400";
+  if (s === "embedding") return "bg-purple-400 animate-pulse";
+  if (["indexing", "parsing", "cloning"].includes(s)) return "bg-blue-400 animate-pulse";
+  return "bg-slate-500/60";
+}
+
+function getStatusLabel(status: string | null | undefined): string | null {
+  if (!status) return null;
+  const s = status.toLowerCase();
+  if (s === "ready") return null; // don't clutter sidebar when ready
+  return s;
+}
+
+export function RepoSubnav({ repoId, repoStatus, variant = "vertical" }: Props) {
   const pathname = usePathname();
-  const ready = isAnalysisReady(repoStatus);
+  const navItems = NAV_ITEMS(repoId);
+  const statusLabel = getStatusLabel(repoStatus);
+  const statusDot = getStatusDot(repoStatus);
 
-  // Analysis-dependent tabs — muted when repo is not ready
-  const ANALYSIS_TABS = new Set([
-    "Guided Demo", "Ask Repo", "Files", "Search",
-    "Knowledge Graph", "Execution Map", "Impact",
-  ]);
+  // ── Horizontal (page-level tab bar) ──────────────────────────────────────
+  if (variant === "horizontal") {
+    return (
+      <div className="mb-6 overflow-x-auto border-b border-border">
+        <nav
+          className="flex items-center gap-1 min-w-max"
+          role="navigation"
+          aria-label="Repository sections"
+        >
+          {navItems.map((item) => {
+            const isActive =
+              pathname === item.href ||
+              (item.label !== "Overview" && pathname.startsWith(item.href)) ||
+              (item.label === "Ask Repo" && (pathname.startsWith(`/repos/${repoId}/ask`) || pathname.startsWith(`/repos/${repoId}/search`)));
 
-  const navItems = [
-    { label: "Overview",        href: `/repos/${repoId}`,              icon: <BarChart3 className="h-4 w-4" />,    alwaysEnabled: true },
-    { label: "Guided Demo",     href: `/repos/${repoId}/guided-demo`,  icon: <Presentation className="h-4 w-4" />, alwaysEnabled: false },
-    { label: "Ask Repo",        href: `/repos/${repoId}/chat`,         icon: <MessageSquare className="h-4 w-4" />,alwaysEnabled: false },
-    { label: "Files",           href: `/repos/${repoId}/files`,        icon: <FileCode className="h-4 w-4" />,     alwaysEnabled: false },
-    { label: "Search",          href: `/repos/${repoId}/search`,       icon: <Search className="h-4 w-4" />,       alwaysEnabled: false },
-    { label: "Knowledge Graph", href: `/repos/${repoId}/graph`,        icon: <GitBranch className="h-4 w-4" />,    alwaysEnabled: false },
-    { label: "Execution Map",   href: `/repos/${repoId}/flows`,        icon: <Workflow className="h-4 w-4" />,     alwaysEnabled: false },
-    { label: "Impact",          href: `/repos/${repoId}/impact`,       icon: <Zap className="h-4 w-4" />,          alwaysEnabled: false },
-    { label: "Jobs",            href: `/repos/${repoId}/refresh-jobs`, icon: <History className="h-4 w-4" />,      alwaysEnabled: true },
-  ];
-
-  return (
-    <div className="mb-4 overflow-x-auto">
-      <nav className="flex items-center gap-1 border-b border-white/5 min-w-max px-1">
-        {navItems.map((item) => {
-          const isActive = pathname === item.href || (item.label !== "Overview" && pathname.startsWith(item.href));
-          const isDisabled = !ready && !item.alwaysEnabled;
-
-          if (isDisabled) {
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                title="Available after successful indexing"
                 className={cn(
-                  "group relative flex items-center gap-2 px-3 py-2 text-[10px] font-bold uppercase tracking-wider transition-all duration-200",
-                  "text-slate-700 hover:text-slate-600 cursor-pointer"
+                  "group relative flex items-center gap-2 px-4 py-3 text-[12px] font-medium transition-minimal whitespace-nowrap",
+                  isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                <span className="text-slate-800 group-hover:text-slate-700 transition-colors">
-                  {React.cloneElement(item.icon as React.ReactElement, { size: 13 })}
-                </span>
+                {item.icon}
                 {item.label}
-                <Lock size={9} className="text-slate-800 group-hover:text-slate-700 ml-0.5" />
+                {isActive && (
+                  <div className="absolute bottom-0 left-0 h-0.5 w-full bg-foreground" />
+                )}
               </Link>
             );
-          }
+          })}
+        </nav>
+      </div>
+    );
+  }
 
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "group relative flex items-center gap-2 px-3 py-2 text-[10px] font-bold uppercase tracking-wider transition-all duration-200",
-                isActive
-                  ? "text-slate-100"
-                  : "text-slate-600 hover:text-slate-300"
-              )}
-            >
-              <span className={cn("transition-colors", isActive ? "text-indigo-400" : "text-slate-700 group-hover:text-slate-500")}>
-                {React.cloneElement(item.icon as React.ReactElement, { size: 13 })}
-              </span>
-              {item.label}
-              {isActive && (
-                <div className="absolute bottom-0 left-0 h-0.5 w-full bg-indigo-500 shadow-[0_-4px_8px_rgba(99,102,241,0.2)]" />
-              )}
-            </Link>
-          );
-        })}
-      </nav>
+  // ── Vertical (sidebar) ────────────────────────────────────────────────────
+  return (
+    <div className="space-y-1">
+      <div className="px-3 mb-2 flex items-center justify-between gap-2">
+        <span className="text-[10px] font-bold uppercase tracking-widest text-muted">
+          Repository
+        </span>
+
+        {statusLabel && (
+          <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-muted/70">
+            <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", statusDot)} />
+            {statusLabel}
+          </span>
+        )}
+      </div>
+
+      {navItems.map((item) => {
+        const isActive =
+          pathname === item.href ||
+          (item.label !== "Overview" && pathname.startsWith(item.href)) ||
+          (item.label === "Ask Repo" && (pathname.startsWith(`/repos/${repoId}/ask`) || pathname.startsWith(`/repos/${repoId}/search`)));
+
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            className={cn(
+              "flex items-center gap-3 rounded-md px-3 py-2 text-[13px] font-medium transition-minimal interactive-click",
+              isActive
+                ? "bg-white/[0.04] text-foreground"
+                : "text-muted-foreground hover:bg-white/[0.02] hover:text-foreground"
+            )}
+          >
+            <span className={cn("shrink-0 transition-minimal", isActive ? "text-foreground" : "opacity-50")}>
+              {item.icon}
+            </span>
+            <span className="truncate">{item.label}</span>
+          </Link>
+        );
+      })}
     </div>
   );
 }

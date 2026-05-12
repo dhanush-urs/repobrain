@@ -267,7 +267,7 @@ export function FileFilters({ repoId, files }: Props) {
                       <Workflow className="h-3.5 w-3.5" />
                     </button>
                   </Link>
-                  <Link href={`/repos/${repoId}/chat`} title="Ask about file">
+                  <Link href={`/repos/${repoId}/ask`} title="Ask about file">
                     <button className="rounded-lg p-1.5 text-slate-500 hover:text-amber-400 hover:bg-amber-500/10 transition-colors">
                       <MessageSquare className="h-3.5 w-3.5" />
                     </button>

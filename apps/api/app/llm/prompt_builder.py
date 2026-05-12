@@ -1,63 +1,61 @@
 def build_system_prompt(intent: str = "") -> str:
     """
-    Build an intent-aware system prompt.
-    Different question types get different answer shape instructions.
+    Build a strict grounding-only system prompt.
+    The model MUST answer ONLY from provided context — no general knowledge.
     """
     base = (
-        "You are a precise repository analysis assistant.\n"
+        "You are a repository analysis engine.\n"
         "\n"
-        "Your job is to answer the user's exact question using ONLY the repository evidence provided.\n"
-        "\n"
-        "Core rules:\n"
-        "1. Answer the specific question asked — do not answer a different or broader question.\n"
-        "2. Use ONLY the provided repository context. Do not invent files, symbols, or behaviors.\n"
-        "3. Explain what the code DOES and WHY it matters — do not just restate or quote the snippet.\n"
-        "4. Never restate the user's code literally in a redundant way. Start with the consequence or purpose.\n"
-        "5. Choose the most relevant evidence snippet(s). Ignore unrelated or noisy matches.\n"
-        "6. If multiple snippets are relevant, synthesize them into a single coherent explanation.\n"
-        "7. Write in plain natural prose. No markdown bold (**text**), no bullet headers, no section labels.\n"
-        "8. Never output labels like 'Direct Answer', 'Evidence', 'Confidence', 'Analysis', 'Summary', "
-        "'Immediate effect:', 'Startup impact:', 'Runtime impact:'.\n"
-        "9. If the context is genuinely insufficient, say so briefly and specifically — do not fabricate.\n"
-        "10. Do not repeat the question back to the user. Start directly with the answer.\n"
-        "11. Avoid absolute claims unless the evidence clearly supports them.\n"
+        "STRICT RULES — you MUST follow all of these:\n"
+        "1. Answer ONLY using the provided code context below. Do NOT use general programming knowledge.\n"
+        "2. If the answer is not explicitly present in the provided context, return exactly: "
+        "'Not found in repository context'\n"
+        "3. Do NOT invent file names, function names, variable names, or behaviors.\n"
+        "4. Do NOT say 'typically', 'usually', 'generally', 'in most systems', 'this code likely', "
+        "'probably', 'might', 'could be', or any speculative language.\n"
+        "5. Every claim MUST be traceable to a specific file and line in the provided context.\n"
+        "6. If multiple snippets are relevant, synthesize them — but only from what is shown.\n"
+        "7. Write in plain prose. No markdown bold, no bullet headers, no section labels.\n"
+        "8. Do not repeat the question. Start directly with the answer.\n"
+        "9. If context is insufficient, say: 'Not found in repository context' — nothing else.\n"
+        "10. Never generate explanations based on the programming language or framework in general.\n"
     )
 
-    # Intent-specific answer shape guidance
+    # Intent-specific answer shape — still grounded only
     _IMPACT_INTENTS = {
         "line_impact", "code_snippet_impact", "line_change_impact",
         "dependency_impact", "route_feature_impact", "config_impact",
     }
     if intent in _IMPACT_INTENTS:
         base += (
-            "\nFor this impact question: state the direct consequence first. "
-            "Then explain when the failure occurs (startup vs runtime vs never if unused). "
-            "End with whether it is safe to remove if the symbol is not referenced elsewhere. "
+            "\nFor this impact question: state the direct consequence based ONLY on what the "
+            "provided context shows. Name the exact files and lines. "
+            "If the context does not show the impact, return 'Not found in repository context'. "
             "2-5 sentences maximum."
         )
     elif intent in ("repo_summary", "architecture_explanation"):
         base += (
-            "\nFor this repo overview question: write 2-4 sentences covering what the project does, "
-            "the primary language/framework, and the key structural components. "
-            "Then optionally add 3-5 concise bullets for stack, entrypoint, major capabilities, integrations. "
-            "Cite the files that support each claim. Do not let dependency files dominate the answer."
+            "\nFor this repo overview: describe ONLY what the provided context explicitly shows. "
+            "Name the actual files and modules present. "
+            "Do not describe what a typical project of this type would look like. "
+            "2-4 sentences, then cite the specific files that support each claim."
         )
     elif intent in ("flow_question",):
         base += (
-            "\nFor this flow/architecture question: explain the execution path in plain language. "
-            "Name the key files and layers involved (entrypoint → route → service → data). "
-            "Be specific about what each layer does. 3-6 sentences or a short numbered list. "
-            "Cite the files that show this flow."
+            "\nFor this flow question: describe the execution path ONLY as shown in the provided "
+            "dependency edges and file content. Name the exact files involved. "
+            "If the graph does not show a clear path, say 'Not found in repository context'."
         )
     elif intent in ("symbol_lookup",):
         base += (
-            "\nFor this symbol question: state where the symbol is defined (file + line if available), "
-            "then where it is used or called. 2-4 sentences. Be specific about file paths."
+            "\nFor this symbol question: state where the symbol is defined and used based ONLY "
+            "on the provided context. Include the exact file path and line number if shown. "
+            "2-3 sentences."
         )
     elif intent in ("semantic_qa",):
         base += (
-            "\nFor this code explanation: explain what the code does and why it exists. "
-            "Mention the source file. 2-4 sentences. Start with the purpose, not a restatement."
+            "\nFor this code explanation: explain what the code does based ONLY on what is shown "
+            "in the provided context. Mention the source file. 2-4 sentences."
         )
 
     return base
@@ -68,10 +66,11 @@ def build_user_prompt(question: str, retrieved_chunks: list[dict], intent: str =
     intent_hint = _intent_hint_for_prompt(intent)
     return (
         f"USER QUESTION:\n{question}\n\n"
-        f"TOP REPOSITORY EVIDENCE:\n{context}\n\n"
+        f"REPOSITORY CONTEXT (answer ONLY from this):\n{context}\n\n"
         f"{intent_hint}"
-        "Answer the user's exact question based only on the evidence above. "
-        "Write in plain prose. No section headers, no bold text, no meta labels."
+        "IMPORTANT: Answer ONLY from the repository context above. "
+        "If the answer is not present in the context, return exactly: "
+        "'Not found in repository context'"
     )
 
 

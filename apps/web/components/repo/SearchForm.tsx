@@ -14,6 +14,7 @@ import { ROLE_LABELS, ROLE_COLORS } from "@/components/repo/FileFilters";
 
 type Props = {
   repoId: string;
+  initialQuery?: string;
 };
 
 // ---------------------------------------------------------------------------
@@ -52,11 +53,38 @@ const _MATCH_LABELS: Record<string, string> = {
   chunk: "Semantic",
 };
 
-export function SearchForm({ repoId }: Props) {
-  const [query, setQuery] = useState("");
+export function SearchForm({ repoId, initialQuery = "" }: Props) {
+  const [query, setQuery] = useState(initialQuery);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<SemanticSearchResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Extract the search logic so it can be called both from the form and
+  // from the auto-submit effect below
+  async function handleSearch(q: string) {
+    if (!q.trim()) return;
+    setLoading(true);
+    setError(null);
+    setResult(null);
+    try {
+      const response = await semanticSearch(repoId, { query: q, top_k: 8 });
+      setResult(response);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to search repository");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Auto-submit when a pre-filled query arrives (e.g. from Graph "Ask about this file")
+  const autoSubmitted = useRef(false);
+  useEffect(() => {
+    if (initialQuery && !autoSubmitted.current) {
+      autoSubmitted.current = true;
+      const timer = setTimeout(() => handleSearch(initialQuery), 120);
+      return () => clearTimeout(timer);
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Canonical intelligence — fetched once on mount, used for role badges
   const [intelById, setIntelById] = useState<Map<string, FileIntelligenceRecord>>(new Map());
@@ -106,19 +134,7 @@ export function SearchForm({ repoId }: Props) {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!query.trim()) return;
-    setLoading(true);
-    setError(null);
-    setResult(null);
-
-    try {
-      const response = await semanticSearch(repoId, { query, top_k: 8 });
-      setResult(response);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to search repository");
-    } finally {
-      setLoading(false);
-    }
+    await handleSearch(query);
   }
 
   return (
@@ -260,7 +276,7 @@ export function SearchForm({ repoId }: Props) {
                             </button>
                           </Link>
                         )}
-                        <Link href={`/repos/${repoId}/chat`} title="Ask about this">
+                        <Link href={`/repos/${repoId}/ask`} title="Ask about this">
                           <button className="rounded p-1.5 text-slate-500 hover:text-amber-400 hover:bg-amber-500/10 transition-colors">
                             <MessageSquare size={14} />
                           </button>

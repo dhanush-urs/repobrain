@@ -10,20 +10,20 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = "primary", size = "md", isLoading, children, disabled, ...props }, ref) => {
     const variants = {
-      primary: "bg-white text-slate-950 hover:bg-slate-100 shadow-sm active:bg-slate-200 font-bold",
-      secondary: "bg-slate-900 text-slate-200 hover:bg-slate-800 border border-border/40 active:bg-slate-950 font-semibold",
-      outline: "bg-transparent border border-white/10 hover:border-white/20 hover:bg-white/5 text-slate-400 hover:text-slate-200 active:bg-white/10 font-semibold",
-      ghost: "bg-transparent hover:bg-white/5 text-slate-500 hover:text-slate-300 active:bg-white/10 font-semibold",
-      danger: "bg-rose-500/10 text-rose-500 border border-rose-500/20 hover:bg-rose-500/20 active:bg-rose-500/30 font-bold",
-      indigo: "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20 active:bg-indigo-500/30 font-bold",
+      primary: "bg-[#EDEDED] text-[#0B0B0C] hover:opacity-90 font-medium",
+      secondary: "bg-white/[0.03] text-[#EDEDED] border border-[#1C1C1F] hover:bg-white/[0.06] font-medium",
+      outline: "bg-transparent border border-[#1C1C1F] hover:bg-white/[0.03] text-[#A1A1AA] hover:text-[#EDEDED] font-medium",
+      ghost: "bg-transparent hover:bg-white/[0.03] text-[#A1A1AA] hover:text-[#EDEDED] font-medium",
+      danger: "bg-critical/10 text-critical border border-critical/20 hover:bg-critical/20 font-medium",
+      indigo: "bg-info/10 text-info border border-info/20 hover:bg-info/20 font-medium",
     };
 
     const sizes = {
-      xs: "h-7 px-2 text-[10px] rounded-md uppercase tracking-wider",
-      sm: "h-8 px-3 text-[11px] rounded-md font-bold uppercase tracking-wider",
-      md: "h-9 px-4 text-xs rounded-md",
-      lg: "h-10 px-6 text-sm rounded-md",
-      icon: "h-9 w-9 flex items-center justify-center rounded-md",
+      xs: "h-7 px-2 text-[12px] rounded-[4px]",
+      sm: "h-8 px-3 text-[12px] rounded-[4px] gap-1.5",
+      md: "h-8 px-3 text-[13px] rounded-[4px] gap-1.5",
+      lg: "h-10 px-6 text-[14px] rounded-[4px] gap-2",
+      icon: "h-7 w-7 flex items-center justify-center rounded-[4px]",
     };
 
     return (
@@ -31,7 +31,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         disabled={isLoading || disabled}
         className={cn(
-          "inline-flex items-center justify-center transition-colors duration-200 focus:outline-none focus:ring-1 focus:ring-white/20 disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap",
+          "inline-flex items-center justify-center transition-minimal focus:outline-none focus:ring-1 focus:ring-border/40 disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap interactive-click",
           variants[variant],
           sizes[size],
           className

@@ -72,6 +72,7 @@ def get_repo_knowledge_graph(
     repo_id: str,
     view: str = Query(default="clusters", regex="^(clusters|files|hotspots|impact)$"),
     graph_type: str = Query(default="all", regex="^(compile|runtime|all)$"),
+    filter: Optional[str] = Query(default=None, regex="^(all|flow|imports|symbols|api)$", description="UI filter: all, flow, imports, symbols, api"),
     changed: Optional[str] = Query(default=None, description="Comma-separated changed file paths for impact mode"),
     max_nodes: int = Query(default=80, ge=1, le=300),
     edge_types: str = Query(default="import,from_import,call,require,export"),
@@ -90,6 +91,13 @@ def get_repo_knowledge_graph(
     - all      (default): both compile-time and runtime edges
     - compile:  only import/from_import/require/export edges
     - runtime:  only call/event_trigger/event_handler/route_to_service/service_to_model edges
+    
+    Filters (NEW - maps UI to backend edge types):
+    - all:      no filter (all edge types)
+    - flow:     call edges only
+    - imports:  import/from_import/require edges only
+    - symbols:  symbol/uses_symbol edges only
+    - api:      api/route_to_service edges only
     """
     repository_service = RepositoryService(db)
     repo = repository_service.get_repository(repo_id)
@@ -107,13 +115,18 @@ def get_repo_knowledge_graph(
         "route_to_service", "service_to_model", "uses_symbol",
         "inferred_api", "gui_navigation", "gui_action", "gui_db_access",
         "component_tree", "router_page", "service_returns_to_route",
-        "route_responds_to_frontend",
+        "route_responds_to_frontend", "api",
     })
 
-    requested_types = [t.strip() for t in edge_types.split(",") if t.strip()]
-    # Always include semantic edge types
-    _SEMANTIC_TYPES = {"route_to_service", "service_to_model", "uses_symbol", "inferred_api"}
-    all_requested_types = list(dict.fromkeys(requested_types + list(_SEMANTIC_TYPES)))
+    # NEW: Apply UI filter if provided (takes precedence over edge_types)
+    if filter and filter != "all":
+        from app.services.graph_builder_v2 import get_edge_types_for_filter
+        all_requested_types = get_edge_types_for_filter(filter)
+    else:
+        requested_types = [t.strip() for t in edge_types.split(",") if t.strip()]
+        # Always include semantic edge types
+        _SEMANTIC_TYPES = {"route_to_service", "service_to_model", "uses_symbol", "inferred_api", "api"}
+        all_requested_types = list(dict.fromkeys(requested_types + list(_SEMANTIC_TYPES)))
 
     # Apply graph_type filter
     if graph_type == "compile":
@@ -228,22 +241,80 @@ def get_repo_knowledge_graph(
     result["edges"] = [_annotate_edge(e) for e in result.get("edges", [])]
     result["graph_type"] = graph_type
     result["graph_type_legend"] = _graph_type_legend(graph_type)
+    result["filter"] = filter or "all"
+    result["filter_legend"] = _filter_legend(filter or "all")
 
-    # Compute real confidence based on call-graph coverage
-    n_call_edges = sum(1 for e in result.get("edges", []) if e.get("edge_type") in ("call", "event_trigger", "uses_symbol", "route_to_service", "service_to_model"))
-    n_total_edges = len(result.get("edges", []))
-    if n_total_edges > 0:
-        call_ratio = n_call_edges / n_total_edges
-        if call_ratio >= 0.4:
-            graph_confidence = "high"
-        elif call_ratio >= 0.15:
+    # ── Truthful graph confidence ─────────────────────────────────────────────
+    # Confidence must reflect ACTUAL data quality, not just algorithm output.
+    # Rules:
+    #   - < 5 resolved edges → always "low" regardless of edge types
+    #   - import-only graph → "low" (compile-time only, no runtime insight)
+    #   - call/semantic edges present → "medium" or "high" based on ratio
+    #   - sparse graph (density < 0.15) → cap at "medium"
+    n_resolved = result.get("total_resolved_edges", 0)
+    n_total_files = result.get("total_files", 1)
+    graph_density_ratio = n_resolved / max(n_total_files, 1)
+
+    edges_in_view = result.get("edges", [])
+    n_total_edges = len(edges_in_view)
+    n_call_edges = sum(
+        1 for e in edges_in_view
+        if e.get("edge_type") in ("call", "event_trigger", "uses_symbol",
+                                   "route_to_service", "service_to_model",
+                                   "gui_navigation", "gui_action")
+    )
+    n_import_edges = sum(
+        1 for e in edges_in_view
+        if e.get("edge_type") in ("import", "from_import", "require", "export")
+    )
+    n_inferred_edges = sum(
+        1 for e in edges_in_view
+        if e.get("edge_type") in ("inferred", "inferred_naming")
+    )
+
+    call_ratio = n_call_edges / max(n_total_edges, 1)
+    import_ratio = n_import_edges / max(n_total_edges, 1)
+    inferred_ratio = n_inferred_edges / max(n_total_edges, 1)
+
+    # Determine confidence with hard floors
+    if n_resolved < 5:
+        # Too few resolved edges — cannot trust any confidence claim
+        graph_confidence = "low"
+        graph_confidence_reason = f"Only {n_resolved} resolved edges — insufficient for reliable analysis."
+    elif inferred_ratio >= 0.8:
+        # Mostly inferred — heuristic fallback, not real analysis
+        graph_confidence = "low"
+        graph_confidence_reason = "Graph is primarily inferred from naming heuristics — re-index for real relationships."
+    elif import_ratio >= 0.7 and call_ratio < 0.1:
+        # Import-only graph — compile-time only, no runtime insight
+        graph_confidence = "low"
+        graph_confidence_reason = "Graph shows only import relationships — no runtime call data available."
+    elif call_ratio >= 0.4:
+        # Real call edges dominate — high confidence, but cap if sparse
+        if graph_density_ratio < 0.15:
             graph_confidence = "medium"
+            graph_confidence_reason = "Call edges present but graph is sparse — partial runtime visibility."
         else:
-            graph_confidence = "low"
+            graph_confidence = "high"
+            graph_confidence_reason = "Strong call-graph coverage with good density."
+    elif call_ratio >= 0.15 or (call_ratio + (n_call_edges / max(n_total_edges, 1))) >= 0.2:
+        graph_confidence = "medium"
+        graph_confidence_reason = "Mix of call and import edges — partial runtime visibility."
     else:
         graph_confidence = "low"
+        graph_confidence_reason = "Insufficient call-graph data — analysis based on structural signals only."
+
     result["graph_confidence"] = graph_confidence
-    result["call_edge_ratio"] = round(n_call_edges / max(n_total_edges, 1), 2)
+    result["graph_confidence_reason"] = graph_confidence_reason
+    result["call_edge_ratio"] = round(call_ratio, 2)
+    result["graph_density_ratio"] = round(graph_density_ratio, 3)
+    result["edge_quality"] = {
+        "resolved": n_resolved,
+        "call": n_call_edges,
+        "import": n_import_edges,
+        "inferred": n_inferred_edges,
+        "total_in_view": n_total_edges,
+    }
 
     return result
 
@@ -350,6 +421,40 @@ def _graph_type_legend(graph_type: str) -> dict:
         "compile_color": "#6366f1",
         "runtime_color": "#f97316",
     }
+
+
+def _filter_legend(filter_name: str) -> dict:
+    """
+    Return legend for UI filter.
+    Maps UI filter names to backend edge types.
+    """
+    legends = {
+        "all": {
+            "description": "All edges (imports, calls, symbols, API)",
+            "edge_types": ["import", "from_import", "call", "symbol", "api"],
+        },
+        "flow": {
+            "description": "Execution flow (function calls)",
+            "edge_types": ["call"],
+            "color": "#f97316",
+        },
+        "imports": {
+            "description": "Import relationships (compile-time dependencies)",
+            "edge_types": ["import", "from_import", "require", "export"],
+            "color": "#6366f1",
+        },
+        "symbols": {
+            "description": "Shared symbols (classes, functions used across files)",
+            "edge_types": ["symbol", "uses_symbol"],
+            "color": "#8b5cf6",
+        },
+        "api": {
+            "description": "API routes (route → handler mapping)",
+            "edge_types": ["api", "route_to_service"],
+            "color": "#10b981",
+        },
+    }
+    return legends.get(filter_name, legends["all"])
 
 
 # ---------------------------------------------------------------------------
@@ -930,6 +1035,15 @@ def trigger_graph_sync(
     repo_id: str,
     db: Session = Depends(get_db),
 ):
+    """
+    Trigger graph rebuild using Graph Builder V2.
+    
+    Extracts:
+    - Call edges (runtime)
+    - Import edges (compile-time)
+    - Symbol edges (semantic)
+    - API edges (runtime)
+    """
     repository_service = RepositoryService(db)
     repository = repository_service.get_repository(repo_id)
     if not repository:
@@ -937,27 +1051,34 @@ def trigger_graph_sync(
 
     job_service = JobService(db)
     try:
-        from app.workers.tasks_graph import sync_repository_graph
+        from app.workers.tasks_graph import sync_repository_graph_v2
         job = job_service.create_job(
             repository_id=repo_id,
             job_type="sync_repository_graph",
             status="queued",
-            message="Graph sync queued",
+            message="Graph sync queued (v2)",
         )
-        task = sync_repository_graph.delay(repo_id, job.id)
+        task = sync_repository_graph_v2.delay(repo_id, job.id)
         job_service.update_task_id(job.id, task.id)
-    except (RuntimeError, ImportError):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=_GRAPH_UNAVAILABLE,
-        )
-
-    return {
-        "message": "Graph sync started",
-        "repository_id": repo_id,
-        "job_id": job.id,
-        "task_id": task.id,
-    }
+        
+        return {
+            "message": "Graph sync started (v2)",
+            "repository_id": repo_id,
+            "job_id": job.id,
+            "task_id": task.id,
+        }
+    except (RuntimeError, ImportError) as e:
+        # Fallback: run synchronously if Celery not available
+        logger.warning(f"Celery not available, running graph sync synchronously: {e}")
+        from app.services.graph_builder_v2 import GraphBuilderV2
+        builder = GraphBuilderV2(db)
+        result = builder.build_graph(repo_id)
+        
+        return {
+            "message": "Graph sync completed (synchronous)",
+            "repository_id": repo_id,
+            "result": result,
+        }
 
 
 @router.get("/repos/{repo_id}/graph/summary")

@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.db.models.file import File
-from app.schemas.repository import RepoCreateRequest, RepoListResponse, RepoResponse
+from app.db.models.repo_job import RepoJob
+from app.db.models.repository import Repository
+from app.schemas.repository import RepoCreateRequest, RepoListResponse, RepoResponse, _STAGE_LABELS
 from app.services.job_service import JobService
 from app.services.repository_service import RepositoryService
 from app.db.session import SessionLocal
@@ -18,17 +20,52 @@ logger = logging.getLogger(__name__)
 
 
 def _dispatch_repo_indexing(repo_id: str, job_id: str):
-    """Background task to dispatch Celery worker without blocking the HTTP response."""
+    """
+    Background task: dispatch the Celery ingest worker for a repository.
+
+    Runs AFTER the HTTP response is sent (FastAPI BackgroundTask).
+    Sets repo.status = "indexing" on success so the frontend poller
+    immediately sees progress past "connected".
+    Sets repo.status = "failed" on any dispatch error so the poller
+    detects a terminal state instead of polling "connected" forever.
+    """
     db = SessionLocal()
     try:
+        logger.info("[dispatch] sending ingest task repo=%s job=%s", repo_id, job_id)
+
         from app.workers.tasks_ingest import index_repository
         from app.workers.celery_app import dispatch_task
         task = dispatch_task(index_repository, repo_id, job_id)
-        
+
+        # Advance status to "indexing" immediately so the poller sees progress
+        repo = db.get(Repository, repo_id)
+        if repo and repo.status == "connected":
+            repo.status = "indexing"
+            db.commit()
+
         job_service = JobService(db)
         job_service.update_task_id(job_id, task.id)
+
+        logger.info("[dispatch] ingest task dispatched repo=%s task=%s", repo_id, getattr(task, "id", "?"))
+
     except Exception as e:
-        logger.warning(f"Could not enqueue indexing task: {e}")
+        # CRITICAL: mark as failed so the poller detects a terminal state
+        # instead of polling "connected" forever.
+        logger.error("[dispatch] failed for repo=%s: %s", repo_id, e, exc_info=True)
+        try:
+            repo = db.get(Repository, repo_id)
+            job = db.get(RepoJob, job_id) if job_id else None
+            if repo:
+                repo.status = "failed"
+                repo.last_error = f"Task dispatch failed: {str(e)[:500]}"
+                repo.failure_type = "dispatch_error"
+            if job:
+                job.status = "failed"
+                job.message = f"Failed to enqueue indexing task: {str(e)[:500]}"
+            db.commit()
+            logger.info("[dispatch] marked repo=%s as failed due to dispatch error", repo_id)
+        except Exception as mark_err:
+            logger.error("[dispatch] could not mark repo=%s as failed: %s", repo_id, mark_err)
     finally:
         db.close()
 
@@ -75,21 +112,159 @@ def create_repo(payload: RepoCreateRequest, background_tasks: BackgroundTasks, d
             message="Repository indexing queued",
         )
         background_tasks.add_task(_dispatch_repo_indexing, repo.id, job.id)
+        logger.info("[create_repo] queued indexing background task repo=%s job=%s", repo.id, job.id)
     except Exception as e:
-        logger.warning(f"Could not enqueue indexing task: {e}")
+        logger.error("[create_repo] could not queue indexing task repo=%s: %s", repo.id, e, exc_info=True)
 
     return repo
+
+
+@router.get("/debug", include_in_schema=False)
+def debug_repo_state(db: Session = Depends(get_db)):
+    """
+    Returns exact DB state for all repos — file counts from files table, status, retry counts.
+    Use this to diagnose total_files=0 without needing docker logs.
+    Hit: GET http://localhost:8000/api/v1/repos/debug
+    """
+    from sqlalchemy import func as _func
+    repos = db.execute(select(Repository)).scalars().all()
+    repo_ids = [r.id for r in repos]
+
+    # Live file counts from files table (authoritative)
+    count_rows = db.execute(
+        select(File.repository_id, _func.count(File.id).label("cnt"))
+        .where(File.repository_id.in_(repo_ids))
+        .group_by(File.repository_id)
+    ).all() if repo_ids else []
+    live_counts = {r[0]: r[1] for r in count_rows}
+
+    result = []
+    for repo in repos:
+        live = live_counts.get(repo.id, 0)
+        result.append({
+            "id": repo.id,
+            "name": repo.name,
+            "status": repo.status,
+            "cached_total_files": getattr(repo, "total_files", 0),
+            "live_file_count": live,
+            "mismatch": live != getattr(repo, "total_files", 0),
+            "zombie_ready": repo.status == "ready" and live == 0,
+            "retry_count": getattr(repo, "retry_count", 0),
+            "failure_type": getattr(repo, "failure_type", None),
+            "last_error": getattr(repo, "last_error", None),
+        })
+
+    zombies = [r for r in result if r["zombie_ready"]]
+    return {
+        "repos": result,
+        "summary": {
+            "total": len(result),
+            "ready": sum(1 for r in result if r["status"] == "ready"),
+            "zombie_ready": len(zombies),
+            "stuck_running": sum(1 for r in result if r["status"] not in ("ready", "failed", "connected")),
+            "mismatched_counts": sum(1 for r in result if r["mismatch"]),
+        }
+    }
+
+
+@router.post("/debug/force-watchdog", include_in_schema=False)
+def force_watchdog(db: Session = Depends(get_db)):
+    """
+    Immediately trigger the watchdog scan (both Pass-1 stuck + Pass-2 zombie-ready).
+    Use this to heal all zombie-ready repos without waiting 60s for beat.
+    Hit: POST http://localhost:8000/api/v1/repos/debug/force-watchdog
+    """
+    from app.services.indexing_healer import run_watchdog
+    result = run_watchdog(db)
+    return result
+
+
+@router.post("/debug/backfill-framework-hints", include_in_schema=False)
+def backfill_framework_hints(db: Session = Depends(get_db)):
+    """
+    Backfill framework_hints for already-indexed repos using file basenames only.
+    No filesystem access — operates purely on paths already in the DB.
+    Use after deploying the ingest-time framework_hints injection.
+
+    Hit: POST http://localhost:8000/api/v1/repos/debug/backfill-framework-hints
+    """
+    from app.services.ingestion_service import _CONFIG_HINTS, _ingest_framework_hints
+    from pathlib import Path as _Path
+    from sqlalchemy import update as _update
+
+    # Collect all known config filenames to filter DB rows efficiently
+    config_basenames = set(_CONFIG_HINTS.keys())
+
+    updated = 0
+    errors = 0
+    try:
+        # Load all file rows that are build/config kind and have no framework_hints yet
+        rows = list(db.execute(
+            select(File.id, File.path, File.content)
+            .where(
+                File.framework_hints.is_(None),
+                File.file_kind.in_(["build", "config"]),
+            )
+            .limit(50000)  # safety cap
+        ).all())
+
+        for file_id, file_path, content in rows:
+            basename = _Path(file_path).name
+            if basename not in config_basenames and not file_path.endswith((".tf", ".hcl")):
+                # Also catch .github/workflows paths
+                if ".github" not in file_path and "nginx" not in file_path:
+                    continue
+            try:
+                hints = _ingest_framework_hints(_Path(file_path), content)
+                if hints:
+                    db.execute(
+                        _update(File)
+                        .where(File.id == file_id)
+                        .values(framework_hints=hints)
+                    )
+                    updated += 1
+            except Exception as e:
+                errors += 1
+                logger.warning("backfill_framework_hints: file=%s error=%s", file_path, e)
+
+        db.commit()
+        logger.info("backfill_framework_hints: updated=%d errors=%d", updated, errors)
+    except Exception as e:
+        db.rollback()
+        logger.error("backfill_framework_hints failed: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+    return {"updated": updated, "errors": errors, "message": f"Patched {updated} file rows with framework_hints."}
+
 
 
 @router.get("", response_model=RepoListResponse)
 def get_repos(db: Session = Depends(get_db)):
     repository_service = RepositoryService(db)
     repos = repository_service.list_repositories()
-    
+
+    # Batch-load live file counts for all repos in a single query
+    from sqlalchemy import func as _func
+    repo_ids = [r.id for r in repos]
+    file_counts: dict[str, int] = {}
+    if repo_ids:
+        rows = db.execute(
+            select(File.repository_id, _func.count(File.id).label("cnt"))
+            .where(File.repository_id.in_(repo_ids))
+            .group_by(File.repository_id)
+        ).all()
+        file_counts = {r[0]: r[1] for r in rows}
+
     items = []
     for repo in repos:
         full_name = getattr(repo, "full_name", "") or ""
         owner = full_name.split("/")[0] if "/" in full_name else "unknown"
+        live_total = file_counts.get(repo.id, 0)
+        # Suppress stale failure metadata for repos that are currently ready.
+        # failure_type/last_error are audit fields from a prior failed attempt;
+        # exposing them on a ready repo causes the frontend to render a recovery
+        # panel incorrectly.
+        is_ready = repo.status == "ready"
         items.append(RepoResponse(
             id=repo.id,
             repo_url=repo.repo_url,
@@ -98,16 +273,21 @@ def get_repos(db: Session = Depends(get_db)):
             default_branch=repo.default_branch or "main",
             local_path=getattr(repo, "local_path", None),
             status=repo.status,
-            primary_language=getattr(repo, "primary_language", "unknown"),
-            framework=getattr(repo, "detected_frameworks", "none"),
+            current_stage=_STAGE_LABELS.get(repo.status, repo.status),
+            total_files=live_total,
+            primary_language=getattr(repo, "primary_language", None),
+            framework=getattr(repo, "detected_frameworks", None),
             languages_used=_get_languages_used(db, repo.id),
             created_at=repo.created_at,
-            failure_type=getattr(repo, "failure_type", None),
-            last_error=getattr(repo, "last_error", None),
+            failure_type=None if is_ready else getattr(repo, "failure_type", None),
+            last_error=None if is_ready else getattr(repo, "last_error", None),
+            failure_reason=None if is_ready else getattr(repo, "last_error", None),
             retry_count=getattr(repo, "retry_count", 0),
         ))
-        
+
     return RepoListResponse(items=items, total=len(items))
+
+
 
 
 @router.get("/{repo_id}", response_model=RepoResponse)
@@ -117,6 +297,43 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
 
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
+
+    # ── Authoritative total_files: live DB count ──────────────────────────────
+    # repo.total_files may be stale (0) if a previous commit failed.
+    # Always compute from the files table and self-heal if discrepant.
+    cached_total = getattr(repo, "total_files", 0) or 0
+    from sqlalchemy import func as _func
+    live_total = db.scalar(
+        select(_func.count(File.id)).where(File.repository_id == repo_id)
+    ) or 0
+
+    if live_total != cached_total:
+        # Silently update the cached value so future reads are accurate
+        try:
+            repo.total_files = live_total
+            db.commit()
+        except Exception:
+            db.rollback()
+
+    total_files = live_total
+
+    logger.info(
+        "[get_repo] repo_id=%s status=%s total_files=%d (cached=%d live=%d)",
+        repo_id, repo.status, total_files, cached_total, live_total,
+    )
+
+    # ── Self-heal: clear stale failure metadata for ready repos ──────────────
+    # If a previous failed attempt left failure_type/last_error set and a later
+    # run succeeded (status=ready), clear these fields now so they don't persist
+    # indefinitely in the DB and surface incorrectly to clients.
+    is_ready = repo.status == "ready"
+    if is_ready and (getattr(repo, "failure_type", None) or getattr(repo, "last_error", None)):
+        try:
+            repo.failure_type = None
+            repo.last_error = None
+            db.commit()
+        except Exception:
+            db.rollback()
 
     full_name = getattr(repo, "full_name", "") or ""
     owner = full_name.split("/")[0] if "/" in full_name else "unknown"
@@ -128,14 +345,18 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
         default_branch=repo.default_branch or "main",
         local_path=getattr(repo, "local_path", None),
         status=repo.status,
-        primary_language=getattr(repo, "primary_language", "unknown"),
-        framework=getattr(repo, "detected_frameworks", "none"),
+        current_stage=_STAGE_LABELS.get(repo.status, repo.status),
+        total_files=total_files,
+        primary_language=getattr(repo, "primary_language", None),
+        framework=getattr(repo, "detected_frameworks", None),
         languages_used=_get_languages_used(db, repo_id),
         created_at=repo.created_at,
-        failure_type=getattr(repo, "failure_type", None),
-        last_error=getattr(repo, "last_error", None),
+        failure_type=None if is_ready else getattr(repo, "failure_type", None),
+        last_error=None if is_ready else getattr(repo, "last_error", None),
+        failure_reason=None if is_ready else getattr(repo, "last_error", None),
         retry_count=getattr(repo, "retry_count", 0),
     )
+
 
 
 @router.post("/{repo_id}/reindex", status_code=status.HTTP_202_ACCEPTED)
@@ -726,3 +947,46 @@ def get_analysis_snapshot(
             "weak_repo_mode": True,
             "limitations": ["Analysis snapshot generation failed"],
         }
+
+
+# ---------------------------------------------------------------------------
+# Overview Insights — aggregated repository intelligence for the Overview page
+# ---------------------------------------------------------------------------
+# Single endpoint that returns totalFiles, language distribution, and detected
+# tech stack in one response. All data is computed via direct indexed
+# SQLAlchemy aggregation queries against the files table — no filesystem scans,
+# no cache layer, no ingestion modifications.
+# ---------------------------------------------------------------------------
+
+@router.get("/{repo_id}/overview-insights")
+def get_overview_insights(
+    repo_id: str,
+    db: Session = Depends(get_db),
+):
+    """
+    Return aggregated overview insights for a repository.
+
+    Response shape:
+        {
+          "totalFiles": 421,
+          "languages": [{"name": "Python", "count": 120}, ...],
+          "stack": {"Frontend": ["Next.js", "React"], "Backend": ["FastAPI"], ...}
+        }
+
+    - Computed via direct indexed File_DB aggregation (no filesystem scan)
+    - Graceful empty response for un-indexed or empty repositories
+    - 404 for unknown repository
+    """
+    repository_service = RepositoryService(db)
+    repo = repository_service.get_repository(repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+
+    try:
+        from app.services.overview_insights_service import OverviewInsightsService
+        insights_service = OverviewInsightsService(db)
+        return insights_service.get_overview_insights(repo_id)
+    except Exception as e:
+        logger.error("get_overview_insights failed for repo=%s: %s", repo_id, e, exc_info=True)
+        # Graceful fallback — never return 5xx for overview data
+        return {"totalFiles": 0, "languages": [], "stack": {}}

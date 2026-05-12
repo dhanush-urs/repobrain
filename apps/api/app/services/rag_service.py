@@ -1001,9 +1001,7 @@ def _explain_impact(line: str, file_path: str, context_lines: list[str]) -> str:
             f"Removing this line means {var_name} will no longer be assigned from the "
             f"{env_key} environment variable.{default_note} "
             f"As a result, {impact_str}. "
-            f"The failure will surface at the point where {var_name} is first used after this line, "
-            f"typically as a TypeError or ValueError if the value is passed to a function "
-            f"that requires a non-None argument."
+            f"The failure will surface at the point where {var_name} is first used after this line."
         )
 
     if kind == "function_def":
@@ -2599,20 +2597,22 @@ def _explain_from_evidence(
                 break
 
     if not target_line:
-        # Absolute last resort: return the top snippet cleaned up
+        # No target line found — return structured not-found instead of generic text
         if context_chunks:
             first = context_chunks[0]
-            fp = first.get("file_path") or "the repository"
+            fp = first.get("file_path") or "unknown"
+            score = first.get("score", 0.0)
             snip_lines = [
                 l.strip() for l in (first.get("snippet") or "").splitlines()
                 if l.strip() and not _re_explain.match(r"^Found matching snippet", l)
                 and len(l.strip()) > 5
             ][:6]
-            return (
-                f"The most relevant context found is in `{fp}`:\n\n"
-                + "\n".join(snip_lines)[:400]
-            )
-        return "I couldn't find enough relevant indexed context to answer that confidently."
+            if snip_lines and score >= 0.35:
+                return (
+                    f"In `{fp}`:\n\n"
+                    + "\n".join(snip_lines)[:400]
+                )
+        return "Not found in repository context"
 
     # Dispatch by intent
     is_impact = intent in (
@@ -4320,7 +4320,22 @@ class RAGService:
     # Public API
     # ------------------------------------------------------------------
 
-    def ask_repo(self, repository_id: str, question: str, top_k: int = 8) -> dict:
+    def ask_repo(
+        self,
+        repository_id: str,
+        question: str,
+        top_k: int = 8,
+        file_id: str | None = None,
+        strict_grounding: bool = False,
+    ) -> dict:
+        """
+        Ask a question about the repository.
+
+        Args:
+            file_id: If set, restrict retrieval to this file only (no cross-file hallucination).
+            strict_grounding: If True, return "not found" instead of generating when
+                              the answer cannot be grounded in retrieved context.
+        """
         from app.db.models.repository import Repository
         from app.llm.prompt_builder import build_system_prompt, build_user_prompt, build_repo_overview_prompt, build_flow_question_prompt
 
@@ -4336,6 +4351,13 @@ class RAGService:
         classification = QueryClassifier.classify(clean_question)
         intent = classification.get("intent", QueryIntent.SEMANTIC_QA)
         mode = classification.get("mode", QueryMode.GENERAL)
+
+        # ── File-scoped mode: override intent when file_id is set ────────────
+        # When a file_id is provided, we restrict ALL retrieval to that file.
+        # This prevents cross-file hallucination entirely.
+        if file_id:
+            intent = QueryIntent.SEMANTIC_QA  # always use direct retrieval for file-scoped
+            logger.debug("ask_repo: file-scoped mode, file_id=%s", file_id)
 
         # ── Step 2: extract symbols + build retrieval probes (A + B) ────────
         sym_info = _extract_query_symbols(clean_question)
@@ -4400,59 +4422,177 @@ class RAGService:
             elif intent in (QueryIntent.FLOW_QUESTION,):
                 # Flow questions: combine repo context pack (routes/services/entrypoints)
                 # with hybrid search for the specific flow topic
-                _merge(self._build_flow_context(repository_id, clean_question, sym_info) or [])
+                if not file_id:
+                    _merge(self._build_flow_context(repository_id, clean_question, sym_info) or [])
                 if not all_retrieved:
-                    _merge(self.embedding_service.hybrid_search(repository_id, clean_question, top_k=top_k) or [])
+                    _merge(self.embedding_service.hybrid_search(
+                        repository_id, clean_question, top_k=top_k, file_id=file_id) or [])
             elif intent in (QueryIntent.SYMBOL_LOOKUP,):
                 # Symbol-first retrieval: query symbol table BEFORE embeddings
                 # This gives exact definition + usage locations when available
-                _merge(self._retrieve_symbol_first(repository_id, sym_info, clean_question, top_k) or [])
+                if not file_id:
+                    _merge(self._retrieve_symbol_first(repository_id, sym_info, clean_question, top_k) or [])
                 # Supplement with hybrid search if symbol lookup was insufficient
                 if len(all_retrieved) < 3:
-                    _merge(self.embedding_service.hybrid_search(repository_id, clean_question, top_k=top_k) or [])
+                    _merge(self.embedding_service.hybrid_search(
+                        repository_id, clean_question, top_k=top_k, file_id=file_id) or [])
             else:
                 # Primary probe: snippet-based or hybrid search
-                if snippet:
+                if snippet and not file_id:
                     _merge(self._retrieve_code_snippet(repository_id, snippet) or [])
                 if not all_retrieved:
                     _merge(
                         self.embedding_service.hybrid_search(
-                            repository_id, clean_question, top_k=top_k
+                            repository_id, clean_question, top_k=top_k, file_id=file_id,
                         ) or []
                     )
                 if not all_retrieved:
-                    _merge(self._keyword_file_search(repository_id, clean_question, top_k=top_k) or [])
+                    _merge(self._keyword_file_search(
+                        repository_id, clean_question, top_k=top_k,
+                        file_id=file_id) or [])
 
-                # Additional probes from query rewriting (skip the first probe = original question)
-                for probe in retrieval_probes[1:]:
-                    if len(all_retrieved) >= top_k * 3:
-                        break
-                    try:
-                        probe_results = (
-                            self._retrieve_code_snippet(repository_id, probe) or []
-                            if any(
-                                tok in probe
-                                for tok in ("import ", "def ", "class ", "=", "(", ".")
+                # Additional probes from query rewriting (skip if file-scoped)
+                if not file_id:
+                    for probe in retrieval_probes[1:]:
+                        if len(all_retrieved) >= top_k * 3:
+                            break
+                        try:
+                            probe_results = (
+                                self._retrieve_code_snippet(repository_id, probe) or []
+                                if any(
+                                    tok in probe
+                                    for tok in ("import ", "def ", "class ", "=", "(", ".")
+                                )
+                                else self.embedding_service.hybrid_search(
+                                    repository_id, probe, top_k=max(3, top_k // 2)
+                                ) or []
                             )
-                            else self.embedding_service.hybrid_search(
-                                repository_id, probe, top_k=max(3, top_k // 2)
-                            ) or []
-                        )
-                        _merge(probe_results)
-                    except Exception as probe_err:
-                        logger.debug("probe retrieval failed for %r: %s", probe, probe_err)
+                            _merge(probe_results)
+                        except Exception as probe_err:
+                            logger.debug("probe retrieval failed for %r: %s", probe, probe_err)
 
         except Exception as retrieval_err:
             logger.error("Ask Repo retrieval failed: %s", retrieval_err, exc_info=True)
             _merge(self._keyword_file_search(repository_id, clean_question, top_k=top_k) or [])
 
         if not all_retrieved:
-            return {
-                "answer": "I couldn't find enough relevant indexed context to answer that confidently. Try asking about a specific file, function, or line.",
-                "citations": [],
-                "mode": "no_context",
-                "query": clean_question,
-            }
+            # ── Intelligent no-context fallback ──────────────────────────────
+            # Diagnose WHY context is missing and provide actionable guidance.
+            # Never return a generic "try again" message.
+            try:
+                from sqlalchemy import func as _sqlfunc, select as _sel
+                from app.db.models.file import File as _File
+                from app.db.models.embedding_chunk import EmbeddingChunk as _EC
+                from app.db.models.dependency_edge import DependencyEdge as _DE
+
+                _file_count = self.db.scalar(
+                    _sel(_sqlfunc.count(_File.id)).where(_File.repository_id == repository_id)
+                ) or 0
+                _chunk_count = self.db.scalar(
+                    _sel(_sqlfunc.count(_EC.id)).where(_EC.repository_id == repository_id)
+                ) or 0
+                _edge_count = self.db.scalar(
+                    _sel(_sqlfunc.count(_DE.id)).where(
+                        _DE.repository_id == repository_id,
+                        _DE.source_file_id.isnot(None),
+                        _DE.target_file_id.isnot(None),
+                    )
+                ) or 0
+
+                # Find closest files by name similarity to the question
+                _all_files = list(self.db.execute(
+                    _sel(_File.path, _File.language).where(
+                        _File.repository_id == repository_id,
+                        _File.is_generated.is_(False),
+                        _File.is_vendor.is_(False),
+                    ).limit(200)
+                ).all())
+
+                # Score files by keyword overlap with question
+                _q_words = set(clean_question.lower().split())
+                _scored = []
+                for _path, _lang in _all_files:
+                    _name = _path.split("/")[-1].lower()
+                    _overlap = sum(1 for w in _q_words if w in _name or w in _path.lower())
+                    if _overlap > 0:
+                        _scored.append((_overlap, _path, _lang))
+                _scored.sort(key=lambda x: -x[0])
+                _closest = [p for _, p, _ in _scored[:4]]
+
+                # Build root-cause diagnosis
+                if _file_count == 0:
+                    _root_cause = "No files have been indexed for this repository."
+                    _likely_causes = [
+                        "Repository indexing has not completed",
+                        "Indexing failed — check the Jobs page for errors",
+                        "Repository may be empty",
+                    ]
+                    _suggestion = "Re-index the repository to enable Ask Repo."
+                elif _chunk_count == 0:
+                    _root_cause = f"Repository has {_file_count} indexed files but no searchable embeddings."
+                    _likely_causes = [
+                        "Embedding step did not execute during indexing",
+                        "Embedding model may have failed",
+                    ]
+                    _suggestion = "Trigger a re-index to generate embeddings."
+                elif _edge_count < 5:
+                    _root_cause = f"Repository has {_file_count} files and {_chunk_count} chunks but a sparse dependency graph ({_edge_count} edges)."
+                    _likely_causes = [
+                        "Insufficient symbol extraction for this language",
+                        "Files may use unsupported import patterns",
+                        "Re-indexing may improve graph coverage",
+                    ]
+                    _suggestion = "Try asking about a specific file name or function."
+                else:
+                    _root_cause = f"No relevant context found for: '{clean_question[:60]}'"
+                    _likely_causes = [
+                        "The question may reference code not present in this repository",
+                        "Try rephrasing with specific file names or function names",
+                        "The relevant code may be in a vendor/generated file (excluded from search)",
+                    ]
+                    _suggestion = "Try a more specific query using file names or function names."
+
+                _answer_parts = [
+                    f"Insufficient indexed context. {_root_cause}",
+                    "",
+                    "Likely causes:",
+                    *[f"• {c}" for c in _likely_causes],
+                    "",
+                    f"Suggestion: {_suggestion}",
+                ]
+                if _closest:
+                    _answer_parts += ["", f"Closest files found: {', '.join(_closest[:3])}"]
+
+                return {
+                    "answer": "\n".join(_answer_parts),
+                    "citations": [],
+                    "mode": "no_context",
+                    "query": clean_question,
+                    "no_context_diagnosis": {
+                        "root_cause": _root_cause,
+                        "likely_causes": _likely_causes,
+                        "suggestion": _suggestion,
+                        "closest_files": _closest,
+                        "file_count": _file_count,
+                        "chunk_count": _chunk_count,
+                        "edge_count": _edge_count,
+                    },
+                }
+            except Exception as _diag_err:
+                logger.debug("no-context diagnosis failed: %s", _diag_err)
+                return {
+                    "answer": (
+                        "Insufficient indexed context. Attempting broader semantic recovery...\n\n"
+                        "Likely causes:\n"
+                        "• Missing indexing or incomplete embedding step\n"
+                        "• Insufficient symbol extraction\n"
+                        "• Unsupported language pattern\n\n"
+                        "Suggestion: Re-index the repository, then try a more specific query."
+                    ),
+                    "citations": [],
+                    "mode": "no_context",
+                    "query": clean_question,
+                }
 
         # ── Step 3b: graph expansion from top base candidates ───────────────
         # Expand retrieval using file-relationship graph (import/call edges).
@@ -4502,6 +4642,57 @@ class RAGService:
             deduped.append(item)
             if len(deduped) >= top_k:
                 break
+
+        # ── Strict grounding check ───────────────────────────────────────────
+        # If strict_grounding=True, verify the answer can be grounded in context.
+        # Rules:
+        #   - Check token overlap between query and retrieved snippets
+        #   - Score alone is NOT sufficient (graph expansion can inflate scores)
+        #   - Require at least 1 query token to appear in the top-3 snippets
+        if strict_grounding and deduped:
+            q_tokens = set(re.findall(r"[a-z_][a-z0-9_]{2,}", clean_question.lower()))
+            # Remove very common programming tokens that appear everywhere
+            _COMMON_CODE_TOKENS = {
+                "class", "public", "private", "void", "return", "import",
+                "function", "const", "let", "var", "def", "self", "this",
+                "string", "int", "bool", "true", "false", "null", "none",
+            }
+            meaningful_tokens = q_tokens - _COMMON_CODE_TOKENS
+            if not meaningful_tokens:
+                meaningful_tokens = q_tokens  # fallback if all tokens are common
+
+            grounded = False
+            for item in deduped[:3]:
+                snippet = (item.get("snippet") or "").lower()
+                # Require at least 1 meaningful query token in the snippet
+                overlap = sum(1 for t in meaningful_tokens if t in snippet)
+                if overlap >= 1:
+                    grounded = True
+                    break
+
+            if not grounded:
+                return {
+                    "answer": (
+                        f"Not found: No relevant context for '{clean_question[:80]}' "
+                        f"was found in the indexed repository"
+                        + (f" (file: {deduped[0].get('file_path', '?')})" if file_id else "")
+                        + ". The answer cannot be grounded in the available code."
+                    ),
+                    "citations": [],
+                    "mode": "not_found",
+                    "query": clean_question,
+                    "confidence": "low",
+                    "grounding_failed": True,
+                }
+        elif strict_grounding and not deduped:
+            return {
+                "answer": f"Not found: No indexed content matches '{clean_question[:80]}'.",
+                "citations": [],
+                "mode": "not_found",
+                "query": clean_question,
+                "confidence": "low",
+                "grounding_failed": True,
+            }
 
         # ── Step 6: compress evidence for LLM synthesis ─────────────────────
         # Compress into focused, high-signal windows before sending to LLM.
@@ -4571,33 +4762,101 @@ class RAGService:
                     user_prompt = build_user_prompt(clean_question, llm_chunks, intent=intent)
                 llm_answer = (provider.answer(system_prompt, user_prompt) or "").strip()
                 if llm_answer:
-                    shaped = _shape_final_answer(llm_answer, intent)
-                    conf_data = _compute_answer_confidence(llm_chunks)
-                    structured = _build_structured_answer(
-                        question=clean_question,
-                        intent=intent,
-                        answer_text=shaped or llm_answer,
-                        chunks=llm_chunks,
-                        repo_overview=None,
-                        flow_context=None,
-                        answer_confidence=conf_data.get("answer_confidence"),
-                        evidence_breakdown=conf_data.get("evidence_breakdown"),
-                    )
-                    return {
-                        "answer": shaped or llm_answer,
-                        "citations": self._build_citations(llm_chunks),
-                        "mode": "gemini_synthesized",
-                        "llm_model": provider.model_name,
-                        "query": clean_question,
-                        "structured_answer": structured,
-                        **conf_data,
+                    # ── Hallucination guard ───────────────────────────────────
+                    # Reject LLM answer if it contains no tokens from the context.
+                    # This catches cases where the model used general knowledge.
+                    _llm_lower = llm_answer.lower()
+                    _not_found_phrases = {
+                        "not found in repository context",
+                        "not present in the provided context",
+                        "not explicitly present",
+                        "cannot find",
+                        "no information",
                     }
+                    _is_llm_not_found = any(p in _llm_lower for p in _not_found_phrases)
+
+                    # Check token overlap between answer and context
+                    _ctx_text = " ".join(
+                        (c.get("snippet") or "") for c in llm_chunks
+                    ).lower()
+                    _answer_tokens = set(re.findall(r"[a-z_][a-z0-9_]{3,}", _llm_lower))
+                    _ctx_tokens = set(re.findall(r"[a-z_][a-z0-9_]{3,}", _ctx_text))
+                    _common = _COMMON_CODE_TOKENS = {
+                        "class","public","private","void","return","import","function",
+                        "const","let","var","def","self","this","string","int","bool",
+                        "true","false","null","none","from","with","that","have","this",
+                    }
+                    _meaningful_answer = _answer_tokens - _common
+                    _meaningful_ctx = _ctx_tokens - _common
+                    _overlap = len(_meaningful_answer & _meaningful_ctx)
+                    _overlap_ratio = _overlap / max(len(_meaningful_answer), 1)
+
+                    # Reject if answer has no overlap with context (hallucination)
+                    _llm_grounded = _is_llm_not_found or _overlap_ratio >= 0.15 or len(_meaningful_answer) < 5
+
+                    if not _llm_grounded:
+                        logger.warning(
+                            "LLM answer rejected: overlap_ratio=%.2f meaningful_tokens=%d",
+                            _overlap_ratio, len(_meaningful_answer)
+                        )
+                        # Fall through to deterministic fallback
+                    elif _is_llm_not_found:
+                        # LLM correctly said not found
+                        _llm_citations = self._build_citations(llm_chunks)
+                        _top_score_llm = max((c.get("score", 0.0) for c in llm_chunks), default=0.0)
+                        return {
+                            "answer": "Not found in repository context",
+                            "citations": _llm_citations,
+                            "mode": "not_found",
+                            "llm_model": provider.model_name,
+                            "query": clean_question,
+                            "debug_trace": {
+                                "retrieval_mode": "file_scoped" if file_id else "repo_wide",
+                                "top_score": round(_top_score_llm, 3),
+                                "chunk_count": len(llm_chunks),
+                                "rejected": True,
+                                "intent": intent,
+                                "reason": "llm_not_found",
+                            },
+                        }
+                    else:
+                        shaped = _shape_final_answer(llm_answer, intent)
+                        conf_data = _compute_answer_confidence(llm_chunks)
+                        structured = _build_structured_answer(
+                            question=clean_question,
+                            intent=intent,
+                            answer_text=shaped or llm_answer,
+                            chunks=llm_chunks,
+                            repo_overview=None,
+                            flow_context=None,
+                            answer_confidence=conf_data.get("answer_confidence"),
+                            evidence_breakdown=conf_data.get("evidence_breakdown"),
+                        )
+                        _llm_citations = self._build_citations(llm_chunks)
+                        _top_score_llm = max((c.get("score", 0.0) for c in llm_chunks), default=0.0)
+                        return {
+                            "answer": shaped or llm_answer,
+                            "citations": _llm_citations,
+                            "mode": "gemini_synthesized",
+                            "llm_model": provider.model_name,
+                            "query": clean_question,
+                            "structured_answer": structured,
+                            "debug_trace": {
+                                "retrieval_mode": "file_scoped" if file_id else "repo_wide",
+                                "top_score": round(_top_score_llm, 3),
+                                "chunk_count": len(llm_chunks),
+                                "rejected": False,
+                                "intent": intent,
+                                "overlap_ratio": round(_overlap_ratio, 3),
+                            },
+                            **conf_data,
+                        }
             except Exception as llm_err:
                 logger.error("Gemini synthesis failed: %s", llm_err, exc_info=True)
 
         fallback_context = "\n\n".join(context_blocks).strip()
         if not fallback_context:
-            fallback_answer = "I couldn't find enough relevant indexed context to answer that confidently. Try asking about a specific file, function, or line."
+            fallback_answer = "Not found in repository context"
             fallback_mode = "no_context"
         else:
             # For repo summary questions, use the synthesized overview as fallback
@@ -4608,10 +4867,9 @@ class RAGService:
                 if repo_overview:
                     fallback_answer = repo_overview
                 else:
-                    # Last resort: pull first meaningful lines from top chunks
+                    # Pull first meaningful lines from top chunks — no generic text
                     parts: list[str] = []
                     for c in context_chunks[:4]:
-                        mt = c.get("match_type", "")
                         fp = c.get("file_path") or ""
                         snip_lines = [
                             l.strip() for l in (c.get("snippet") or "").splitlines()
@@ -4620,13 +4878,9 @@ class RAGService:
                         ][:5]
                         if snip_lines:
                             parts.append(f"[{fp}]:\n" + "\n".join(snip_lines))
-                    fallback_answer = "\n\n".join(parts)[:1200] if parts else (
-                        "I couldn't find enough indexed context to summarize this repository. "
-                        "Make sure the repository has been parsed and indexed."
-                    )
+                    fallback_answer = "\n\n".join(parts)[:1200] if parts else "Not found in repository context"
                 fallback_mode = "fallback"
             elif intent in ("flow_question",):
-                # Flow fallback: synthesize from route/service/entrypoint context
                 flow_summary = self._synthesize_flow_context(
                     repository_id, context_chunks, clean_question
                 )
@@ -4638,11 +4892,46 @@ class RAGService:
                     )
                 fallback_mode = "fallback"
             else:
-                # All other intents: use the query-aware explanation engine
                 fallback_answer = _explain_from_evidence(
                     clean_question, intent, context_chunks, self.db, repository_id
                 )
                 fallback_mode = "fallback"
+
+        # ── Grounding guard ───────────────────────────────────────────────────
+        # Reject answer if it contains no grounded content from context.
+        # This catches cases where _explain_from_evidence returned generic text.
+        _NOT_GROUNDED_MARKERS = {
+            "not found in repository context",
+            "i couldn't find",
+            "no relevant indexed context",
+        }
+        _answer_lower = (fallback_answer or "").lower().strip()
+        _is_not_found = any(m in _answer_lower for m in _NOT_GROUNDED_MARKERS)
+        if _is_not_found:
+            fallback_answer = "Not found in repository context"
+            fallback_mode = "not_found"
+
+        # ── Source attribution guard ──────────────────────────────────────────
+        # Build citations before deciding whether to return the answer.
+        _citations = self._build_citations(context_chunks)
+        _top_score = max((c.get("score", 0.0) for c in context_chunks), default=0.0)
+        _chunk_count = len(context_chunks)
+
+        # Reject answer if no sources and not a "not found" response
+        if not _citations and fallback_mode not in ("no_context", "not_found"):
+            fallback_answer = "Not found in repository context"
+            fallback_mode = "not_found"
+            _citations = []
+
+        # Debug trace metadata
+        _debug_trace = {
+            "retrieval_mode": "file_scoped" if file_id else "repo_wide",
+            "top_score": round(_top_score, 3),
+            "chunk_count": _chunk_count,
+            "rejected": fallback_mode in ("no_context", "not_found"),
+            "intent": intent,
+            "confidence_basis": getattr(self, "_last_confidence_basis", "unknown"),
+        }
 
         conf_data = _compute_answer_confidence(context_chunks)
         structured = _build_structured_answer(
@@ -4655,11 +4944,12 @@ class RAGService:
         )
         return {
             "answer": _shape_final_answer(fallback_answer, intent),
-            "citations": self._build_citations(context_chunks),
+            "citations": _citations,
             "mode": fallback_mode,
             "llm_model": None,
             "query": clean_question,
             "structured_answer": structured,
+            "debug_trace": _debug_trace,
             **conf_data,
         }
 
@@ -5759,11 +6049,13 @@ class RAGService:
     # ------------------------------------------------------------------
 
     def _keyword_file_search(
-        self, repository_id: str, question: str, top_k: int = 8
+        self, repository_id: str, question: str, top_k: int = 8,
+        file_id: str | None = None,
     ) -> list[dict]:
         """
         Final fallback: keyword search directly over File.content and EmbeddingChunk.content.
         Works even if embeddings have never been run.
+        If file_id is provided, restricts results to that file only.
         """
         tokens = [
             t.strip("?.,!:;'\"`").lower()
@@ -5781,17 +6073,17 @@ class RAGService:
         # Search EmbeddingChunk.content (exists post-embed)
         try:
             conds = [EmbeddingChunk.content.ilike(f"%{t}%") for t in tokens[:4]]
-            rows = list(
-                self.db.execute(
-                    select(EmbeddingChunk, File.path)
-                    .outerjoin(File, File.id == EmbeddingChunk.file_id)
-                    .where(
-                        EmbeddingChunk.repository_id == repository_id,
-                        or_(*conds),
-                    )
-                    .limit(top_k)
-                ).all()
+            chunk_stmt = (
+                select(EmbeddingChunk, File.path)
+                .outerjoin(File, File.id == EmbeddingChunk.file_id)
+                .where(
+                    EmbeddingChunk.repository_id == repository_id,
+                    or_(*conds),
+                )
             )
+            if file_id:
+                chunk_stmt = chunk_stmt.where(EmbeddingChunk.file_id == file_id)
+            rows = list(self.db.execute(chunk_stmt.limit(top_k)).all())
             for chunk_row, file_path in rows:
                 results.append(
                     {
@@ -5812,15 +6104,14 @@ class RAGService:
         # Search File.content directly (works right after parse / ingest)
         try:
             fconds = [File.content.ilike(f"%{t}%") for t in tokens[:4]]
-            file_rows = list(
-                self.db.scalars(
-                    select(File).where(
-                        File.repository_id == repository_id,
-                        File.content.is_not(None),
-                        or_(*fconds),
-                    ).limit(top_k)
-                ).all()
+            file_stmt = select(File).where(
+                File.repository_id == repository_id,
+                File.content.is_not(None),
+                or_(*fconds),
             )
+            if file_id:
+                file_stmt = file_stmt.where(File.id == file_id)
+            file_rows = list(self.db.scalars(file_stmt.limit(top_k)).all())
             for f in file_rows:
                 results.append(
                     {
@@ -5839,16 +6130,16 @@ class RAGService:
             logger.warning(f"file content keyword search failed: {e}")
 
         # If no keyword hits, return top files from this repo as last resort
+        # Respect file_id scope if set
         if not results:
             try:
-                fallback_files = list(
-                    self.db.scalars(
-                        select(File).where(
-                            File.repository_id == repository_id,
-                            File.content.is_not(None),
-                        ).limit(5)
-                    ).all()
+                fallback_stmt = select(File).where(
+                    File.repository_id == repository_id,
+                    File.content.is_not(None),
                 )
+                if file_id:
+                    fallback_stmt = fallback_stmt.where(File.id == file_id)
+                fallback_files = list(self.db.scalars(fallback_stmt.limit(5)).all())
                 for f in fallback_files:
                     results.append(
                         {
@@ -5923,9 +6214,7 @@ class RAGService:
 
         if not evidence:
             return (
-                "The requested snippet or context was not found in the repository.\n\n"
-                "Running in deterministic fallback mode (LLM unavailable). "
-                "Ensure the code exists in the indexed repository, or enable Gemini for richer reasoning.",
+                "Not found in repository context",
                 "low",
                 ["No retrieval evidence."],
             )
@@ -6679,9 +6968,7 @@ class RAGService:
                     _DEP_KEYS2 = {"dependencies","devdependencies","peerdependencies",
                                   "optionaldependencies","bundleddependencies","requires"}
                     if _mn_key2 in _META_KEYS2:
-                        parts.append("- Application runtime is generally unaffected.")
-                        parts.append("- npm/yarn scripts and local execution will still work.")
-                        parts.append(f"- Package publishing, tooling, and identity metadata may be impacted.")
+                        parts.append("- Package publishing, tooling, and identity metadata will be affected.")
                         parts.append("- Some tools may warn or fall back to inferred defaults.")
                     elif _mn_key2 in _DEP_KEYS2 or "depend" in _mn_key2:
                         parts.append("- The dependency will no longer be installed on the next `npm install`.")
@@ -6690,7 +6977,6 @@ class RAGService:
                     elif any(w in _mn_key2 for w in ("script","main","module","entry","bin")):
                         parts.append("- The package manager or build tool may fail to locate the entry point.")
                         parts.append("- `npm start` / `npm run build` / similar commands may fail.")
-                        parts.append("- Direct code execution is generally unaffected.")
                     elif any(w in _mn_key2 for w in ("port","host","url","key","token","secret","env","password","db","database")):
                         parts.append("- Application may fail to connect to services or authenticate.")
                         parts.append("- Runtime behavior may break if this config is required at startup.")
@@ -6702,7 +6988,6 @@ class RAGService:
                             "project manifest"
                         )
                         parts.append(f"- This is a non-executable {_doc_type2} field.")
-                        parts.append("- App runtime is generally unaffected unless a tool reads this field.")
                         parts.append("- Tooling, CI/CD pipelines, or metadata enrichment may be impacted.")
                 # ── CSS impact ─────────────────────────────────────────────
                 elif file_path.lower().endswith((".css", ".scss", ".sass", ".less")) or                         (line_metadata or {}).get("file_kind") in ("style",):

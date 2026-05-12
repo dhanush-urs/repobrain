@@ -27,6 +27,7 @@ class EmbeddingChunk(Base):
 
     chunk_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    symbol_name: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
 
     start_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_line: Mapped[int | None] = mapped_column(Integer, nullable=True)

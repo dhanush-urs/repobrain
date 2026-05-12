@@ -1,0 +1,19 @@
+.git
+node_modules
+**/node_modules
+.next
+**/ .next
+data
+apps/api/data
+*.log
+.DS_Store
+.env
+.env.local
+.cache
+.npm
+.pnpm-store
+.turbo
+dist
+build
+coverage
+*.tsbuildinfo

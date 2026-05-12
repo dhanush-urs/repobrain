@@ -1089,8 +1089,14 @@ def _compute_flow_confidence(paths: list[dict]) -> tuple[float, str]:
     Basis:
     - "call_graph"  — majority of edges are real call/event edges (high confidence)
     - "semantic"    — majority are semantic edges (route_to_service, etc.) (medium)
-    - "import"      — majority are import edges (low — compile-time only)
+    - "import"      — majority are import edges (LOW — compile-time only, NOT runtime)
     - "inferred"    — majority are inferred/naming edges (very low)
+    - "no_edges"    — no edges at all (structural only)
+
+    TRUTHFULNESS RULES:
+    - import-only flow is NEVER high confidence — it shows compile-time deps, not runtime behavior
+    - inferred flow is NEVER above 0.40
+    - no_edges flow is capped at 0.30
     """
     _CALL_TYPES = frozenset({"call", "event_trigger", "event_handler", "gui_navigation", "gui_action"})
     _SEMANTIC_TYPES = frozenset({"route_to_service", "service_to_model", "uses_symbol", "inferred_api"})
@@ -1117,7 +1123,8 @@ def _compute_flow_confidence(paths: list[dict]) -> tuple[float, str]:
                 inferred_edges += 1
 
     if total_edges == 0:
-        return 0.3, "no_edges"
+        # No edges at all — structural/naming only
+        return 0.25, "no_edges"
 
     call_ratio = call_edges / total_edges
     semantic_ratio = semantic_edges / total_edges
@@ -1133,12 +1140,14 @@ def _compute_flow_confidence(paths: list[dict]) -> tuple[float, str]:
         score = 0.60 + min((call_ratio + semantic_ratio) * 0.3, 0.19)
         return round(score, 2), "semantic"
     elif import_ratio >= 0.5:
-        # Mostly import edges — compile-time only, lower confidence
-        score = 0.40 + min(import_ratio * 0.2, 0.15)
+        # Import-only: compile-time deps only — TRUTHFULLY low confidence
+        # Import chains show what files depend on each other at compile time,
+        # NOT what actually executes at runtime. Cap at 0.45.
+        score = 0.30 + min(import_ratio * 0.15, 0.15)
         return round(score, 2), "import"
     else:
-        # Mostly inferred — lowest confidence
-        score = 0.25 + min((1 - inferred_ratio) * 0.2, 0.15)
+        # Mostly inferred — lowest confidence, cap at 0.38
+        score = 0.20 + min((1 - inferred_ratio) * 0.18, 0.18)
         return round(score, 2), "inferred"
 
 
@@ -1146,20 +1155,30 @@ def _wrap_result(mode: str, query: str, paths: list[dict], notes: list[str] | No
     confidence, basis = _compute_flow_confidence(paths)
     top_score = max((p["score"] for p in paths), default=0.0)
 
-    # Use the higher of path score and computed confidence
-    final_confidence = max(confidence, top_score * 0.8)
+    # Use the LOWER of path score and computed confidence.
+    # Path score is a heuristic (role ordering, diversity) — it can be optimistic.
+    # Computed confidence is grounded in actual edge types — it is the truth.
+    # We never inflate confidence beyond what the data supports.
+    final_confidence = min(confidence, max(top_score * 0.9, confidence))
 
-    # Add confidence basis to notes
+    # Add confidence basis to notes — be honest about what the data shows
     basis_notes = {
         "call_graph": "Confidence based on real method call relationships.",
         "semantic":   "Confidence based on semantic relationships (route→service→model).",
-        "import":     "Confidence based on compile-time import relationships only.",
+        "import":     "Confidence based on compile-time import relationships only — runtime behavior is not verified.",
         "inferred":   "Confidence based on inferred/naming heuristics — re-index for better accuracy.",
-        "no_edges":   "No edges found — flow is structural only.",
+        "no_edges":   "No dependency edges found — flow is structural/naming only. Re-index to improve.",
     }
     all_notes = list(notes or [])
     if basis in basis_notes:
         all_notes.append(basis_notes[basis])
+
+    # Add truthful warning for low-confidence flows
+    if final_confidence < 0.45 and basis in ("import", "inferred", "no_edges"):
+        all_notes.append(
+            "This execution path is inferred from static structure, not runtime behavior. "
+            "Treat as approximate — re-index with a language that supports call-graph extraction for higher accuracy."
+        )
 
     return {
         "mode": mode,
@@ -1168,11 +1187,36 @@ def _wrap_result(mode: str, query: str, paths: list[dict], notes: list[str] | No
             "entrypoint": query,
             "estimated_confidence": round(final_confidence, 2),
             "confidence_basis": basis,
+            "flow_type": _classify_flow_type_label(basis),
             "path_count": len(paths),
             "notes": all_notes,
         },
         "paths": paths[:3],  # cap at 3 paths
     }
+
+
+def _classify_flow_type_label(basis: str) -> str:
+    """
+    Return a human-readable flow type label for the given confidence basis.
+    Used in UI to show 'Flow Type: STATIC_IMPORT (Low reliability)'.
+    """
+    labels = {
+        "call_graph":  "VERIFIED_RUNTIME",
+        "semantic":    "PARTIAL_TRACE",
+        "import":      "STATIC_IMPORT",
+        "inferred":    "INFERRED_RUNTIME",
+        "no_edges":    "STRUCTURAL_ONLY",
+    }
+    reliability = {
+        "call_graph":  "High reliability — real call relationships",
+        "semantic":    "Medium reliability — semantic route/service edges",
+        "import":      "Low reliability — compile-time imports only",
+        "inferred":    "Low reliability — naming heuristics only",
+        "no_edges":    "Very low reliability — no dependency edges",
+    }
+    label = labels.get(basis, "UNKNOWN")
+    rel = reliability.get(basis, "Unknown reliability")
+    return f"{label} ({rel})"
 
 
 # ---------------------------------------------------------------------------

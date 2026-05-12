@@ -20,76 +20,74 @@ export default async function ReposPage() {
   }
 
   return (
-    <div className="space-y-8 pb-16">
+    <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-border pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Repositories</h1>
-          <p className="text-sm text-slate-400 mt-1">Manage and explore your indexed codebases.</p>
+          <h1 className="text-title">Repositories</h1>
+          <p className="text-body mt-1">Manage and explore indexed codebases.</p>
         </div>
         <Link href="/">
-          <Button variant="indigo" size="md">
-            <Plus className="mr-2 h-4 w-4" />
+          <Button variant="primary" size="md">
+            <Plus className="mr-2 h-3.5 w-3.5" />
             Add Repository
           </Button>
         </Link>
       </div>
 
       {error && (
-        <div className="rounded-xl bg-rose-500/10 border border-rose-500/20 p-4 text-sm text-rose-400 flex items-center gap-3">
+        <div className="rounded bg-critical/10 border border-critical/20 p-3 text-meta text-critical flex items-center gap-3">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
         </div>
       )}
 
       {(!repos || repos.length === 0) ? (
-        <Card className="flex flex-col items-center justify-center py-20 text-center border-dashed border-white/10 bg-transparent">
-          <div className="mb-4 rounded-full bg-slate-900 p-4 text-slate-600">
+        <div className="flex flex-col items-center justify-center py-16 text-center surface-flat border-dashed">
+          <div className="mb-4 text-muted-foreground opacity-50">
             <Database className="h-8 w-8" />
           </div>
-          <h3 className="text-lg font-semibold text-white mb-2">No repositories yet</h3>
-          <p className="text-sm text-slate-400 max-w-xs mb-6">
-            Connect your first repository to start indexing and exploring your codebase with AI.
+          <h3 className="text-section mb-1">No repositories found</h3>
+          <p className="text-body max-w-xs mb-8">
+            Connect a GitHub repository to start indexing and exploring.
           </p>
           <Link href="/">
-            <Button variant="indigo" size="md">
-              <Plus className="mr-2 h-4 w-4" />
+            <Button variant="secondary" size="md">
+              <Plus className="mr-2 h-3.5 w-3.5" />
               Add Repository
             </Button>
           </Link>
-        </Card>
+        </div>
       ) : (
-        <div className="grid gap-3">
+        <div className="grid gap-2">
           {repos.map((repo) => (
-            <Link key={repo.id} href={`/repos/${repo.id}`} className="group block">
-              <Card className="group-hover:border-indigo-500/40 transition-all duration-200">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-4 min-w-0">
-                    <div className="rounded-lg bg-slate-900 p-2 text-slate-500 ring-1 ring-white/10 group-hover:text-indigo-400 group-hover:ring-indigo-500/30 transition-all shrink-0">
-                      <Github className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-base font-semibold text-white group-hover:text-indigo-300 transition-colors truncate">
-                        {repo.repo_url ? repo.repo_url.split("/").pop() : "Unnamed Repository"}
-                      </h3>
-                      <div className="flex items-center gap-3 mt-0.5 text-xs text-slate-500">
-                        <div className="flex items-center gap-1.5">
-                          <GitBranch className="h-3 w-3" />
-                          <span>{repo.default_branch || "main"}</span>
-                        </div>
-                        <span className="text-slate-700">·</span>
-                        <span className="truncate max-w-[240px] font-mono text-[11px] hidden sm:block">
-                          {repo.repo_url}
-                        </span>
-                      </div>
-                    </div>
+            <Link key={repo.id} href={`/repos/${repo.id}`} prefetch={false} className="block">
+              <div className="surface-flat p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between hover:bg-accent/30 transition-minimal">
+                <div className="flex items-center gap-4 min-w-0">
+                  <div className="h-8 w-8 rounded bg-accent flex items-center justify-center text-muted-foreground shrink-0 border border-border">
+                    <Github className="h-4 w-4" />
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <Badge label={repo.status || "unknown"} />
-                    <ChevronRight className="h-4 w-4 text-slate-600 group-hover:text-slate-300 transition-colors" />
+                  <div className="min-w-0">
+                    <h3 className="text-section truncate">
+                      {repo.repo_url ? repo.repo_url.split("/").pop() : "Unnamed Repository"}
+                    </h3>
+                    <div className="flex items-center gap-2 mt-0.5 text-meta">
+                      <span className="font-mono text-[11px] truncate max-w-[300px]">
+                        {repo.repo_url}
+                      </span>
+                      <span className="opacity-30">|</span>
+                      <span className="flex items-center gap-1">
+                        <GitBranch className="h-3 w-3" />
+                        {repo.default_branch || "main"}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </Card>
+                <div className="flex items-center gap-4 shrink-0">
+                  <Badge label={repo.status || "unknown"} />
+                  <ChevronRight className="h-3.5 w-3.5 text-muted" />
+                </div>
+              </div>
             </Link>
           ))}
         </div>

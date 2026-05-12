@@ -53,12 +53,20 @@ def _build_clone_url(repo_url: str) -> str:
       so the clone is authenticated without any interactive prompt.
     - If no token, return the plain URL — public repos work fine without one.
     - Never log the token; callers should log _safe_url() instead.
+    - Raises ValueError for URLs that do not use http/https scheme.
     """
     token = (settings.GITHUB_TOKEN or "").strip()
 
-    # Normalise: strip trailing slash
+    # Normalise: strip leading/trailing whitespace and trailing slash
     url = repo_url.strip().rstrip("/")
     parsed = urlparse(url)
+
+    # Reject non-HTTP(S) schemes — catches leading-quote bugs like "'https://..."
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(
+            f"Invalid repository URL scheme '{parsed.scheme}': only http/https URLs are supported. "
+            f"Received: {repo_url!r}"
+        )
 
     # Only inject token for github.com HTTPS URLs
     if token and parsed.scheme in ("http", "https") and "github.com" in (parsed.netloc or ""):
@@ -206,20 +214,29 @@ def clone_repository(
         try:
             if branch:
                 try:
-                    repo = Repo.clone_from(clone_url, target_path, branch=branch, env=env)
+                    repo = Repo.clone_from(
+                            clone_url, target_path, branch=branch,
+                            env=env, multi_options=["--template="]
+                        )
                 except GitCommandError as e:
                     branch_err = str(e).lower()
                     if "not found" in branch_err or "did not match" in branch_err or "invalid" in branch_err:
                         # Branch doesn't exist — fall back to default branch.
                         try:
-                            repo = Repo.clone_from(clone_url, target_path, env=env)
+                            repo = Repo.clone_from(
+                                clone_url, target_path,
+                                env=env, multi_options=["--template="]
+                            )
                         except GitCommandError as e2:
                             raise ValueError(_classify_clone_error(e2, repo_url)) from e2
                     else:
                         raise ValueError(_classify_clone_error(e, repo_url)) from e
             else:
                 try:
-                    repo = Repo.clone_from(clone_url, target_path, env=env)
+                    repo = Repo.clone_from(
+                        clone_url, target_path,
+                        env=env, multi_options=["--template="]
+                    )
                 except GitCommandError as e:
                     raise ValueError(_classify_clone_error(e, repo_url)) from e
 

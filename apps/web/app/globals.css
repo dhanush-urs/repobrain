@@ -2,103 +2,103 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  :root {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
+:root {
+  --background: #0B0B0C;
+  --foreground: #EDEDED;
+  --card: #111113;
+  --border: #1C1C1F;
+  --accent: #1C1C1F;
+  --muted: #71717A;
+  --secondary: #A1A1AA;
+  
+  --critical: #EF4444;
+  --warning: #F59E0B;
+  --success: #22C55E;
+  --info: #3B82F6;
 
-    --muted: 240 3.7% 12%;
-    --muted-foreground: 240 5% 64.9%;
+  --radius: 4px;
 
-    --accent: 240 4% 16%;
-    --accent-foreground: 0 0% 98%;
-
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
-
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-
-    --card: 240 10% 6%;
-    --card-foreground: 0 0% 98%;
-
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 5.9% 10%;
-
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-
-    --ring: 240 4.9% 83.9%;
-
-    --radius: 0.5rem;
-  }
+  /* Strict Spacing Scale */
+  --space-micro: 4px;
+  --space-tight: 8px;
+  --space-standard: 12px;
+  --space-default: 16px;
+  --space-section: 24px;
+  --space-large: 32px;
+  --space-page: 48px;
 }
 
 @layer base {
   * {
-    @apply border-border;
+    @apply border-[#1C1C1F];
   }
   body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "rlig" 1, "calt" 1, "cv11" 1;
+    @apply bg-[#0B0B0C] text-[#EDEDED] font-sans antialiased selection:bg-white/10;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
 }
 
-.glass {
-  @apply bg-card/40 backdrop-blur-md border border-white/5;
+@layer components {
+  .text-title {
+    @apply text-[18px] font-medium leading-[1.4] tracking-tight text-[#EDEDED];
+  }
+  .text-section {
+    @apply text-[14px] font-medium leading-[1.4] text-[#EDEDED];
+  }
+  .text-body {
+    @apply text-[13px] font-normal leading-[1.5] text-[#A1A1AA];
+  }
+  .text-meta {
+    @apply text-[12px] font-normal leading-[1.4] text-[#71717A];
+  }
+
+  .primary-focus {
+    @apply bg-[#111113] border-[#1C1C1F] ring-1 ring-white/5 shadow-none;
+  }
+  .secondary-focus {
+    @apply opacity-85 transition-opacity duration-150;
+  }
+  .surface-flat {
+    @apply bg-[#111113] border border-[#1C1C1F] rounded-[4px];
+  }
+  .context-sidebar {
+    @apply border-l border-[#1C1C1F] bg-[#0B0B0C];
+  }
+  .interactive-hover {
+    @apply transition-all duration-120 hover:bg-white/[0.03] active:translate-y-[1px];
+  }
+  .interactive-click {
+    @apply active:opacity-70 active:translate-y-[1px] transition-all duration-120;
+  }
+  .panel-entry {
+    @apply animate-in fade-in slide-in-from-bottom-1 duration-120 ease-out;
+  }
+
+  .transition-minimal {
+    @apply transition-all duration-120 ease-out;
+  }
 }
 
-.gradient-text {
-  @apply bg-gradient-to-b from-white to-white/70 bg-clip-text text-transparent inline-block;
-}
-
-.accent-glow {
-  box-shadow: 0 0 20px -5px rgba(99, 102, 241, 0.1);
-}
-
-.mesh-gradient {
-  background-image: 
-    radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.05) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(139, 92, 246, 0.03) 0px, transparent 50%);
-}
-
-::-webkit-scrollbar {
+/* Custom Scrollbar - Tight and minimal */
+.custom-scrollbar::-webkit-scrollbar {
   width: 4px;
   height: 4px;
 }
-
-::-webkit-scrollbar-track {
-  @apply bg-transparent;
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #1C1C1F;
+  border-radius: 10px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #71717A;
 }
 
-::-webkit-scrollbar-thumb {
-  @apply bg-white/10 rounded-full hover:bg-white/20 transition-colors;
+/* Graph UI Specifics */
+.graph-node-label {
+  @apply text-[10px] font-medium fill-[#EDEDED] pointer-events-none;
 }
-
-.inner-glow {
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.03);
+.graph-edge {
+  @apply stroke-[#1C1C1F] stroke-[1px] opacity-30;
 }
-
-.subtle-ring {
-  @apply ring-1 ring-white/5;
-}
-
-@keyframes pulse-subtle {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.8; }
-}
-
-.animate-pulse-subtle {
-  animation: pulse-subtle 3s ease-in-out infinite;
-}
-
-.shadow-premium {
-  box-shadow: 
-    0 1px 2px 0 rgba(0, 0, 0, 0.05),
-    0 4px 12px -2px rgba(0, 0, 0, 0.1),
-    0 2px 4px -1px rgba(0, 0, 0, 0.06);
-}
-

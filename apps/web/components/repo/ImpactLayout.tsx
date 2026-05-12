@@ -1,0 +1,410 @@
+"use client";
+
+import React, { useState } from "react";
+import { cn } from "@/lib/utils";
+import {
+  Zap,
+  Search,
+  FileCode,
+  Play,
+  ChevronDown,
+  RefreshCw,
+  Workflow,
+  AlertTriangle,
+  GitBranch,
+} from "lucide-react";
+import Link from "next/link";
+import { Button } from "@/components/common/Button";
+import { Card } from "@/components/common/Card";
+import { SystemSignals } from "@/components/repo/SystemSignals";
+import type { SystemSignal } from "@/components/repo/SystemSignals";
+
+type ImpactResult = {
+  summary?: string;
+  total_impacted?: number;
+  high_impact?: ImpactNode[];
+  medium_impact?: ImpactNode[];
+  low_impact?: ImpactNode[];
+  execution_impact?: {
+    paths_affected?: number;
+    critical_flows?: string[];
+  };
+  likely_breakages?: string[];
+  next_steps?: string[];
+  confidence?: number;
+};
+
+type ImpactNode = {
+  file?: string;
+  function?: string;
+  line?: number;
+  risk_score?: number;
+  reason?: string;
+  edge_type?: string;
+  verified?: boolean;
+};
+
+type Props = {
+  repoId: string;
+  initialTarget?: string;
+  signals?: SystemSignal[];
+  signalHint?: string;
+  signalHintHref?: string;
+};
+
+export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, signalHintHref }: Props) {
+  const [simulating, setSimulating] = useState(false);
+  const [result, setResult] = useState<ImpactResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState(initialTarget);
+
+  async function handleSimulate() {
+    if (!query.trim()) return;
+    setSimulating(true);
+    setError(null);
+    setResult(null);
+
+    try {
+      const res = await fetch(`/api/v1/repos/${repoId}/impact-simulate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: {
+            type: query.includes("/") ? "file" : "function",
+            value: query.trim(),
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(text || `Request failed (${res.status})`);
+      }
+
+      const data: ImpactResult = await res.json();
+      setResult(data);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to run impact simulation"
+      );
+    } finally {
+      setSimulating(false);
+    }
+  }
+
+  const allImpacted = [
+    ...(result?.high_impact ?? []),
+    ...(result?.medium_impact ?? []),
+    ...(result?.low_impact ?? []),
+  ];
+
+  const pathsAffected = result?.execution_impact?.paths_affected ?? 0;
+  const criticalFlows = result?.execution_impact?.critical_flows ?? [];
+
+  return (
+    <div className="flex justify-center">
+      <div className="w-full max-w-5xl space-y-6">
+        <header className="secondary-focus">
+          <h1 className="text-title">Impact</h1>
+          <p className="text-body">Change impact and risk prediction</p>
+        </header>
+
+        {/* System signals */}
+        {signals && signals.length > 0 && (
+          <SystemSignals signals={signals} hint={signalHint} hintHref={signalHintHref} />
+        )}
+
+        {/* INPUT */}
+        <div
+          className={cn(
+            "flex items-center gap-2 transition-all duration-500 mb-4",
+            !result
+              ? "p-4 rounded-[4px] bg-white/[0.03] primary-focus"
+              : "secondary-focus opacity-60"
+          )}
+        >
+          <div className="relative flex-1">
+            <Search
+              size={14}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
+            />
+            <input
+              type="text"
+              placeholder="Enter file path or function name..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) handleSimulate();
+              }}
+              className="w-full bg-white/[0.03] border border-border rounded-[4px] px-8 py-1.5 text-meta outline-none focus:border-white/10 transition-minimal"
+            />
+          </div>
+          <Button
+            variant="primary"
+            onClick={handleSimulate}
+            disabled={simulating || !query.trim()}
+            className="px-4 h-8 text-meta font-medium"
+          >
+            {simulating ? (
+              <RefreshCw size={14} className="animate-spin mr-2" />
+            ) : (
+              <Play size={14} className="mr-2" />
+            )}
+            Simulate
+          </Button>
+        </div>
+
+        {/* ERROR */}
+        {error && (
+          <div className="flex items-center gap-3 rounded-[4px] border border-critical/20 bg-critical/5 px-4 py-3 text-meta text-critical">
+            <AlertTriangle size={14} className="shrink-0" />
+            {error}
+          </div>
+        )}
+
+        {/* RESULTS */}
+        {result && (
+          <div className="space-y-6 animate-in slide-in-from-top-4 duration-500">
+            {/* SUMMARY */}
+            <Card className="border-warning/20 bg-warning/5 p-8 primary-focus mb-10 shadow-none">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div className="space-y-2">
+                  <p className="text-[16px] font-medium tracking-tight text-foreground leading-snug">
+                    {result.summary ||
+                      `Changing ${query} affects ${result.total_impacted ?? 0} component${(result.total_impacted ?? 0) !== 1 ? "s" : ""}.`}
+                  </p>
+                  <div className="flex items-center gap-4 text-meta text-secondary">
+                    <span className="flex items-center gap-1.5">
+                      <FileCode size={12} />
+                      {result.total_impacted ?? 0} component
+                      {(result.total_impacted ?? 0) !== 1 ? "s" : ""} impacted
+                    </span>
+                    {pathsAffected > 0 && (
+                      <span className="flex items-center gap-1.5">
+                        <Workflow size={12} />
+                        {pathsAffected} execution path
+                        {pathsAffected !== 1 ? "s" : ""} affected
+                      </span>
+                    )}
+                    {criticalFlows.length > 0 && (
+                      <span className="text-warning font-medium ml-2">
+                        — {criticalFlows.slice(0, 2).join(", ")}
+                      </span>
+                    )}
+                  </div>
+                  {result.confidence !== undefined && (
+                    <p className="text-meta text-muted">
+                      Confidence:{" "}
+                      {Math.round(result.confidence * 100)}% — derived from
+                      static analysis
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-col items-center px-6 py-3 rounded-[4px] bg-background border border-border shadow-none shrink-0">
+                  <span className="text-meta font-medium uppercase tracking-widest text-muted mb-1">
+                    Risk Level
+                  </span>
+                  <span
+                    className={cn(
+                      "text-2xl font-medium tracking-tighter",
+                      (result.high_impact?.length ?? 0) > 0
+                        ? "text-critical"
+                        : (result.medium_impact?.length ?? 0) > 0
+                        ? "text-warning"
+                        : "text-success"
+                    )}
+                  >
+                    {(result.high_impact?.length ?? 0) > 0
+                      ? "HIGH"
+                      : (result.medium_impact?.length ?? 0) > 0
+                      ? "MEDIUM"
+                      : "LOW"}
+                  </span>
+                </div>
+              </div>
+            </Card>
+
+            {/* IMPACTED COMPONENTS */}
+            {allImpacted.length > 0 && (
+              <div className="space-y-4 secondary-focus">
+                <h2 className="text-meta font-medium uppercase tracking-widest text-muted">
+                  Impacted Components
+                </h2>
+                <div className="space-y-3">
+                  {allImpacted.slice(0, 8).map((item, i) => {
+                    const isHigh = (result.high_impact ?? []).includes(item);
+                    const isMed = (result.medium_impact ?? []).includes(item);
+                    const tone = isHigh
+                      ? "critical"
+                      : isMed
+                      ? "warning"
+                      : "info";
+                    const tag = isHigh
+                      ? "High"
+                      : isMed
+                      ? "Medium"
+                      : "Low";
+                    const fileName =
+                      item.file?.split("/").pop() ?? item.file ?? "unknown";
+
+                    return (
+                      <details
+                        key={i}
+                        className={cn(
+                          "group border rounded-[4px] overflow-hidden transition-all duration-120",
+                          isHigh
+                            ? "border-critical/30 bg-critical/[0.01]"
+                            : "border-border bg-white/[0.01]"
+                        )}
+                      >
+                        <summary className="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-white/[0.03] transition-minimal list-none">
+                          <div className="flex items-center gap-4 min-w-0">
+                            <FileCode
+                              size={16}
+                              className={cn(
+                                "shrink-0",
+                                isHigh ? "text-critical" : "text-muted"
+                              )}
+                            />
+                            <div className="truncate">
+                              <span className="text-section font-medium text-foreground">
+                                {fileName}
+                              </span>
+                              {item.function && (
+                                <span className="text-meta text-muted ml-2 font-mono">
+                                  {item.function}
+                                  {item.line ? `:${item.line}` : ""}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span
+                              className={cn(
+                                "text-meta font-medium uppercase px-2 py-0.5 rounded-full",
+                                tone === "critical"
+                                  ? "bg-critical/10 text-critical"
+                                  : tone === "warning"
+                                  ? "bg-warning/10 text-warning"
+                                  : "bg-white/5 text-muted"
+                              )}
+                            >
+                              {tag}
+                            </span>
+                            {item.risk_score !== undefined && (
+                              <span className="text-meta text-muted tabular-nums">
+                                {item.risk_score.toFixed(1)}/10
+                              </span>
+                            )}
+                            <ChevronDown
+                              size={14}
+                              className="text-muted group-open:rotate-180 transition-minimal"
+                            />
+                          </div>
+                        </summary>
+                        <div className="px-4 pb-4 pt-1 border-t border-border space-y-2">
+                          {item.reason && (
+                            <p className="text-body text-secondary">{item.reason}</p>
+                          )}
+                          {item.file && (
+                            <p className="text-meta text-muted font-mono">
+                              {item.file}
+                              {item.line ? `:${item.line}` : ""}
+                            </p>
+                          )}
+                          {item.edge_type && (
+                            <p className="text-meta text-muted">
+                              Relationship:{" "}
+                              <span className="font-medium">{item.edge_type}</span>
+                              {item.verified === false && (
+                                <span className="ml-2 text-muted/60">
+                                  (inferred from import)
+                                </span>
+                              )}
+                            </p>
+                          )}
+                          {/* Cross-page actions */}
+                          <div className="flex flex-wrap gap-2 pt-2 border-t border-border">
+                            {item.file && (
+                              <Link href={`/repos/${repoId}/flows?mode=file&query=${encodeURIComponent(item.file)}&source=impact&from=${encodeURIComponent(item.file)}`}>
+                                <Button variant="secondary" size="xs" className="gap-1.5 text-meta">
+                                  <Workflow size={11} />
+                                  Trace execution
+                                </Button>
+                              </Link>
+                            )}
+                            {item.file && (
+                              <Link href={`/repos/${repoId}/graph?source=impact&from=${encodeURIComponent(item.file)}`}>
+                                <Button variant="secondary" size="xs" className="gap-1.5 text-meta">
+                                  <GitBranch size={11} />
+                                  View in graph
+                                </Button>
+                              </Link>
+                            )}
+                            {item.function && item.file && (
+                              <Link href={`/repos/${repoId}/ask?q=${encodeURIComponent(`Explain ${item.function} in ${item.file}`)}&source=impact&from=${encodeURIComponent(item.file)}`}>
+                                <Button variant="secondary" size="xs" className="gap-1.5 text-meta">
+                                  <Search size={11} />
+                                  Ask about this
+                                </Button>
+                              </Link>
+                            )}
+                          </div>
+                        </div>
+                      </details>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* LIKELY BREAKAGES */}
+            {(result.likely_breakages?.length ?? 0) > 0 && (
+              <div className="space-y-2 secondary-focus">
+                <h2 className="text-meta font-medium uppercase tracking-widest text-muted">
+                  Likely Breakages
+                </h2>
+                <ul className="space-y-1.5">
+                  {result.likely_breakages!.map((b, i) => (
+                    <li
+                      key={i}
+                      className="flex items-start gap-2 text-body text-secondary"
+                    >
+                      <AlertTriangle
+                        size={12}
+                        className="text-warning shrink-0 mt-0.5"
+                      />
+                      {b}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* NEXT STEPS */}
+            {(result.next_steps?.length ?? 0) > 0 && (
+              <div className="space-y-2 secondary-focus">
+                <h2 className="text-meta font-medium uppercase tracking-widest text-muted">
+                  Next Steps
+                </h2>
+                <ol className="space-y-1.5">
+                  {result.next_steps!.map((s, i) => (
+                    <li
+                      key={i}
+                      className="flex items-start gap-2 text-body text-secondary"
+                    >
+                      <span className="text-meta text-muted tabular-nums shrink-0">
+                        {i + 1}.
+                      </span>
+                      {s}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

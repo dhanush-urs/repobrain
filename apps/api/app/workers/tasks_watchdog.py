@@ -8,7 +8,7 @@ WATCHDOG_STALE_SECONDS and triggers auto-heal via IndexingHealer.
 
 import logging
 
-from app.db.session import SessionLocal
+from app.db.session import WorkerSessionLocal
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -20,7 +20,7 @@ def watchdog_scan(self) -> dict:
     Periodic watchdog: find stuck repos and trigger self-healing.
     Runs every 60s via beat_schedule (configured in celery_app.py).
     """
-    db = SessionLocal()
+    db = WorkerSessionLocal()
     try:
         from app.services.indexing_healer import run_watchdog
         result = run_watchdog(db)

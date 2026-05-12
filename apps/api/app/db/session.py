@@ -15,3 +15,16 @@ SessionLocal = sessionmaker(
     autoflush=False,
     bind=engine,
 )
+
+# Used by Celery workers only.  expire_on_commit=False prevents ORM
+# identity-map staleness across the N sequential db.commit() calls issued
+# by ingest_file_inventory's batch-insert loop.  Without this flag, every
+# commit expires the `repository` object's attributes; the next attribute
+# access triggers a lazy-reload that overwrites the in-flight "ready" write
+# with whatever intermediate status was last flushed to the DB.
+WorkerSessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    expire_on_commit=False,
+    bind=engine,
+)

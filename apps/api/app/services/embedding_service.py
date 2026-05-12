@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 from sqlalchemy import delete, func, select, or_
 from sqlalchemy.orm import Session
@@ -90,6 +91,7 @@ class EmbeddingService:
                             file_id=file_record.id,
                             chunk_type=chunk["chunk_type"],
                             content=chunk["content"],
+                            symbol_name=chunk.get("symbol_name"),
                             start_line=chunk.get("start_line"),
                             end_line=chunk.get("end_line"),
                             embedding_model=self.provider.model_name,
@@ -129,46 +131,148 @@ class EmbeddingService:
         repository_id: str,
         query: str,
         top_k: int = 5,
+        file_id: str | None = None,
     ) -> list[dict]:
+        """
+        Semantic search using embedding cosine similarity.
+        If file_id is provided, restricts results to that file only (strict file-scoped mode).
+        """
         query_vector = self.provider.embed_text(query)
 
-        rows = list(
-            self.db.execute(
-                select(EmbeddingChunk, File.path)
-                .outerjoin(File, File.id == EmbeddingChunk.file_id)
-                .where(EmbeddingChunk.repository_id == repository_id)
-            ).all()
+        stmt = (
+            select(EmbeddingChunk, File.path)
+            .outerjoin(File, File.id == EmbeddingChunk.file_id)
+            .where(EmbeddingChunk.repository_id == repository_id)
         )
+        if file_id:
+            stmt = stmt.where(EmbeddingChunk.file_id == file_id)
+
+        rows = list(self.db.execute(stmt).all())
 
         scored = []
-
         for chunk_row, file_path in rows:
-            # Skip rows created with a different embedding model to avoid dimension/scale issues
             if chunk_row.embedding_model != self.provider.model_name:
                 continue
-
             chunk_vector = self.local_engine.deserialize(chunk_row.embedding_vector)
-
             if len(query_vector) != len(chunk_vector):
                 continue
-
             score = self.local_engine.cosine_similarity(query_vector, chunk_vector)
-
-            scored.append(
-                {
-                    "chunk_id": chunk_row.id,
-                    "file_id": chunk_row.file_id,
-                    "file_path": file_path,
-                    "score": score,
-                    "chunk_type": chunk_row.chunk_type,
-                    "start_line": chunk_row.start_line,
-                    "end_line": chunk_row.end_line,
-                    "snippet": self._get_bounded_preview(chunk_row.content, max_lines=25, query=query)[0],
-                }
-            )
+            scored.append({
+                "chunk_id": chunk_row.id,
+                "file_id": chunk_row.file_id,
+                "file_path": file_path,
+                "score": score,
+                "chunk_type": chunk_row.chunk_type,
+                "symbol_name": getattr(chunk_row, "symbol_name", None),
+                "start_line": chunk_row.start_line,
+                "end_line": chunk_row.end_line,
+                "snippet": self._get_bounded_preview(chunk_row.content, max_lines=25, query=query)[0],
+            })
 
         scored.sort(key=lambda x: x["score"], reverse=True)
         return scored[:top_k]
+
+    # ── BM25 scoring ─────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _bm25_score(query_tokens: list[str], doc: str, k1: float = 1.5, b: float = 0.75,
+                    avg_dl: float = 200.0) -> float:
+        """
+        Lightweight BM25 scoring for a single document.
+        No corpus-level IDF — uses term frequency only (suitable for small corpora).
+        """
+        import math
+        doc_lower = doc.lower()
+        doc_tokens = re.findall(r"[a-z_][a-z0-9_]*", doc_lower)
+        dl = len(doc_tokens)
+        if dl == 0:
+            return 0.0
+
+        tf_map: dict[str, int] = {}
+        for t in doc_tokens:
+            tf_map[t] = tf_map.get(t, 0) + 1
+
+        score = 0.0
+        for qt in query_tokens:
+            tf = tf_map.get(qt, 0)
+            if tf == 0:
+                continue
+            # BM25 TF component
+            numerator = tf * (k1 + 1)
+            denominator = tf + k1 * (1 - b + b * dl / avg_dl)
+            score += numerator / denominator
+
+        return score
+
+    # ── Cross-encoder reranking ───────────────────────────────────────────────
+
+    @staticmethod
+    def _cross_encoder_score(query: str, doc: str) -> float:
+        """
+        Lightweight cross-encoder reranking using token overlap + positional signals.
+        No external model required — deterministic and fast.
+
+        Signals:
+        1. Token overlap ratio (query tokens in doc)
+        2. Exact phrase match bonus
+        3. Symbol name match bonus (function/class names)
+        4. Position bonus (match near top of doc = more relevant)
+        """
+        q_lower = query.lower()
+        d_lower = doc.lower()
+
+        # Token overlap
+        q_tokens = set(re.findall(r"[a-z_][a-z0-9_]{2,}", q_lower))
+        d_tokens = set(re.findall(r"[a-z_][a-z0-9_]{2,}", d_lower))
+        if not q_tokens:
+            return 0.0
+
+        overlap = len(q_tokens & d_tokens) / len(q_tokens)
+
+        # Exact phrase bonus
+        phrase_bonus = 0.3 if q_lower in d_lower else 0.0
+
+        # Symbol name bonus — query token appears as a definition name
+        symbol_bonus = 0.0
+        for qt in q_tokens:
+            if re.search(rf"\b(def|class|function|const|let|var)\s+{re.escape(qt)}\b", d_lower):
+                symbol_bonus = 0.4
+                break
+
+        # Position bonus — match in first 20% of doc
+        first_fifth = d_lower[:max(1, len(d_lower) // 5)]
+        position_bonus = 0.1 if any(qt in first_fifth for qt in q_tokens) else 0.0
+
+        return min(1.0, overlap * 0.5 + phrase_bonus + symbol_bonus + position_bonus)
+
+    def rerank(self, query: str, results: list[dict], top_k: int = 8) -> list[dict]:
+        """
+        Rerank retrieval results using BM25 + cross-encoder scores.
+        Combines original retrieval score with reranking signal.
+        """
+        if not results:
+            return results
+
+        import re as _re
+        q_tokens = _re.findall(r"[a-z_][a-z0-9_]{2,}", query.lower())
+
+        # Compute avg doc length for BM25
+        doc_lengths = [len(_re.findall(r"[a-z_][a-z0-9_]*", r.get("snippet", "").lower())) for r in results]
+        avg_dl = sum(doc_lengths) / max(len(doc_lengths), 1)
+
+        reranked = []
+        for r in results:
+            doc = r.get("snippet", "") or r.get("content", "")
+            bm25 = self._bm25_score(q_tokens, doc, avg_dl=avg_dl)
+            ce = self._cross_encoder_score(query, doc)
+            # Combine: original score (40%) + BM25 (30%) + cross-encoder (30%)
+            orig = r.get("score", 0.5)
+            bm25_norm = min(bm25 / max(len(q_tokens), 1), 1.0)  # normalize BM25
+            combined = orig * 0.4 + bm25_norm * 0.3 + ce * 0.3
+            reranked.append({**r, "score": round(combined, 4), "bm25": round(bm25_norm, 3), "ce_score": round(ce, 3)})
+
+        reranked.sort(key=lambda x: -x["score"])
+        return reranked[:top_k]
 
     def hybrid_search(
         self,
@@ -176,6 +280,7 @@ class EmbeddingService:
         query: str,
         top_k: int = 8,
         mode: str = "general",
+        file_id: str | None = None,
     ) -> list[dict]:
         """
         Generalized Hybrid Search for ANY repository:
@@ -209,12 +314,13 @@ class EmbeddingService:
         # --- 3. Exact Substring & Token Search (Highest Priority) ---
         exact_results = []
         if len(query) >= 2:
-            exact_files = list(self.db.scalars(
-                select(File).where(
-                    File.repository_id == repository_id,
-                    File.content.ilike(f"%{query}%")
-                ).limit(10)
-            ).all())
+            exact_stmt = select(File).where(
+                File.repository_id == repository_id,
+                File.content.ilike(f"%{query}%")
+            )
+            if file_id:
+                exact_stmt = exact_stmt.where(File.id == file_id)
+            exact_files = list(self.db.scalars(exact_stmt.limit(10)).all())
             
             import re
             # Token pattern: match the query surrounded by non-word boundaries or starts/ends of lines
@@ -252,42 +358,44 @@ class EmbeddingService:
         semantic = []
         if not is_lexical_only:
             try:
-                semantic = self.semantic_search(repository_id, query, top_k=top_k)
+                semantic = self.semantic_search(
+                    repository_id, query, top_k=top_k,
+                    file_id=file_id,  # pass file_id for scoped search
+                )
                 filtered_semantic = []
                 for r in semantic:
                     if _is_noisy(r.get("file_path")): continue
                     r["match_type"] = "semantic"
-                    # If it's a code query, downgrade semantic scores slightly if they don't have token overlap
                     filtered_semantic.append(r)
                 semantic = filtered_semantic
             except Exception as e:
                 print(f"semantic_search failed in hybrid_search: {e}")
 
-        # --- 5. Path matches ---
+        # --- 5. Path matches (skip if file_id scoped) ---
         path_rows = []
-        query_path = query.lower().strip("/")
-        if len(query_path) >= 3:
-            path_files = list(self.db.scalars(
-                select(File).where(
-                    File.repository_id == repository_id,
-                    File.path.ilike(f"%{query_path}%")
-                ).limit(5)
-            ).all())
-            for f in path_files:
-                if _is_noisy(f.path): continue
-                # Exact filename match gets very high score
-                path_score = 0.98 if f.path.lower().endswith(query_path.lower()) else 0.9
-                path_rows.append({
-                    "chunk_id": f"path:{f.id}",
-                    "file_id": f.id,
-                    "file_path": f.path,
-                    "score": path_score,
-                    "chunk_type": "file_path",
-                    "start_line": 1,
-                    "end_line": min((f.line_count or 20), 20),
-                    "snippet": self._get_bounded_preview(f.content or "", max_lines=25, query=query_path)[0],
-                    "match_type": "path",
-                })
+        if not file_id:
+            query_path = query.lower().strip("/")
+            if len(query_path) >= 3:
+                path_files = list(self.db.scalars(
+                    select(File).where(
+                        File.repository_id == repository_id,
+                        File.path.ilike(f"%{query_path}%")
+                    ).limit(5)
+                ).all())
+                for f in path_files:
+                    if _is_noisy(f.path): continue
+                    path_score = 0.98 if f.path.lower().endswith(query_path.lower()) else 0.9
+                    path_rows.append({
+                        "chunk_id": f"path:{f.id}",
+                        "file_id": f.id,
+                        "file_path": f.path,
+                        "score": path_score,
+                        "chunk_type": "file_path",
+                        "start_line": 1,
+                        "end_line": min((f.line_count or 20), 20),
+                        "snippet": self._get_bounded_preview(f.content or "", max_lines=25, query=query_path)[0],
+                        "match_type": "path",
+                    })
 
         # --- 6. Merge & Filter ---
         merged = []
@@ -334,7 +442,13 @@ class EmbeddingService:
                 continue
             final_results.append(r)
 
-        return final_results[:top_k]
+        # --- 8. Cross-encoder reranking (always applied) ---
+        try:
+            final_results = self.rerank(query, final_results, top_k=top_k)
+        except Exception:
+            final_results = final_results[:top_k]
+
+        return final_results
 
     def _get_bounded_preview(self, full_text: str, focus_line: int | None = None, radius: int = 8, max_lines: int = 25, query: str | None = None) -> tuple[str, int, int]:
         """Returns a tightly bounded snippet restricted strictly to max_lines.

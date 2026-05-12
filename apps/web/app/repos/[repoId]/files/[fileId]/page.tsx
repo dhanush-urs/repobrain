@@ -225,7 +225,7 @@ export default async function FileDetailPage({ params, searchParams }: Props) {
                   {[
                     { href: `/repos/${repoId}/files`, icon: ArrowLeft, label: "Files" },
                     { href: `/repos/${repoId}/search`, icon: SearchIcon, label: "Search" },
-                    { href: `/repos/${repoId}/chat`, icon: MessageSquare, label: "Ask AI" }
+                    { href: `/repos/${repoId}/ask`, icon: MessageSquare, label: "Ask AI" }
                   ].map((item) => (
                     <Link key={item.label} href={item.href}>
                       <Button variant="ghost" size="xs" className="h-7 px-2.5 text-[9px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-200 transition-colors">

@@ -1,22 +1,46 @@
-import { Badge } from "@/components/common/Badge";
+import { cn } from "@/lib/utils";
 
 type Props = {
   status: string;
+  className?: string;
 };
 
-function statusTone(
-  status: string
-): "green" | "blue" | "amber" | "rose" | "slate" {
+type Config = {
+  label: string;
+  dot: string;
+  text: string;
+  bg: string;
+};
+
+function getStatusConfig(status: string): Config {
   const s = status.toLowerCase();
-  if (s === "ready" || s === "indexed" || s === "completed" || s === "success")
-    return "green";
-  if (["indexing", "parsing", "embedding", "running", "processing"].includes(s))
-    return "blue";
-  if (s === "pending" || s === "queued") return "slate";
-  if (s === "failed" || s === "error") return "rose";
-  return "slate";
+  if (s === "ready")
+    return { label: "ready", dot: "bg-emerald-400", text: "text-emerald-400", bg: "bg-emerald-400/10 border-emerald-400/20" };
+  if (s === "failed" || s === "error")
+    return { label: "failed", dot: "bg-rose-400", text: "text-rose-400", bg: "bg-rose-400/10 border-rose-400/20" };
+  if (s === "embedding")
+    return { label: "embedding", dot: "bg-purple-400 animate-pulse", text: "text-purple-400", bg: "bg-purple-400/10 border-purple-400/20" };
+  if (["indexing", "parsing", "cloning"].includes(s))
+    return { label: s, dot: "bg-blue-400 animate-pulse", text: "text-blue-400", bg: "bg-blue-400/10 border-blue-400/20" };
+  if (["connected", "pending", "queued"].includes(s))
+    return { label: s, dot: "bg-slate-400", text: "text-slate-400", bg: "bg-slate-400/10 border-slate-400/20" };
+  return { label: s, dot: "bg-slate-400", text: "text-slate-400", bg: "bg-slate-400/10 border-slate-400/20" };
 }
 
-export function RepoStatusBadge({ status }: Props) {
-  return <Badge label={status} tone={statusTone(status)} />;
+export function RepoStatusBadge({ status, className }: Props) {
+  const config = getStatusConfig(status);
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1",
+        "text-[10px] font-semibold uppercase tracking-wider",
+        config.bg,
+        config.text,
+        className
+      )}
+    >
+      <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", config.dot)} />
+      {config.label}
+    </span>
+  );
 }

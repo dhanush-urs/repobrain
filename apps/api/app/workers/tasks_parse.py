@@ -2,7 +2,7 @@ from sqlalchemy import select
 from app.db.models.repo_job import RepoJob
 from app.db.models.repository import Repository
 from app.db.models.repo_snapshot import RepoSnapshot
-from app.db.session import SessionLocal
+from app.db.session import WorkerSessionLocal
 from app.services.semantic_service import SemanticService
 from app.utils.time import utc_now
 import logging
@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 @celery_app.task(name="app.workers.tasks_parse.parse_repository_semantics")
 def parse_repository_semantics(repository_id: str, job_id: str) -> dict:
     from app.services.ingestion_service import IngestionService
-    db = SessionLocal()
+    db = WorkerSessionLocal()
 
     try:
         repository = db.get(Repository, repository_id)

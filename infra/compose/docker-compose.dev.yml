@@ -1,15 +1,15 @@
 services:
   web:
     build:
-      context: ../../apps/web
-      dockerfile: Dockerfile
+      context: ../../
+      dockerfile: apps/web/Dockerfile
     container_name: repobrain-web
     command: pnpm dev
     ports:
       - "3000:3000"
     volumes:
-      - ../../apps/web:/app
-      - /app/node_modules
+      - ../../apps/web:/app/apps/web
+      - /app/apps/web/node_modules
     environment:
       - NODE_ENV=development
     depends_on:
@@ -51,7 +51,7 @@ services:
       context: ../../apps/api
       dockerfile: Dockerfile
     container_name: repobrain-worker
-    command: celery -A app.workers.celery_app.celery_app worker --loglevel=info
+    command: celery -A app.workers.celery_app.celery_app worker --beat --loglevel=info
     volumes:
       - ../../apps/api:/app
       - ../../data:/app/data

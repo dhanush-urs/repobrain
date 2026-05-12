@@ -1,12 +1,29 @@
 export type Repository = {
   id: string;
   repo_url: string;
+  name?: string;
+  owner?: string;
   default_branch: string;
   status: string;
+  /** Human-readable pipeline stage label, e.g. "Cloning repository" */
+  current_stage?: string | null;
+  /** File count persisted after ingest stage completes */
+  total_files?: number;
   primary_language?: string | null;
   framework?: string | null;
   languages_used?: string[];
   created_at?: string;
+  failure_type?: string | null;
+  last_error?: string | null;
+  failure_reason?: string | null;
+  retry_count?: number;
+};
+
+export type OverviewInsights = {
+  totalFiles: number;
+  primaryFramework?: string | null;
+  languages: Array<{ name: string; count: number; scaledCount?: number }>;
+  stack: Record<string, string[]>;
 };
 
 export type FileRecord = {
@@ -451,4 +468,238 @@ export type FlowData = {
     language: string | null;
   }>;
   selected_entrypoint?: string;
+};
+
+// ---------------------------------------------------------------------------
+// Multi-Agent Repo Intelligence Types
+// ---------------------------------------------------------------------------
+
+export type AgentStatus = "idle" | "running" | "completed" | "failed" | "timeout" | "error" | "empty";
+
+export type ArchitectureAgentResult = {
+  status?: AgentStatus;
+  error?: string;
+  repo_name?: string;
+  total_files?: number;
+  primary_language?: string;
+  detected_frameworks?: string;
+  languages?: Array<{ language: string; file_count: number; percentage: number }>;
+  layers?: Array<{
+    name: string;
+    description: string;
+    file_count: number;
+    example_files: string[];
+    risky_file_count?: number;
+    risk_signal?: string;
+  }>;
+  modules?: Array<{
+    name: string;
+    path: string;
+    layer: string;
+    file_count: number;
+    source_files: number;
+    test_files: number;
+    total_lines: number;
+    primary_language?: string | null;
+    outgoing_connections: number;
+    in_critical_workflow?: boolean;
+    has_risky_files?: boolean;
+    collaboration_signals?: string[];
+  }>;
+  key_directories?: Array<{
+    path: string;
+    role: string;
+    description: string;
+    file_count: number;
+  }>;
+  critical_modules?: Array<{ name: string; path: string; layer: string; file_count: number }>;
+  total_edges?: number;
+  summary?: string;
+  collaboration_status?: string;
+  collaboration_notes?: string[];
+  refinement_signals?: Record<string, number>;
+};
+
+export type FlowAgentResult = {
+  status?: AgentStatus;
+  error?: string;
+  entrypoints?: Array<{
+    path: string;
+    name: string;
+    confidence: number;
+    role: string;
+    language?: string | null;
+    outgoing_edges: number;
+    risk_score?: number;
+    risk_level?: string;
+  }>;
+  workflows?: Array<{
+    id: string;
+    score: number;
+    explanation: string;
+    step_count: number;
+    steps: Array<{
+      file: string;
+      path: string;
+      role: string;
+      type: string;
+      risk_score?: number;
+      risk_level?: string;
+      is_untested?: boolean;
+      collaboration_signals?: string[];
+    }>;
+    edge_types: Record<string, number>;
+    confidence: number;
+    confidence_basis: string;
+    workflow_risk_score?: number;
+    risky_step_count?: number;
+    has_untested_steps?: boolean;
+    risk_label?: string;
+    collaboration_signals?: string[];
+  }>;
+  role_distribution?: Record<string, number>;
+  total_source_files?: number;
+  files_with_edges?: number;
+  connectivity_ratio?: number;
+  confidence?: number;
+  confidence_basis?: string;
+  notes?: string[];
+  summary?: string;
+  collaboration_status?: string;
+  collaboration_notes?: string[];
+  refinement_signals?: Record<string, number>;
+};
+
+export type RiskAgentResult = {
+  status?: AgentStatus;
+  error?: string;
+  total_analyzed?: number;
+  overall_risk?: "high" | "medium" | "low";
+  risk_distribution?: { high: number; medium: number; low: number };
+  top_risks?: Array<{
+    file_id: string;
+    path: string;
+    name: string;
+    language?: string | null;
+    risk_score: number;
+    risk_level: string;
+    complexity_score: number;
+    dependency_score: number;
+    inbound_dependencies: number;
+    outbound_dependencies: number;
+    symbol_count: number;
+    reasons: string[];
+    appears_in_workflows?: string[];
+    is_on_critical_path?: boolean;
+    is_untested?: boolean;
+    compound_risk?: boolean;
+    impact_explanation?: string;
+    collaboration_signals?: string[];
+  }>;
+  compound_risks?: Array<{ name: string; path: string; risk_score: number }>;
+  most_central_file?: { path: string; inbound_dependencies: number } | null;
+  summary?: string;
+  collaboration_status?: string;
+  collaboration_notes?: string[];
+  refinement_signals?: Record<string, number>;
+};
+
+export type TestAgentResult = {
+  status?: AgentStatus;
+  error?: string;
+  total_source_files?: number;
+  total_test_files?: number;
+  test_ratio?: number;
+  test_frameworks?: string[];
+  untested_count?: number;
+  critical_untested_count?: number;
+  workflow_untested_count?: number;
+  top_untested_files?: Array<{
+    path: string;
+    name: string;
+    role: string;
+    language?: string | null;
+    line_count: number;
+    risk_score: number;
+    risk_level: string;
+    in_workflow?: boolean;
+    is_compound_risk?: boolean;
+    test_priority?: string;
+    collaboration_signals?: string[];
+  }>;
+  weak_areas?: Array<{
+    area: string;
+    description: string;
+    untested_count: number;
+    high_risk_untested: number;
+    top_files: string[];
+    priority: "high" | "medium" | "low";
+    in_workflow?: boolean;
+    collaboration_signals?: string[];
+  }>;
+  suggestions?: string[];
+  summary?: string;
+  collaboration_status?: string;
+  collaboration_notes?: string[];
+  refinement_signals?: Record<string, number>;
+};
+
+export type CoordinatorResult = {
+  summary: string;
+  insights: string[];
+  recommendations: string[];
+  cross_agent_insights?: string[];
+  narrative_verdict?: string;
+  health_score: number | null;
+  health_label: "excellent" | "good" | "fair" | "needs_attention" | null;
+  llm_used?: boolean;
+  llm_model?: string | null;
+  error?: string;
+  debate_resolution?: string;
+  debate_log?: {
+    challenges: Array<{
+      challenger: string;
+      challenged: string;
+      claim: string;
+      severity: "low" | "medium" | "high";
+    }>;
+    resolution: string;
+    confidence_downgraded: boolean;
+    downgrade_amount: number;
+    challenge_count: number;
+  };
+};
+
+export type AgentAnalysisResult = {
+  repo_id: string;
+  status: AgentStatus | "completed";
+  agents: {
+    architecture: ArchitectureAgentResult;
+    flow: FlowAgentResult;
+    risk: RiskAgentResult;
+    test: TestAgentResult;
+  };
+  refined_agents?: {
+    architecture: ArchitectureAgentResult;
+    flow: FlowAgentResult;
+    risk: RiskAgentResult;
+    test: TestAgentResult;
+  };
+  coordinator: CoordinatorResult;
+  confidence_evolution?: {
+    has_previous: boolean;
+    previous_score?: number;
+    current_score?: number;
+    delta?: number;
+    trend?: "improved" | "declined" | "stable";
+    message: string;
+    previous_run_at?: string;
+  };
+  generated_at: string | null;
+  duration_ms?: number;
+  timing?: {
+    pass1_ms: number;
+    pass2_ms: number;
+    coordinator_ms: number;
+  };
 };

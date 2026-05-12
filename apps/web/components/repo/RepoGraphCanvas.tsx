@@ -796,7 +796,7 @@ function NodeDetailPanel({
               Open in File Explorer
             </Button>
           </Link>
-          <Link href={`/repos/${repoId}/chat`} className="w-full">
+          <Link href={`/repos/${repoId}/ask`} className="w-full">
             <Button variant="ghost" size="sm" className="w-full justify-start text-xs h-8">
               <ChevronRight className="mr-2 h-3.5 w-3.5" />
               Ask about this file

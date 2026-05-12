@@ -984,7 +984,7 @@ function NodePanel({
                   <Workflow className="mr-2 h-3.5 w-3.5" /> Trace Flow From Here
                 </Button>
               </Link>
-              <Link href={`/repos/${repoId}/chat`}>
+              <Link href={`/repos/${repoId}/ask`}>
                 <Button variant="ghost" size="sm" className="w-full justify-start text-xs h-7">
                   <ChevronRight className="mr-2 h-3.5 w-3.5" /> Ask Repo
                 </Button>

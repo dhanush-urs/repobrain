@@ -8,6 +8,28 @@ class RepoCreateRequest(BaseModel):
     local_path: str | None = None
 
 
+# Maps raw pipeline status values to human-readable stage labels
+_STAGE_LABELS: dict[str, str] = {
+    "pending":              "Queued",
+    "connected":            "Connected",
+    "indexing":             "Indexing",
+    "cloning":              "Cloning repository",
+    "classifying":          "Detecting language & frameworks",
+    "ingesting":            "Scanning files",
+    "parsing":              "Parsing symbols & dependencies",
+    "embedding":            "Generating embeddings",
+    "indexed":              "Files indexed",
+    "parsed":               "Symbols extracted",
+    "parsed_with_errors":   "Parsing (with errors)",
+    "embedded":             "Embeddings generated",
+    "embedded_with_errors": "Embeddings (with errors)",
+    "retrying":             "Retrying",
+    "ready":                "Ready",
+    "failed":               "Failed",
+    "error":                "Error",
+}
+
+
 class RepoResponse(BaseModel):
     id: str
     repo_url: str
@@ -16,6 +38,10 @@ class RepoResponse(BaseModel):
     default_branch: str | None = None
     local_path: str | None = None
     status: str
+    # Human-readable pipeline stage label (derived from status)
+    current_stage: str | None = None
+    # Accumulated file count — persisted after INGEST stage
+    total_files: int = 0
     primary_language: str | None = None
     framework: str | None = None
     languages_used: list[str] = []
@@ -23,9 +49,12 @@ class RepoResponse(BaseModel):
     # Self-healing metadata
     failure_type: str | None = None
     last_error: str | None = None
+    # Alias for last_error — cleaner field name for frontend consumption
+    failure_reason: str | None = None
     retry_count: int = 0
 
 
 class RepoListResponse(BaseModel):
     items: list[RepoResponse]
     total: int
+

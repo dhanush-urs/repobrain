@@ -237,6 +237,55 @@ class GuidedDemoService:
         ctx["_mode"] = mode
         ctx["_llm_model"] = llm_model
 
+        # ── System health diagnostics for guided demo ─────────────────────────
+        # Compute a lightweight health signal from ctx data (no extra DB calls)
+        total_files = ctx.get("total_files", 0)
+        hotspot_count = len(ctx.get("hotspots", []))
+        flow_conf = 0.0
+        flow_basis = "unknown"
+        try:
+            flow_d = ctx.get("flow_data", {})
+            flow_conf = float(flow_d.get("summary", {}).get("estimated_confidence", 0.0) or 0.0)
+            flow_basis = flow_d.get("summary", {}).get("confidence_basis", "unknown") or "unknown"
+        except Exception:
+            pass
+
+        # Determine confidence tier — aligned with truthful thresholds
+        # import/inferred basis is NEVER high confidence regardless of score
+        if flow_basis in ("import", "inferred", "no_edges"):
+            # Import-only or inferred flow — always low confidence
+            confidence_tier = "low"
+            confidence_note = (
+                "Execution paths are inferred from static import structure only — "
+                "runtime behavior is not verified. "
+                "Re-index with a language that supports call-graph extraction for higher accuracy."
+            )
+        elif flow_conf >= 0.70 and flow_basis in ("call_graph", "semantic"):
+            confidence_tier = "high"
+            confidence_note = "Analysis is reliable — execution paths are derived from real call relationships."
+        elif flow_conf >= 0.45:
+            confidence_tier = "medium"
+            confidence_note = (
+                "Analysis is partially inferred — some execution paths are estimated from "
+                f"{flow_basis.replace('_', ' ')} signals."
+            )
+        else:
+            confidence_tier = "low"
+            confidence_note = (
+                "Significant uncertainty in execution analysis. "
+                "System diagnostics indicate partial analysis. "
+                "Some execution paths and dependencies are inferred. "
+                "A recovery cycle is recommended to improve accuracy."
+            )
+
+        # Build notes with health-aware messaging
+        notes = [
+            "Generated from repository metadata, dependency graph, and heuristic analysis.",
+            "This is a structured walkthrough — not a freeform chat response.",
+            f"Analysis based on {total_files} indexed files.",
+            confidence_note,
+        ]
+
         return {
             "repo_id": repo_id,
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -249,6 +298,13 @@ class GuidedDemoService:
             "hotspots": hotspot_items,
             "starting_points": starting_points,
             "viva_questions": viva_questions,
+            "system_health": {
+                "confidence_tier": confidence_tier,
+                "flow_confidence": round(flow_conf, 2),
+                "flow_basis": flow_basis,
+                "total_files": total_files,
+                "hotspot_count": hotspot_count,
+            },
             "links": {
                 "graph": f"/repos/{repo_id}/graph",
                 "flows": f"/repos/{repo_id}/flows",
@@ -256,11 +312,7 @@ class GuidedDemoService:
                 "impact": f"/repos/{repo_id}/impact",
                 "chat": f"/repos/{repo_id}/chat",
             },
-            "notes": [
-                "Generated from repository metadata, dependency graph, and heuristic analysis.",
-                "This is a structured walkthrough — not a freeform chat response.",
-                f"Analysis based on {ctx['total_files']} indexed files.",
-            ],
+            "notes": notes,
         }
 
 
@@ -355,16 +407,20 @@ class GuidedDemoService:
         lang_str = " and ".join(langs[:2]) if langs else "multiple languages"
         fw_str = ", ".join(frameworks[:3]) if frameworks else ""
 
-        # Build concise what_it_does (not "This repository appears to be...")
+        # Build concise what_it_does — "This system..." not "This repository appears to be..."
         if repository.summary and len(repository.summary) > 20:
-            what_it_does = repository.summary
+            # Rewrite any "This repository" → "This system" in existing summaries
+            what_it_does = repository.summary.replace(
+                "This repository", "This system"
+            ).replace("this repository", "this system")
         else:
             what_it_does = (
-                f"{repo_name} is a {purpose_label} built with {lang_str}. "
+                f"This system is a {purpose_label} built with {lang_str}. "
                 f"It {arch_what}."
             )
-            if fw_str:
-                what_it_does += f" Key frameworks: {fw_str}."
+            real_fw = [f for f in frameworks if f.lower() not in ("none", "unknown", "")]
+            if real_fw:
+                what_it_does += f" Key frameworks: {', '.join(real_fw[:3])}."
 
         # Entrypoint for presentation script
         ep_path = ""
@@ -383,22 +439,170 @@ class GuidedDemoService:
                 labels = [n.get("label", "") for n in nodes[:4]]
                 flow_summary = " → ".join(labels)
 
-        # Build presentation script (student can literally say this)
-        script_lines = [
-            f"This project is a {purpose_label} built with {lang_str}.",
-        ]
-        if fw_str:
-            script_lines.append(f"It uses {fw_str} as the main framework.")
-        script_lines.append(f"The architecture follows {arch_style.lower()}")
-        if ep_name and ep_name != "the main entry file":
-            script_lines.append(f"Execution starts from {ep_name}.")
-        if flow_summary:
-            script_lines.append(f"The main flow is: {flow_summary}.")
+        # Build Jarvis-mode presentation script
+        # Rules: "This system..." not "This project is..."
+        # Always mention: entry point, flow, architecture, limitation, conclusion
+        script_parts: list[str] = []
+
+        # 1. Opening — what the system is
+        # Only mention framework if it's a real value (not "none")
+        real_fw = [f for f in frameworks if f.lower() not in ("none", "unknown", "")]
+        if real_fw:
+            script_parts.append(
+                f"This system is a {purpose_label} built with {lang_str}, "
+                f"using {', '.join(real_fw[:2])} as the primary framework."
+            )
+        else:
+            script_parts.append(
+                f"This system is a {purpose_label} built with {lang_str}."
+            )
+
+        # 2. Entry point + flow
+        if ep_name and ep_name != "the main entry file" and flow_summary:
+            script_parts.append(
+                f"Execution begins at {ep_name} and follows the path: {flow_summary}."
+            )
+        elif ep_name and ep_name != "the main entry file":
+            script_parts.append(
+                f"Execution begins at {ep_name}."
+            )
+        elif flow_summary:
+            script_parts.append(
+                f"The primary execution path is: {flow_summary}."
+            )
+
+        # 3. Architecture
+        script_parts.append(
+            f"The architecture follows {arch_style.rstrip('.')} — "
+            "indicating a structured flow of control across modules."
+        )
+
+        # ── Agent Analysis Block (deterministic, grounded in real data) ──────
+        # Extracts signals from the same sources the agents use:
+        #   Flow: flow_data confidence + basis
+        #   Risk: hotspots (top risk + critical path presence)
+        #   Test: file_rows test count + untested critical files
+        analysis_lines: list[str] = []
+
+        # Flow Agent signal
+        flow_conf = flow_data.get("summary", {}).get("estimated_confidence", 0.0) if flow_data else 0.0
+        flow_basis = flow_data.get("summary", {}).get("confidence_basis", "unknown") if flow_data else "unknown"
+        flow_conf_pct = int(flow_conf * 100) if isinstance(flow_conf, float) else int(flow_conf)
+        if flow_conf_pct >= 70:
+            analysis_lines.append(
+                f"Flow Agent: Execution flow is well-defined ({flow_conf_pct}% confidence, "
+                f"{flow_basis.replace('_', ' ')}-based)."
+            )
+        else:
+            analysis_lines.append(
+                f"Flow Agent: Execution is inferred from {flow_basis.replace('_', ' ')} signals "
+                f"({flow_conf_pct}% confidence) — re-index for better visibility."
+            )
+
+        # Risk Agent signal — use hotspots already in ctx
+        hotspots_ctx = ctx.get("hotspots", [])
+        if hotspots_ctx:
+            top_risk = hotspots_ctx[0]
+            top_name = top_risk.get("path", "").split("/")[-1]
+            top_level = top_risk.get("risk_level", "medium")
+            top_score = round(top_risk.get("risk_score", 0), 1)
+            # Check if top risk file appears in the flow path
+            flow_file_names: set[str] = set()
+            if flow_data and flow_data.get("paths"):
+                for node in flow_data["paths"][0].get("nodes", []):
+                    flow_file_names.add(node.get("label", "").lower())
+                    flow_file_names.add((node.get("path", "").split("/")[-1]).lower())
+            on_critical_path = top_name.lower() in flow_file_names
+            if on_critical_path:
+                analysis_lines.append(
+                    f"Risk Agent: {top_name} lies on the execution path with "
+                    f"{top_level} risk (score: {top_score})."
+                )
+            else:
+                analysis_lines.append(
+                    f"Risk Agent: Highest risk observed in {top_name} "
+                    f"({top_level}, score: {top_score})."
+                )
+        else:
+            analysis_lines.append("Risk Agent: No significant risk hotspots detected.")
+
+        # Test Agent signal — count test files from file_rows
+        file_rows_ctx = ctx.get("file_rows", [])
+        test_file_count = sum(
+            1 for row in file_rows_ctx
+            if row[7]  # is_test column (index 7)
+        )
+        source_file_count = sum(
+            1 for row in file_rows_ctx
+            if not row[5] and not row[6] and not row[7]  # not generated, not vendor, not test
+        )
+        if test_file_count == 0:
+            analysis_lines.append(
+                "Test Agent: No test coverage detected across the codebase."
+            )
+        else:
+            test_ratio_pct = int(test_file_count / max(test_file_count + source_file_count, 1) * 100)
+            if test_ratio_pct < 10:
+                analysis_lines.append(
+                    f"Test Agent: Test coverage is critically low ({test_ratio_pct}%) — "
+                    f"only {test_file_count} test file(s) found."
+                )
+            else:
+                analysis_lines.append(
+                    f"Test Agent: {test_file_count} test file(s) present "
+                    f"({test_ratio_pct}% coverage ratio)."
+                )
+
+        # Build the analysis block (max 4 bullets, always present)
+        analysis_bullets = "\n".join(f"• {line}" for line in analysis_lines[:4])
+        analysis_block = f"\n\n🧠 Analysis:\n{analysis_bullets}"
+
+        # 4. Inject analysis block before limitation sentence
+        script_parts.append(analysis_block)
+
+        # 5. Limitation (honest, analytical)
+        script_parts.append(
+            "Execution visibility is derived from static analysis signals, "
+            "and runtime behavior is partially inferred."
+        )
+
+        # 6. Conclusion
+        has_tests = test_file_count > 0
+        flow_ok = flow_conf_pct >= 60
+        if has_tests and flow_ok:
+            script_parts.append(
+                "Overall, the system is functional and shows signs of production readiness, "
+                "though runtime validation is recommended."
+            )
+        else:
+            script_parts.append(
+                "Overall, the system is functional but requires validation through "
+                "testing and runtime tracing for higher reliability."
+            )
 
         # Confidence
         top_arch = archetypes[0] if archetypes else {}
         confidence = top_arch.get("confidence", "low")
         evidence = top_arch.get("evidence", [])
+
+        # Join script parts — prose parts join with space, analysis block preserves newlines
+        # Split into: prose_before, analysis_block, prose_after
+        prose_before = [p for p in script_parts if not p.startswith("\n\n🧠")]
+        analysis_parts = [p for p in script_parts if p.startswith("\n\n🧠")]
+        # prose_after = limitation + conclusion (last 2 items after analysis)
+        # Rebuild: find where analysis block was inserted
+        analysis_idx = next((i for i, p in enumerate(script_parts) if p.startswith("\n\n🧠")), -1)
+        if analysis_idx >= 0:
+            prose_before_parts = script_parts[:analysis_idx]
+            prose_after_parts = script_parts[analysis_idx + 1:]
+            presentation_script = (
+                " ".join(prose_before_parts)
+                + analysis_parts[0]
+                + "\n\n"
+                + " ".join(prose_after_parts)
+            ).strip()
+        else:
+            presentation_script = " ".join(script_parts)
 
         return {
             "title": f"{repo_name} — Architecture Overview",
@@ -411,7 +615,7 @@ class GuidedDemoService:
             "archetype": primary_arch,
             "archetype_confidence": confidence,
             "archetype_evidence": evidence[:3],
-            "presentation_script": " ".join(script_lines),
+            "presentation_script": presentation_script,
             "entrypoint_file": ep_name,
             "main_flow_summary": flow_summary,
         }
