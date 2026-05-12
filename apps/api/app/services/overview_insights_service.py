@@ -61,6 +61,16 @@ IGNORED_PATH_PREFIXES: list[str] = [
 # ---------------------------------------------------------------------------
 
 TECHNOLOGY_MAPPING: dict[str, str] = {
+    # Mobile
+    "android": "Mobile",
+    "ios": "Mobile",
+    "react native": "Mobile",
+    "flutter": "Mobile",
+    "swift": "Mobile",
+    "kotlin": "Mobile",
+    "expo": "Mobile",
+    "xcode": "Mobile",
+    "gradle": "Mobile",
     # Frontend
     "react": "Frontend",
     "next": "Frontend",
@@ -83,6 +93,14 @@ TECHNOLOGY_MAPPING: dict[str, str] = {
     "solidjs": "Frontend",
     "qwik": "Frontend",
     "htmx": "Frontend",
+    "bootstrap": "Frontend",
+    # Core frontend capabilities — injected by Signal 9 from file extensions
+    "html": "Frontend",
+    "css": "Frontend",
+    "scss": "Frontend",
+    "sass": "Frontend",
+    "javascript": "Frontend",
+    "typescript": "Frontend",
     # Backend — application frameworks only
     "fastapi": "Backend",
     "django": "Backend",
@@ -242,6 +260,242 @@ TECHNOLOGY_MAPPING: dict[str, str] = {
 }
 
 # ---------------------------------------------------------------------------
+# TECHNOLOGY SUBTYPE — classifies every tech into its functional role.
+# Used by the confidence floor system to prevent downranking of foundational
+# evidence (HTML files, Docker presence) against framework-weighted scores.
+#
+# Subtypes:
+#   framework  — named application framework (React, FastAPI, Django)
+#   capability — foundational tech presence (HTML, CSS, Docker)
+#   styling    — CSS utility/component library (Tailwind, Bootstrap)
+#   library    — code-level library (SQLAlchemy, Pydantic, NumPy)
+#   tooling    — build/CI/deploy tooling (Vite, GitHub Actions, Webpack)
+#   runtime    — language-level runtime indicator (Go Modules, Rust Cargo)
+# ---------------------------------------------------------------------------
+TECHNOLOGY_SUBTYPE: dict[str, str] = {
+    # Mobile
+    "android": "framework",
+    "ios": "framework",
+    "react native": "framework",
+    "flutter": "framework",
+    "swift": "runtime",
+    "kotlin": "runtime",
+    "expo": "tooling",
+    "xcode": "tooling",
+    "gradle": "tooling",
+    # Frontend capabilities
+    "html": "capability",
+    "css": "capability",
+    "scss": "capability",
+    "sass": "capability",
+    "javascript": "capability",
+    "typescript": "capability",
+    "static html/css/javascript": "capability",
+    "static html": "capability",
+    "static/template assets": "capability",
+    "browser api": "capability",
+    "backend api": "capability",
+    # Frontend frameworks
+    "react": "framework",
+    "next": "framework",
+    "next.js": "framework",
+    "vue": "framework",
+    "angular": "framework",
+    "svelte": "framework",
+    "astro": "framework",
+    "nuxt": "framework",
+    "remix": "framework",
+    "gatsby": "framework",
+    "electron": "framework",
+    "solid": "framework",
+    "solidjs": "framework",
+    "qwik": "framework",
+    "htmx": "library",
+    # Frontend styling
+    "tailwind": "styling",
+    "tailwindcss": "styling",
+    "tailwind css": "styling",
+    "bootstrap": "styling",
+    # Frontend tooling
+    "vite": "tooling",
+    "webpack": "tooling",
+    "parcel": "tooling",
+    # Backend frameworks
+    "fastapi": "framework",
+    "django": "framework",
+    "flask": "framework",
+    "express": "framework",
+    "nestjs": "framework",
+    "nest.js": "framework",
+    "koa": "framework",
+    "hapi": "framework",
+    "fastify": "framework",
+    "spring": "framework",
+    "spring boot": "framework",
+    "rails": "framework",
+    "laravel": "framework",
+    "gin": "framework",
+    "fiber": "framework",
+    "actix": "framework",
+    "axum": "framework",
+    "echo": "framework",
+    "chi": "framework",
+    "phoenix": "framework",
+    "sinatra": "framework",
+    "aiohttp": "framework",
+    "tornado": "framework",
+    "starlette": "framework",
+    "litestar": "framework",
+    "sanic": "framework",
+    # Backend libraries/ORMs
+    "sqlalchemy": "library",
+    "prisma": "library",
+    "typeorm": "library",
+    "sequelize": "library",
+    "alembic": "tooling",
+    "pydantic": "library",
+    "hibernate": "library",
+    "jpa": "library",
+    "mybatis": "library",
+    "drizzle": "library",
+    "mongoose": "library",
+    # Database — capabilities (the DB exists, that's factual)
+    "postgres": "capability",
+    "postgresql": "capability",
+    "mysql": "capability",
+    "mariadb": "capability",
+    "sqlite": "capability",
+    "mongodb": "capability",
+    "redis": "capability",
+    "elasticsearch": "capability",
+    "cassandra": "capability",
+    "dynamodb": "capability",
+    "neo4j": "capability",
+    "supabase": "capability",
+    "planetscale": "capability",
+    "cockroachdb": "capability",
+    "clickhouse": "capability",
+    "influxdb": "capability",
+    "meilisearch": "capability",
+    "typesense": "capability",
+    # Infra capabilities
+    "docker": "capability",
+    "kubernetes": "capability",
+    "k8s": "capability",
+    "nginx": "capability",
+    "caddy": "capability",
+    "traefik": "capability",
+    "aws": "capability",
+    "gcp": "capability",
+    "azure": "capability",
+    "cloudflare": "capability",
+    # Infra frameworks/IaC
+    "terraform": "framework",
+    "pulumi": "framework",
+    "helm": "framework",
+    "ansible": "framework",
+    # Infra tooling
+    "vercel": "tooling",
+    "netlify": "tooling",
+    "heroku": "tooling",
+    "fly.io": "tooling",
+    "vault": "tooling",
+    "argocd": "tooling",
+    # DevOps capabilities
+    "github-actions": "capability",
+    "github actions": "capability",
+    "gitlab-ci": "capability",
+    "gitlab ci": "capability",
+    # DevOps frameworks
+    "jenkins": "framework",
+    "circleci": "framework",
+    "travis": "framework",
+    "travis ci": "framework",
+    "prometheus": "framework",
+    "grafana": "framework",
+    # DevOps tooling
+    "drone": "tooling",
+    "datadog": "tooling",
+    "sentry": "tooling",
+    "sonarqube": "tooling",
+    "fluentd": "tooling",
+    "loki": "tooling",
+    "jaeger": "tooling",
+    "opentelemetry": "library",
+    # Queue frameworks
+    "celery": "framework",
+    "dramatiq": "framework",
+    "rq": "framework",
+    "rabbitmq": "capability",
+    "kafka": "capability",
+    "nats": "capability",
+    "bull": "framework",
+    "bullmq": "framework",
+    "sidekiq": "framework",
+    "resque": "framework",
+    "faktory": "framework",
+    "temporal": "framework",
+    "prefect": "framework",
+    "airflow": "framework",
+    "dagster": "framework",
+    # AI/ML frameworks
+    "pytorch": "framework",
+    "tensorflow": "framework",
+    # AI/ML libraries
+    "langchain": "library",
+    "openai": "library",
+    "anthropic": "library",
+    "gemini": "library",
+    "transformers": "library",
+    "keras": "library",
+    "scikit-learn": "library",
+    "sklearn": "library",
+    "huggingface": "library",
+    "llama": "library",
+    "llamaindex": "library",
+    "llama-index": "library",
+    "chromadb": "framework",
+    "pinecone": "framework",
+    "weaviate": "framework",
+    "qdrant": "framework",
+    "faiss": "library",
+    "sentence-transformers": "library",
+    "spacy": "library",
+    "nltk": "library",
+    "numpy": "library",
+    "pandas": "library",
+    "scipy": "library",
+    "matplotlib": "library",
+    "seaborn": "library",
+    "plotly": "library",
+    "xgboost": "library",
+    "lightgbm": "library",
+    "catboost": "library",
+    # AI/ML tooling
+    "ollama": "tooling",
+    # Language runtimes
+    "go modules": "runtime",
+    "go module": "runtime",
+    "rust cargo": "runtime",
+    "rust": "runtime",
+}
+
+# ---------------------------------------------------------------------------
+# SUBTYPE CONFIDENCE FLOORS
+# A technology's effective confidence = max(source_confidence, floor).
+# This guarantees foundational evidence (file presence, Docker config) is never
+# downranked below the level warranted by its nature.
+# ---------------------------------------------------------------------------
+SUBTYPE_CONFIDENCE_FLOORS: dict[str, float] = {
+    "framework":  1.00,  # named frameworks: if detected, confidence is absolute
+    "capability": 0.70,  # file/config presence is factual — never below 0.70
+    "styling":    0.65,  # styling libs are usually obvious from config
+    "library":    0.65,  # library imports are reliable signals
+    "tooling":    0.60,  # tooling configs are reliable but lower priority
+    "runtime":    0.65,  # language runtime = factual evidence
+}
+
+# ---------------------------------------------------------------------------
 # APPLICATION FRAMEWORKS — only these are eligible for primaryFramework
 # These are user-facing application frameworks, not infra/tooling/libraries.
 # ---------------------------------------------------------------------------
@@ -361,6 +615,7 @@ CANONICAL_NAME_MAP: dict[str, str] = {
     "kubernetes": "Kubernetes",
     "k8s": "Kubernetes",
     "docker": "Docker",
+    "react native": "React Native",
     # Language runtimes (returned by framework_detector as display strings)
     "go modules": "Go Modules",
     "go module": "Go Modules",
@@ -491,6 +746,14 @@ CANONICAL_NAME_MAP: dict[str, str] = {
     "helm": "Helm",
     "argocd": "ArgoCD",
     "drone": "Drone",
+    "bootstrap": "Bootstrap",
+    # Core frontend capabilities (Layer 1 signals)
+    "html": "HTML",
+    "css": "CSS",
+    "scss": "SCSS",
+    "sass": "Sass",
+    "javascript": "JavaScript",
+    "typescript": "TypeScript",
 }
 
 # Config file basenames → (technology_token, confidence)
@@ -877,10 +1140,12 @@ class OverviewInsightsService:
             logger.warning("[OverviewInsights] _detect_stack query failed for %s: %s", repo_id, e)
             return {}, None
 
-        # tech_display_name → max confidence seen
+        # tech_display_name → max effective confidence seen
         tech_confidence: dict[str, float] = {}
         # tech_display_name → category
         tech_category: dict[str, str] = {}
+        # tech_display_name → subtype (framework/capability/styling/tooling/library/runtime)
+        tech_subtype: dict[str, str] = {}
         # tech_display_name → count of distinct files that referenced it (for frequency filter)
         tech_file_count: dict[str, int] = defaultdict(int)
         # tech_display_name → True if it came from a config file (exempt from file-count filter)
@@ -888,10 +1153,19 @@ class OverviewInsightsService:
 
         def _record(display: str, category: str, confidence: float, from_config: bool = False) -> None:
             if display and category:
+                # Resolve subtype and apply confidence floor.
+                # A capability/framework signal can never be downranked below its
+                # floor — this ensures HTML/CSS/JS repo presence is always surfaced.
+                tok_lower = display.lower()
+                subtype = TECHNOLOGY_SUBTYPE.get(tok_lower, "unknown")
+                floor = SUBTYPE_CONFIDENCE_FLOORS.get(subtype, 0.0)
+                effective_conf = max(confidence, floor) if floor > 0 else confidence
+
                 prev = tech_confidence.get(display, 0.0)
-                if confidence > prev:
-                    tech_confidence[display] = confidence
+                if effective_conf > prev:
+                    tech_confidence[display] = effective_conf
                     tech_category[display] = category
+                    tech_subtype[display] = subtype
                 if from_config:
                     tech_from_config[display] = True
 
@@ -968,6 +1242,139 @@ class OverviewInsightsService:
                 _record("Nginx", "Infra", 0.9, from_config=True)
                 tech_file_count["Nginx"] += 1
 
+        # ── Signal 9: Composite Capability Inference (Layer 1) ──────────────
+        # Scans file paths and imports for architectural evidence, identifying
+        # runtime execution surfaces via composite clusters rather than isolated files.
+        #
+        # FALSE POSITIVE PREVENTION — skip files whose path contains:
+        _FP_SEGMENTS = {
+            "swagger", "swagger-ui", "redoc", "openapi",  # API docs
+            "coverage", "lcov-report",                    # test coverage HTML
+            "email", "emails", "templates/email",         # email templates
+            "node_modules", ".next", "dist", "build",    # generated output
+        }
+
+        # Extension → (display_name, language_label) for Layer 1
+        _EXT_CAPABILITY: dict[str, tuple[str, str]] = {
+            ".html": ("HTML", "html"),
+            ".htm":  ("HTML", "html"),
+            ".css":  ("CSS", "css"),
+            ".scss": ("SCSS", "scss"),
+            ".sass": ("Sass", "sass"),
+            ".js":   ("JavaScript", "javascript"),
+            ".jsx":  ("JavaScript", "javascript"),
+            ".ts":   ("TypeScript", "typescript"),
+            ".tsx":  ("TypeScript", "typescript"),
+        }
+
+        _cap_counts: dict[str, int] = defaultdict(int)
+        has_frontend_folder = False
+
+        for path_str, _fh, _il, _lang, _it, _id in rows:
+            p = Path(path_str)
+            parts_lower = {part.lower() for part in p.parts}
+            
+            # 1. Template/Static folder inference
+            if not has_frontend_folder and parts_lower & {"templates", "static", "public", "assets", "views", "components", "pages"}:
+                if not (parts_lower & _FP_SEGMENTS):
+                    has_frontend_folder = True
+
+            # 2. Browser & Backend runtime heuristics
+            hints = (str(_fh).lower() + " " + str(_il).lower()) if (_fh or _il) else ""
+            if any(k in hints for k in ["axios", "fetch", "socket.io-client", "dom", "localstorage", "sessionstorage"]):
+                _record("Browser API", "Frontend", 0.65, from_config=True)
+                tech_file_count["Browser API"] += 1
+                
+            if any(k in hints for k in ["orm", "sqlalchemy", "prisma", "express", "fastapi", "django", "middleware", "router", "session"]):
+                _record("Backend API", "Backend", 0.65, from_config=True)
+                tech_file_count["Backend API"] += 1
+
+            ext = p.suffix.lower()
+            if ext not in _EXT_CAPABILITY:
+                continue
+            if parts_lower & _FP_SEGMENTS:
+                continue
+            display_name, cap_key = _EXT_CAPABILITY[ext]
+            _cap_counts[cap_key] += 1
+
+        if has_frontend_folder:
+            _record("Static/Template Assets", "Frontend", 0.70, from_config=True)
+            tech_file_count["Static/Template Assets"] += 1
+
+        # 3. Composite Frontend Inference (UI Runtime Clusters)
+        detected_caps = set(_cap_counts.keys())
+        UI_RUNTIME_CLUSTERS = [
+            {"html", "css"},
+            {"html", "javascript"},
+            {"css", "javascript"},
+            {"html", "css", "javascript"},
+        ]
+        
+        cluster_bonus = 0.0
+        for cluster in UI_RUNTIME_CLUSTERS:
+            overlap = len(cluster & detected_caps)
+            if overlap >= 2:
+                cluster_bonus += overlap * 0.15
+
+        # Emit capability signals
+        for cap_key, count in _cap_counts.items():
+            if count >= 1:
+                display_name = {
+                    "html": "HTML", "css": "CSS", "scss": "SCSS",
+                    "sass": "Sass", "javascript": "JavaScript", "typescript": "TypeScript",
+                }.get(cap_key, cap_key.upper())
+                
+                # Base confidence scales with count
+                conf = min(0.9, 0.6 + (count / 20) * 0.3)
+                
+                # Boost frontend capabilities if synergy exists
+                if cap_key in {"html", "css", "javascript", "scss", "sass", "typescript"}:
+                     conf = min(0.95, conf + cluster_bonus)
+                     
+                _record(display_name, "Frontend", conf, from_config=True)
+                # Override count artificially to bypass the MIN_FILE_COUNT_THRESHOLD
+                tech_file_count[display_name] = max(tech_file_count[display_name], max(count, 2))
+
+        # ── Signal 10: Execution Domain Topology Inference (Layer 2) ────────
+        # Detects dominant execution environments (e.g. Mobile, Realtime) based 
+        # on topological structure and specific high-signal files.
+        has_android_manifest = False
+        has_build_gradle = False
+        has_app_src = False
+        xml_count = 0
+        kotlin_count = 0
+        
+        for path_str, _fh, _il, _lang, _it, _id in rows:
+            p = Path(path_str)
+            basename = p.name
+            
+            if basename == "AndroidManifest.xml":
+                has_android_manifest = True
+            if basename in ("build.gradle", "build.gradle.kts"):
+                has_build_gradle = True
+            if "app/src/main" in path_str or "app/src/androidTest" in path_str:
+                has_app_src = True
+            if p.suffix.lower() == ".xml":
+                xml_count += 1
+            if _lang == "Kotlin" or p.suffix.lower() == ".kt":
+                kotlin_count += 1
+                
+        if has_android_manifest:
+            _record("Android", "Mobile", 1.0, from_config=True)
+            tech_file_count["Android"] += 1
+        elif has_build_gradle and has_app_src:
+            _record("Android", "Mobile", 0.9, from_config=True)
+            tech_file_count["Android"] += 1
+            
+        if kotlin_count > 0:
+            if xml_count > 0 or has_android_manifest or has_build_gradle:
+                _record("Kotlin", "Mobile", min(0.9, 0.6 + (kotlin_count/10)*0.3), from_config=True)
+                tech_file_count["Kotlin"] += kotlin_count
+            else:
+                # Fallback: without mobile indicators, Kotlin is typically backend
+                _record("Kotlin", "Backend", min(0.9, 0.6 + (kotlin_count/10)*0.3), from_config=True)
+                tech_file_count["Kotlin"] += kotlin_count
+
         # Apply suppression rules:
         # 1. Below confidence threshold
         # 2. Seen in too few files (unless from config — config files are single-file by nature)
@@ -986,16 +1393,55 @@ class OverviewInsightsService:
                 continue
             filtered[display] = (tech_category[display], conf)
 
-        # Build category → sorted tech list
+        # Build category → sorted tech list AND compute category confidence
         category_sets: dict[str, set[str]] = defaultdict(set)
-        for display, (category, _conf) in filtered.items():
-            category_sets[category].add(display)
+        category_confidence: dict[str, float] = defaultdict(float)
+        category_has_framework: dict[str, bool] = defaultdict(bool)
 
-        stack = {
-            category: sorted(techs)
-            for category, techs in sorted(category_sets.items())
-            if techs
-        }
+        for display, (category, conf) in filtered.items():
+            category_sets[category].add(display)
+            category_confidence[category] += conf
+            
+            display_lower = display.lower()
+            token = display_lower
+            if CANONICAL_NAME_MAP.get(display_lower):
+                pass # The display is already canonicalized
+            
+            # Simple check if any item in this category is a framework
+            subtype = TECHNOLOGY_SUBTYPE.get(display_lower, "capability")
+            if subtype == "framework":
+                category_has_framework[category] = True
+
+        # ── Execution Domain Normalization & Thresholding ──────────────────
+        # Find the dominant domain confidence
+        max_domain_conf = max(category_confidence.values()) if category_confidence else 0.0
+        
+        stack = {}
+        for category, techs in sorted(category_sets.items()):
+            if not techs:
+                continue
+                
+            conf = category_confidence[category]
+            
+            # Base requirement: must clear minimum evidence floor
+            if conf < 0.95:
+                continue
+                
+            # Domain Normalization:
+            # If this is a secondary domain lacking a formal framework, it must 
+            # demonstrate significant evidence relative to the dominant domain.
+            # Example: An Android repo (Mobile conf=2.5) with a few HTML templates 
+            # (Frontend conf=1.2) should NOT render Frontend unless it's a true hybrid
+            # (which would require Frontend conf >= 1.50 AND >= 40% of max).
+            if not category_has_framework[category]:
+                if conf < (max_domain_conf * 0.4) or conf < 1.50:
+                    logger.debug(
+                        "[OverviewInsights] Suppressing %s domain: conf=%.2f (needs %.2f, dominant=%.2f)",
+                        category, conf, max(1.50, max_domain_conf * 0.4), max_domain_conf
+                    )
+                    continue
+
+            stack[category] = sorted(techs)
 
         # Determine primary framework: highest-confidence APPLICATION_FRAMEWORK
         # Prefer backend frameworks for backend-heavy repos, frontend for frontend-heavy
