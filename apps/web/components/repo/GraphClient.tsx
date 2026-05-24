@@ -558,22 +558,22 @@ export function GraphClient({ repoId, initialData }: Props) {
       : [];
 
     // Step 1: Normalize IDs for consistent matching
-    const normalizedNodes = nodes.map(n => ({
+    const normalizedNodes = nodes.map((n: any) => ({
       ...n,
       id: normalizeId(n.id),
     }));
 
-    const normalizedEdges = edges.map(e => ({
+    const normalizedEdges = edges.map((e: any) => ({
       ...e,
       source: normalizeId(e.source),
       target: normalizeId(e.target),
     }));
 
     // Step 2: Recalculate inbound/outbound counts based on normalized graph
-    const finalNodes = normalizedNodes.map(n => ({
+    const finalNodes = normalizedNodes.map((n: any) => ({
       ...n,
-      inbound_count: normalizedEdges.filter(e => e.target === n.id).length,
-      outbound_count: normalizedEdges.filter(e => e.source === n.id).length,
+      inbound_count: normalizedEdges.filter((e: any) => e.target === n.id).length,
+      outbound_count: normalizedEdges.filter((e: any) => e.source === n.id).length,
     }));
 
     return { rawNodes: finalNodes, rawEdges: normalizedEdges };
@@ -619,14 +619,14 @@ export function GraphClient({ repoId, initialData }: Props) {
   const filteredNodes = useMemo<GraphNode[]>(() => {
     let nodes = rawNodes;
     if (filterMode === "compile") {
-      nodes = nodes.filter((n) => getNodeLayer(n) === "compile");
+      nodes = nodes.filter((n: any) => getNodeLayer(n) === "compile");
     } else if (filterMode === "runtime") {
-      nodes = nodes.filter((n) => getNodeLayer(n) === "runtime");
+      nodes = nodes.filter((n: any) => getNodeLayer(n) === "runtime");
     }
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       nodes = nodes.filter(
-        (n) =>
+        (n: any) =>
           (n.path ?? "").toLowerCase().includes(q) ||
           (n.label ?? "").toLowerCase().includes(q) ||
           (n.node_type ?? "").toLowerCase().includes(q)
@@ -636,14 +636,14 @@ export function GraphClient({ repoId, initialData }: Props) {
   }, [rawNodes, filterMode, searchQuery]);
 
   const filteredNodeIds = useMemo(
-    () => new Set(filteredNodes.map((n) => n.id)),
+    () => new Set(filteredNodes.map((n: any) => n.id)),
     [filteredNodes]
   );
 
   const filteredEdges = useMemo<GraphEdge[]>(
     () =>
       rawEdges.filter(
-        (e) => filteredNodeIds.has(e.source) && filteredNodeIds.has(e.target)
+        (e: any) => filteredNodeIds.has(e.source) && filteredNodeIds.has(e.target)
       ),
     [rawEdges, filteredNodeIds]
   );
@@ -684,7 +684,7 @@ export function GraphClient({ repoId, initialData }: Props) {
 
   // Stats
   const inferredCount = useMemo(
-    () => rawEdges.filter((e) => e.edge_type === "inferred").length,
+    () => rawEdges.filter((e: any) => e.edge_type === "inferred").length,
     [rawEdges]
   );
 

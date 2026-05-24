@@ -1,10 +1,35 @@
 DOCKER_COMPOSE := $(shell command -v docker-compose 2> /dev/null || echo "docker compose")
 
-.PHONY: up down logs restart api-shell api-worker-shell postgres-shell neo4j-shell web-shell dev-clean
+.PHONY: up down logs restart api-shell api-worker-shell postgres-shell neo4j-shell web-shell dev-clean doctor
+
+doctor:
+	@./scripts/doctor.sh
 
 up:
 	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build && \
 	(echo "" && echo "BUILD STATUS: SUCCESS" && echo "OPEN NOW:" && echo "http://localhost:3000")
+
+up-classic:
+	DOCKER_BUILDKIT=0 COMPOSE_DOCKER_CLI_BUILD=0 $(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build
+
+clean-builder:
+	docker builder prune -af
+	docker system prune -af --volumes
+
+up-api:
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build api postgres redis neo4j
+
+up-web:
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build web api postgres redis neo4j
+
+up-worker:
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build worker api postgres redis neo4j
+
+test-build:
+	@echo "Testing compose build..."
+	time $(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml build api
+	@echo "Testing raw docker build..."
+	time docker build -f infra/docker/api.Dockerfile apps/api
 
 down:
 	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml down
@@ -55,3 +80,34 @@ neo4j-shell:
 
 web-shell:
 	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml exec web sh
+# ---------------------------------------------------------------------------
+# clean-analysis — purge analysis data but keep infrastructure running
+# ---------------------------------------------------------------------------
+clean-analysis:
+	@echo "Stopping containers..."
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml stop api worker
+	@echo "Purging Neo4j data..."
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml exec neo4j cypher-shell -u neo4j -p repobrainneo4j "MATCH (n) DETACH DELETE n"
+	@echo "Purging Redis data..."
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml exec redis redis-cli FLUSHALL
+	@echo "Purging Postgres data (deleting Repositories and cascading)..."
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml exec postgres psql -U repobrain -d repobrain -c "DELETE FROM repositories;"
+	@echo "Restarting services..."
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d
+	@echo "Analysis state cleanly wiped."
+
+# ---------------------------------------------------------------------------
+# fresh-start — completely destroy all containers and volumes, rebuild fresh
+# ---------------------------------------------------------------------------
+fresh-start:
+	@echo "Destroying all containers and volumes..."
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml down -v --remove-orphans
+	@echo "Pruning Docker caches..."
+	docker system prune -af --volumes
+	@echo "Rebuilding and starting services without cache..."
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml build --no-cache
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d
+	@echo "System is fresh and running."
+
+# Alias for compatibility
+reset-dev: fresh-start

@@ -7,7 +7,14 @@ from app.workers.celery_app import celery_app
 
 
 @celery_app.task(name="app.workers.tasks_embed.embed_repository")
-def embed_repository(repository_id: str, job_id: str) -> dict:
+def embed_repository(repository_id: str, job_id: str, **kwargs) -> dict:
+    from app.contracts.ingestion import IngestRequest
+    from pydantic import ValidationError
+    try:
+        payload = IngestRequest(repository_id=repository_id, job_id=job_id, **kwargs)
+    except ValidationError as e:
+        return {"status": "failed", "error": f"Contract Validation Failed: {e}"}
+
     db = WorkerSessionLocal()
 
     try:

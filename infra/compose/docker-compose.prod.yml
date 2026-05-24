@@ -46,8 +46,8 @@ services:
 
   api:
     build:
-      context: ../../
-      dockerfile: infra/docker/api.Dockerfile
+      context: ../../apps/api
+      dockerfile: ../../infra/docker/api.Dockerfile
     container_name: repobrain-api
     restart: always
     environment:
@@ -82,8 +82,8 @@ services:
 
   worker:
     build:
-      context: ../../
-      dockerfile: infra/docker/api.Dockerfile
+      context: ../../apps/api
+      dockerfile: ../../infra/docker/api.Dockerfile
     container_name: repobrain-worker
     restart: always
     command: ["sh", "-c", "celery -A app.workers.celery_app.celery_app worker --loglevel=info"]
@@ -111,8 +111,8 @@ services:
 
   web:
     build:
-      context: ../../
-      dockerfile: infra/docker/web.Dockerfile
+      context: ../../apps/web
+      dockerfile: ../../infra/docker/web.Dockerfile
     container_name: repobrain-web
     restart: always
     environment:

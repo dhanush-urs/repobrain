@@ -6,21 +6,24 @@ WORKDIR /app
 # Install pnpm
 RUN corepack enable && corepack prepare pnpm@10.6.1 --activate
 
-# Copy workspace root files
-COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
-
-# Copy app-level package.json (no packages/ dir in this repo)
-COPY apps/web/package.json ./apps/web/
+# Copy app-level package.json
+COPY package.json ./
 
 # Install ALL dependencies (including devDeps needed for build)
-RUN pnpm install --frozen-lockfile
+# Note: without root lockfile, we do a fresh install
+RUN pnpm install
 
-# Copy app source
-COPY apps/web ./apps/web
+# Copy app source explicitly
+COPY app/ ./app/
+COPY components/ ./components/
+COPY hooks/ ./hooks/
+COPY lib/ ./lib/
+COPY public/ ./public/
+COPY *.ts *.js *.json ./
 
 # Build the Next.js app (standalone output)
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN pnpm --filter repobrain-web build
+RUN pnpm build
 
 # --- Production Runner Stage ---
 FROM node:22-alpine AS runner
@@ -37,9 +40,9 @@ RUN apk add --no-cache curl
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
 
 # Copy standalone output  
-COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static
-COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 
 USER nextjs
 
@@ -48,4 +51,4 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-CMD ["node", "apps/web/server.js"]
+CMD ["node", "server.js"]

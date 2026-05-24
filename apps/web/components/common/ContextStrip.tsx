@@ -132,9 +132,9 @@ export function ContextStrip({
  */
 function buildContextNote(
   source: string,
-  label: string | null,
-  node: string | null,
-  file: string | null,
+  label: string | null | undefined,
+  node: string | null | undefined,
+  file: string | null | undefined,
 ): string | null {
   const target = node ?? label ?? (file ? file.split("/").pop() : null);
 

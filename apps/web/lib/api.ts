@@ -38,6 +38,20 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessa
   });
 }
 
+
+function deepFreeze<T>(obj: T): T {
+  if (obj && typeof obj === 'object') {
+    Object.freeze(obj);
+    Object.getOwnPropertyNames(obj).forEach(prop => {
+      const val = (obj as any)[prop];
+      if (val !== null && (typeof val === 'object' || typeof val === 'function') && !Object.isFrozen(val)) {
+        deepFreeze(val);
+      }
+    });
+  }
+  return obj;
+}
+
 async function handleResponse<T>(
   response: Response,
   fallback: T,
@@ -66,11 +80,11 @@ async function handleResponse<T>(
 
   try {
     // Parse body with a timeout to prevent hanging on stalled streams
-    return await withTimeout(
+    const data = await withTimeout(
       response.json(),
       timeoutMs,
-      `JSON parsing timed out for ${response.url}`
-    );
+      `JSON parsing timed out for ${response.url}`);
+    return deepFreeze(data);
   } catch (err) {
     console.error(`[API] Failed to parse JSON from ${response.url}:`, (err as any).message);
     return fallback;
@@ -137,18 +151,33 @@ export async function getOverviewInsights(repoId: string): Promise<import("@/lib
 export async function createRepository(payload: {
   repo_url: string;
   branch: string;
-}): Promise<Repository | null> {
-  const data = await safeFetch(
-    "/repos",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      cache: "no-store",
-      body: JSON.stringify(payload),
-    },
-    null
-  );
-  return data ? normalizeRepository(data) : null;
+}): Promise<Repository> {
+  const url = `${API_BASE_URL}/repos`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify(payload),
+  });
+  
+  if (!res.ok) {
+    let errorMessage = `API Error ${res.status}`;
+    try {
+      const errorData = await res.json();
+      if (errorData && errorData.detail) {
+        if (typeof errorData.detail === "object" && errorData.detail.error_type === "schema_mismatch") {
+          throw new Error("SCHEMA_MISMATCH: " + errorData.detail.message);
+        }
+        errorMessage = typeof errorData.detail === 'string' ? errorData.detail : JSON.stringify(errorData.detail);
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith("SCHEMA_MISMATCH")) throw e;
+    }
+    throw new Error(errorMessage);
+  }
+  
+  const data = await res.json();
+  return normalizeRepository(data);
 }
 
 export async function triggerParse(
@@ -181,7 +210,7 @@ export async function triggerEmbed(repoId: string): Promise<{
 
 export async function getRepositoryFiles(
   repoId: string,
-  limit = 100
+  limit = 100000
 ): Promise<FileListResponse> {
   const data = await safeFetch(
     `/repos/${repoId}/files?limit=${limit}`,

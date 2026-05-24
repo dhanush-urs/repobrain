@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/*
 
-COPY apps/api/requirements.txt .
+COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 # --- Production Stage ---
@@ -28,7 +28,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN groupadd -r repobrain && useradd -r -g repobrain repobrain
 
 COPY --from=builder /install /usr/local
-COPY apps/api .
+COPY alembic.ini pyproject.toml ./
+COPY alembic/ ./alembic/
+COPY app/ ./app/
+COPY scripts/ ./scripts/
+COPY tests/ ./tests/
 
 # Initialize data directories and set permissions
 RUN mkdir -p /app/data/repos /app/data/tmp \

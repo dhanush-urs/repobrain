@@ -108,6 +108,7 @@ class ArchetypeService:
             "has_main_method": False,
             "has_gui_patterns": False,
             "has_cli_patterns": False,
+            "has_monorepo_config": False,
         }
 
         # Load files
@@ -144,10 +145,12 @@ class ArchetypeService:
             if ext in (".env", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".properties"):
                 signals["config_files"].append(path)
 
-            # Package manifests
+            # Package manifests and monorepo configs
             basename = path.split("/")[-1].lower()
             if basename in ("package.json", "pom.xml", "build.gradle", "setup.py", "pyproject.toml", "cargo.toml", "go.mod"):
                 signals["package_manifests"].append(path)
+            if basename in ("pnpm-workspace.yaml", "turbo.json", "lerna.json", "nx.json", "rush.json", "workspace.json"):
+                signals["has_monorepo_config"] = True
 
             # Content analysis for key files (limit to first 50 files with content)
             if content and len(signals["function_names"]) < 200:
@@ -351,6 +354,29 @@ class ArchetypeService:
         _score("config_infra_repo", 2.0, _any_in(paths, ["deployment", "infra", "infrastructure", "ops", "devops"]), "infra paths")
         _score("config_infra_repo", 1.5, extensions.get(".tf", 0) + extensions.get(".hcl", 0) >= 2, "Terraform files")
         _score("config_infra_repo", -2.0, extensions.get(".py", 0) + extensions.get(".js", 0) + extensions.get(".java", 0) >= 10, "")
+
+        # ── fullstack_monorepo ───────────────────────────────────────────
+        is_monorepo = signals.get("has_monorepo_config", False) or len(signals.get("package_manifests", [])) >= 3
+        _score("fullstack_monorepo", 4.0, is_monorepo and len(routes) > 0 and len(html_assets) > 0, "monorepo + frontend + backend")
+        _score("fullstack_monorepo", 3.0, is_monorepo and _any_in(frameworks, ["react", "vue", "next", "nuxt"]), "monorepo + frontend")
+        _score("fullstack_monorepo", 2.0, is_monorepo and _any_in(paths, ["apps/", "packages/", "services/", "libs/"]), "workspaces directories")
+
+        # ── ai_framework ─────────────────────────────────────────────────
+        _score("ai_framework", 4.0, _any_in(frameworks, ["torch", "tensorflow", "transformers"]) and _any_in(paths, ["lib/", "src/lib/"]), "ML framework + library structure")
+        _score("ai_framework", 3.0, _any_in(paths, ["models/", "layers/", "optimizers/", "datasets/"]) and len(routes) == 0, "AI core components without routes")
+        _score("ai_framework", 2.5, _any_in(function_names, ["forward", "backward", "optimize", "step", "compute_loss"]), "AI library functions")
+
+        # ── infra_platform ───────────────────────────────────────────────
+        _score("infra_platform", 4.0, _any_in(paths, ["controller", "operator", "reconciler", "crd"]) and extensions.get(".go", 0) >= 5, "Kubernetes operator patterns")
+        _score("infra_platform", 3.5, _any_in(frameworks, ["kubernetes", "docker", "istio", "envoy"]), "infrastructure frameworks")
+        _score("infra_platform", 3.0, _any_in(paths, ["cluster", "node", "network", "mesh", "proxy", "agent"]), "platform components")
+        _score("infra_platform", 2.0, extensions.get(".go", 0) + extensions.get(".rs", 0) >= 10 and len(html_assets) == 0, "systems languages without UI")
+
+        # ── distributed_system ───────────────────────────────────────────
+        _score("distributed_system", 3.5, _any_in(frameworks, ["grpc", "kafka", "rabbitmq", "zookeeper", "etcd", "consul", "redis"]), "distributed tech stack")
+        _score("distributed_system", 3.0, _any_in(paths, ["rpc", "proto", "broker", "worker", "queue", "pubsub", "cluster"]), "distributed systems paths")
+        _score("distributed_system", 2.5, _any_in(function_names, ["publish", "subscribe", "broadcast", "consensus", "replicate"]), "distributed functions")
+        _score("distributed_system", 2.0, is_monorepo and _any_in(paths, ["services/"]), "multiple services in monorepo")
 
         # ── generic_codebase ─────────────────────────────────────────────
         _score("generic_codebase", 1.0, signals.get("total_files", 0) > 0, "files present")

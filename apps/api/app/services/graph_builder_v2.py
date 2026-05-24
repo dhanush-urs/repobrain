@@ -438,16 +438,20 @@ class GraphBuilderV2:
             
             file_edges = []
             
-            # Python files
-            if file.language == "Python" or file.path.endswith(".py"):
-                file_edges.extend(extract_call_edges_python(file.content, file.id))
-                file_edges.extend(extract_import_edges_python(file.content, file.id))
-                file_edges.extend(extract_api_edges_python(file.content, file.id, file.path))
-            
-            # JavaScript/TypeScript files
-            elif file.language in ("JavaScript", "TypeScript") or file.path.endswith((".js", ".ts", ".jsx", ".tsx")):
-                file_edges.extend(extract_call_edges_javascript(file.content, file.id))
-                # TODO: Add JS import extraction
+            try:
+                # Python files
+                if file.language == "Python" or file.path.endswith(".py"):
+                    file_edges.extend(extract_call_edges_python(file.content, file.id))
+                    file_edges.extend(extract_import_edges_python(file.content, file.id))
+                    file_edges.extend(extract_api_edges_python(file.content, file.id, file.path))
+                
+                # JavaScript/TypeScript files
+                elif file.language in ("JavaScript", "TypeScript") or file.path.endswith((".js", ".ts", ".jsx", ".tsx")):
+                    file_edges.extend(extract_call_edges_javascript(file.content, file.id))
+                    # TODO: Add JS import extraction
+            except Exception as e:
+                logger.warning(f"Failed to extract edges from file {file.path}: {e}")
+                continue
             
             # Add source_file_id to all edges
             for edge in file_edges:
@@ -535,6 +539,22 @@ class GraphBuilderV2:
                 if module_name in module_to_id:
                     edge["target_file_id"] = module_to_id[module_name]
                     break
+            
+            # If not resolved, check frontend aliases (@/, ~/, $lib/)
+            if "target_file_id" not in edge:
+                if target_ref.startswith("@/") or target_ref.startswith("~/"):
+                    bare = target_ref[2:]
+                elif target_ref.startswith("$"):
+                    bare = target_ref[1:]
+                else:
+                    bare = target_ref
+                
+                # Check path_to_id using substring matches for aliases
+                if bare != target_ref:
+                    for path, fid in path_to_id.items():
+                        if bare in path:
+                            edge["target_file_id"] = fid
+                            break
             
             # If still not resolved, leave as None (external dependency)
         

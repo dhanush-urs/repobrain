@@ -55,6 +55,21 @@ class EmbeddingService:
             ).all()
         )
 
+        def get_priority(f: File) -> int:
+            path_str = f.path.lower()
+            basename = path_str.split("/")[-1]
+            if "/" not in path_str: return 0 # Root files
+            if basename in {"package.json", "pyproject.toml", "cargo.toml", "pom.xml", "build.gradle", "dockerfile", "main.ts", "app.py"}: return 0
+            if any(x in path_str for x in {"/docs/", "/tests/", "/examples/", "/fixtures/", "/generated/", "/vendor/", "/dist/"}): return 10
+            return 5
+
+        files.sort(key=get_priority)
+
+        MAX_EMBED = 5000
+        if len(files) > MAX_EMBED:
+            print(f"[WARN] Capping embedded files from {len(files)} to {MAX_EMBED}")
+            files = files[:MAX_EMBED]
+
         total_chunks = 0
         processed_files = 0
         failed_files = 0

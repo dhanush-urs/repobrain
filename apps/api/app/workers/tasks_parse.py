@@ -11,7 +11,14 @@ from app.workers.celery_app import celery_app
 logger = logging.getLogger(__name__)
 
 @celery_app.task(name="app.workers.tasks_parse.parse_repository_semantics")
-def parse_repository_semantics(repository_id: str, job_id: str) -> dict:
+def parse_repository_semantics(repository_id: str, job_id: str, **kwargs) -> dict:
+    from app.contracts.ingestion import IngestRequest
+    from pydantic import ValidationError
+    try:
+        payload = IngestRequest(repository_id=repository_id, job_id=job_id, **kwargs)
+    except ValidationError as e:
+        return {"status": "failed", "error": f"Contract Validation Failed: {e}"}
+
     from app.services.ingestion_service import IngestionService
     db = WorkerSessionLocal()
 

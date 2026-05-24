@@ -52,6 +52,7 @@ class RepoResponse(BaseModel):
     # Alias for last_error — cleaner field name for frontend consumption
     failure_reason: str | None = None
     retry_count: int = 0
+    indexing_mode: str | None = None
 
 
 class RepoListResponse(BaseModel):

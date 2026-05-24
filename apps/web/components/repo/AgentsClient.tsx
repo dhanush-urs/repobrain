@@ -918,17 +918,17 @@ export function AgentsClient({ repoId, initialResult }: Props) {
       )}
 
       {/* ── Agent Debate Log ───────────────────────────────────────────────── */}
-      {isCompleted && result?.coordinator?.debate_log?.challenge_count > 0 && (
+      {isCompleted && (result?.coordinator?.debate_log?.challenge_count ?? 0) > 0 && (
         <div className="rounded-xl border border-violet-500/20 bg-violet-950/10 overflow-hidden">
           <div className="px-5 py-3.5 flex items-center gap-3 border-b border-white/5">
             <GitMerge className="h-4 w-4 text-violet-400" />
             <span className="text-sm font-semibold text-white">Agent Debate</span>
             <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/20 bg-violet-500/5 px-2 py-0.5 text-[10px] font-semibold text-violet-400">
-              {result.coordinator.debate_log.challenge_count} challenge(s)
+              {result?.coordinator?.debate_log?.challenge_count ?? 0} challenge(s)
             </span>
           </div>
           <div className="px-5 py-4 space-y-3">
-            {result.coordinator.debate_log.challenges?.map((c: any, i: number) => (
+            {result?.coordinator?.debate_log?.challenges?.map((c: any, i: number) => (
               <div key={i} className={cn(
                 "rounded-lg border px-3 py-2.5",
                 c.severity === "high" ? "border-rose-500/20 bg-rose-500/5" :
@@ -949,11 +949,11 @@ export function AgentsClient({ repoId, initialResult }: Props) {
                 <p className="text-xs text-slate-400 leading-relaxed">{c.claim}</p>
               </div>
             ))}
-            {result.coordinator.debate_log.resolution && (
+            {result?.coordinator?.debate_log?.resolution && (
               <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/5 px-3 py-2.5">
                 <div className="text-[10px] font-bold text-indigo-400 mb-1">Resolution</div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  {result.coordinator.debate_log.resolution}
+                  {result?.coordinator?.debate_log?.resolution}
                 </p>
               </div>
             )}

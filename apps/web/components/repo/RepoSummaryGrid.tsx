@@ -100,10 +100,12 @@ export function RepoSummaryGrid({ repo, overviewInsights, isIndexing }: Props) {
   const language = repo.primary_language || null;
 
   // Framework: prefer insights (filtered), fallback to raw repo field
-  const framework =
-    overviewInsights?.primaryFramework != null
+  // Prevent early guesses during indexing
+  const framework = isIndexing
+    ? null
+    : (overviewInsights?.primaryFramework != null
       ? overviewInsights.primaryFramework
-      : sanitizeFramework(repo.framework);
+      : sanitizeFramework(repo.framework));
 
   // Status: always available
   const status = repo.status || "unknown";
@@ -115,17 +117,22 @@ export function RepoSummaryGrid({ repo, overviewInsights, isIndexing }: Props) {
   const resolvedTotalFiles = insightsTotalFiles ?? repoTotalFiles;
 
   const totalFilesLoading = resolvedTotalFiles === null && isIndexing;
-  const totalFilesValue =
-    resolvedTotalFiles !== null
-      ? String(resolvedTotalFiles)
-      : null;
+  
+  // Explicit semantics from the insights engine:
+  const isDetailedInsightsAvailable = overviewInsights?.totalRepositoryFiles !== undefined;
+  
+  const totalCount = isDetailedInsightsAvailable ? overviewInsights!.totalRepositoryFiles! : (resolvedTotalFiles || 0);
+  const analyzedCount = isDetailedInsightsAvailable ? overviewInsights!.analyzedSourceFiles! : (insightsTotalFiles ?? totalCount);
+  const ignoredCount = isDetailedInsightsAvailable ? overviewInsights!.excludedFiles! : Math.max(0, totalCount - analyzedCount);
+  
+  const totalFilesValue = resolvedTotalFiles !== null ? String(totalCount) : null;
 
 
   const languages = repo.languages_used ?? [];
 
   return (
     <div className="space-y-3">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
         {/* Branch — immediate */}
         <StatCard
           label="Branch"
@@ -150,17 +157,37 @@ export function RepoSummaryGrid({ repo, overviewInsights, isIndexing }: Props) {
           indexingLabel="Analyzing..."
         />
 
+        {/* Architecture Mode — available after analysis */}
+        <StatCard
+          label="Architecture"
+          value={!isIndexing && overviewInsights?.architectureMode ? overviewInsights.architectureMode.replace("_", " ").replace(/\b\w/g, c => c.toUpperCase()) : null}
+          isIndexing={isIndexing}
+          indexingLabel="Analyzing..."
+        />
+
         {/* Status — always shown */}
         <StatCard label="Status" value={status} />
 
-        {/* Total Files — skeleton until insights arrive */}
-        <StatCard
-          label="Total Files"
-          value={totalFilesValue}
-          skeleton={totalFilesLoading && isIndexing}
-          isIndexing={isIndexing}
-          indexingLabel="Scanning..."
-        />
+        {/* Total Files Breakdown */}
+        <Card className="col-span-full xl:col-span-1">
+          <div className="text-[10px] font-bold uppercase tracking-widest text-tertiary mb-1.5">
+            Files
+          </div>
+          <div className="flex flex-col gap-1">
+            <StatValue
+              value={totalFilesValue}
+              skeleton={totalFilesLoading && isIndexing}
+              isIndexing={isIndexing}
+              indexingLabel="Scanning..."
+            />
+            {resolvedTotalFiles !== null && (
+              <div className="text-[10px] text-muted/50 font-medium">
+                {analyzedCount} analyzed
+                {ignoredCount > 0 && <span className="ml-1 text-slate-500">· {ignoredCount} ignored/binary</span>}
+              </div>
+            )}
+          </div>
+        </Card>
       </div>
 
       {/* Languages bar — only when data available */}

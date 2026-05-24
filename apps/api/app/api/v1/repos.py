@@ -5,6 +5,7 @@ from collections import Counter
 
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
@@ -57,7 +58,8 @@ def _dispatch_repo_indexing(repo_id: str, job_id: str):
             job = db.get(RepoJob, job_id) if job_id else None
             if repo:
                 repo.status = "failed"
-                repo.last_error = f"Task dispatch failed: {str(e)[:500]}"
+                # Use repr(e) or explicit error class to expose exact serialization/encoding failures
+                repo.last_error = f"Task dispatch failed ({type(e).__name__}): {str(e)[:500]}"
                 repo.failure_type = "dispatch_error"
             if job:
                 job.status = "failed"
@@ -99,9 +101,19 @@ def create_repo(payload: RepoCreateRequest, background_tasks: BackgroundTasks, d
         repo = repository_service.create_repository(payload)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except (OperationalError, ProgrammingError) as e:
+        logger.exception("Database schema mismatch during repository creation")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error_type": "schema_mismatch",
+                "message": "Database schema is outdated. Migration required.",
+                "details": str(e)
+            }
+        )
     except Exception as e:
         logger.exception("Failed to persist repository")
-        raise HTTPException(status_code=500, detail={"message": "Failed to create repository", "error": str(e)})
+        raise HTTPException(status_code=500, detail={"error_type": "database_error", "message": "Failed to create repository", "error": str(e)})
 
     # Trigger initial indexing task
     try:

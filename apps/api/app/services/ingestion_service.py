@@ -270,11 +270,32 @@ class IngestionService:
 
     def detect_repo_metadata(self, repository: Repository, repo_root: Path) -> dict:
         language_data = detect_languages(repo_root)
-        frameworks = detect_frameworks(repo_root)
+        
+        import json
+        current_state = {}
+        if repository.framework_state:
+            try:
+                current_state = json.loads(repository.framework_state)
+            except: pass
+            
+        frameworks, new_state = detect_frameworks(repo_root, current_state)
 
         repository.primary_language = language_data["primary_language"]
         repository.detected_languages = ", ".join(language_data["language_counts"].keys())
         repository.detected_frameworks = ", ".join(frameworks)
+        
+        total_files = language_data["total_detected_code_files"]
+        if total_files < 1000:
+            repository.repo_tier = "small"
+        elif total_files < 5000:
+            repository.repo_tier = "medium"
+        elif total_files < 15000:
+            repository.repo_tier = "large"
+        else:
+            repository.repo_tier = "huge"
+
+        if new_state:
+            repository.framework_state = json.dumps(new_state)
 
         self.db.commit()
 
@@ -282,6 +303,7 @@ class IngestionService:
             "primary_language": repository.primary_language,
             "detected_languages": language_data["language_counts"],
             "detected_frameworks": repository.detected_frameworks,
+            "framework_state": new_state,
             "total_detected_code_files": language_data["total_detected_code_files"],
         }
 
@@ -310,9 +332,27 @@ class IngestionService:
 
         total_files = 0
         error_files = 0
-        all_new_files: list[File] = []
+        inserted = 0
+        _BATCH = 500
+        batch: list[File] = []
+
+        # Per-stage diagnostic counters
+        _stat_symlink = 0
+        _stat_ignored_dir = 0
+        _stat_not_text = 0
+        _stat_vendor = 0
+        _stat_generated = 0
+        _stat_by_kind: dict[str, int] = {}
+        _stat_by_lang: dict[str, int] = {}
+        _stat_content_extracted = 0
+        _stat_metadata_only = 0
+        _stat_discovered = 0
 
         _MAX_STATUS_LEN = 50
+
+        # ATOMIC SWAP: delete old records before we start streaming new ones
+        self.db.query(File).filter(File.repository_id == repo_id).delete()
+        self.db.commit()
 
         for path in iter_repo_files(repo_root):
             try:
@@ -323,7 +363,7 @@ class IngestionService:
                 relative_path_str = str(relative_path)
                 suffix = path.suffix.lower() or None
 
-                file_meta = classify_file(relative_path)
+                file_meta = classify_file(relative_path, repo_root=repo_root)
 
                 is_text = is_probably_text_file(path)
                 language = None
@@ -346,10 +386,22 @@ class IngestionService:
 
                 if file_meta["file_kind"] == "asset" and not is_text:
                     parse_status = "metadata_only"
+                    _stat_metadata_only += 1
                 elif should_parse:
                     parse_status = "content_extracted"
+                    _stat_content_extracted += 1
                 else:
                     parse_status = "discovered"
+                    _stat_discovered += 1
+
+                # Track per-kind and per-language for diagnostics
+                _stat_by_kind[file_meta["file_kind"]] = _stat_by_kind.get(file_meta["file_kind"], 0) + 1
+                if language:
+                    _stat_by_lang[language] = _stat_by_lang.get(language, 0) + 1
+                if file_meta["is_vendor"]:
+                    _stat_vendor += 1
+                if file_meta["is_generated"]:
+                    _stat_generated += 1
 
                 parse_status = parse_status[:_MAX_STATUS_LEN]
 
@@ -369,7 +421,7 @@ class IngestionService:
                 if file_meta["file_kind"] in {"build", "config"} or path.name in _CONFIG_HINTS:
                     ingest_hints = _ingest_framework_hints(path, text if is_text else None)
 
-                all_new_files.append(File(
+                batch.append(File(
                     repository_id=repo_id,
                     path=relative_path_str,
                     content=text or None,
@@ -389,6 +441,35 @@ class IngestionService:
                 ))
                 total_files += 1
 
+                if len(batch) >= _BATCH:
+                    try:
+                        self.db.add_all(batch)
+                        self.db.flush()
+                        self.db.commit()
+                        inserted += len(batch)
+                        _ingest_logger.info(
+                            "[ingest_svc] repo=%s batch committed (%d files so far)",
+                            repo_id, inserted,
+                        )
+                    except Exception as bulk_err:
+                        _ingest_logger.warning(
+                            "[ingest_svc] repo=%s bulk insert failed, falling back per-row: %s",
+                            repo_id, bulk_err
+                        )
+                        self.db.rollback()
+                        for row in batch:
+                            try:
+                                self.db.add(row)
+                                self.db.commit()
+                                inserted += 1
+                            except Exception as row_err:
+                                _ingest_logger.warning(
+                                    "[ingest_svc] repo=%s per-row insert failed for %s: %s",
+                                    repo_id, getattr(row, "path", "?"), row_err
+                                )
+                                self.db.rollback()
+                    batch = []
+
             except Exception as e:
                 error_files += 1
                 _ingest_logger.warning(
@@ -396,53 +477,47 @@ class IngestionService:
                     repo_id, path, type(e).__name__, e
                 )
 
+        # ── Comprehensive scan diagnostics ────────────────────────────────────
         _ingest_logger.info(
-            "[ingest_svc] repo=%s SCAN COMPLETE: iter_repo_files=%d raw_os_walk=%d errors=%d",
-            repo_id, total_files, raw_count, error_files,
+            "[ingest_svc] repo=%s SCAN COMPLETE: "
+            "iter_files=%d  raw_os_walk=%d  errors=%d  inserted=%d  "
+            "content_extracted=%d  metadata_only=%d  discovered=%d  "
+            "vendor=%d  generated=%d",
+            repo_id, total_files, raw_count, error_files, inserted,
+            _stat_content_extracted, _stat_metadata_only, _stat_discovered,
+            _stat_vendor, _stat_generated,
+        )
+        _ingest_logger.info(
+            "[ingest_svc] repo=%s FILE_KIND_BREAKDOWN %s",
+            repo_id, _stat_by_kind,
+        )
+        _ingest_logger.info(
+            "[ingest_svc] repo=%s LANGUAGE_BREAKDOWN %s",
+            repo_id, dict(sorted(_stat_by_lang.items(), key=lambda x: -x[1])[:20]),
         )
 
         if total_files == 0 and raw_count > 0:
             _ingest_logger.error(
-                "[ingest_svc] repo=%s FILTER BUG: iter_repo_files found 0 but os.walk found %d. "
-                "Check IGNORED_DIRS against repo path components.",
-                repo_id, raw_count,
+                "[ingest_svc] repo=%s FILTER BUG DETECTED: iter_repo_files=0 but os.walk=%d. "
+                "Check IGNORED_DIRS vs repo_root path components. repo_root=%s",
+                repo_id, raw_count, repo_root,
             )
 
-        # ATOMIC SWAP: delete old records then insert new batch
-        self.db.query(File).filter(File.repository_id == repo_id).delete()
-        self.db.commit()
-
-        _BATCH = 500
-        inserted = 0
-        for i in range(0, len(all_new_files), _BATCH):
-            chunk = all_new_files[i: i + _BATCH]
+        # Insert any remaining files in the last batch
+        if batch:
             try:
-                self.db.add_all(chunk)
+                self.db.add_all(batch)
                 self.db.flush()
                 self.db.commit()
-                inserted += len(chunk)
-                _ingest_logger.info(
-                    "[ingest_svc] repo=%s batch=%d/%d committed (%d files so far)",
-                    repo_id, i // _BATCH + 1,
-                    (len(all_new_files) + _BATCH - 1) // _BATCH,
-                    inserted,
-                )
+                inserted += len(batch)
             except Exception as bulk_err:
-                _ingest_logger.warning(
-                    "[ingest_svc] repo=%s bulk insert failed, falling back per-row: %s",
-                    repo_id, bulk_err
-                )
                 self.db.rollback()
-                for row in chunk:
+                for row in batch:
                     try:
                         self.db.add(row)
                         self.db.commit()
                         inserted += 1
-                    except Exception as row_err:
-                        _ingest_logger.warning(
-                            "[ingest_svc] repo=%s per-row insert failed for %s: %s",
-                            repo_id, getattr(row, "path", "?"), row_err
-                        )
+                    except Exception:
                         self.db.rollback()
 
         # ── CRITICAL: re-fetch repository to avoid stale-object bug ──────────
@@ -484,4 +559,140 @@ class IngestionService:
 
         return total_files
 
+
+
+
+    def iter_ingest_file_inventory(self, repository: Repository, repo_root: Path):
+        repo_id = repository.id
+        from typing import Generator
+
+        _ingest_logger.info("[ingest_svc] repo=%s SCAN STARTED repo_root=%s exists=%s", repo_id, repo_root, repo_root.exists() if repo_root else False)
+        if not repo_root or not repo_root.exists():
+            raise ValueError(f"repo_root does not exist: {repo_root}")
+
+        import os as _os
+        raw_count = sum(len(files) for _, _, files in _os.walk(str(repo_root)))
+        _ingest_logger.info("[ingest_svc] repo=%s RAW FILE COUNT (os.walk) = %d", repo_id, raw_count)
+
+        total_files = 0
+        error_files = 0
+        inserted = 0
+        _BATCH = 500
+        batch: list[File] = []
+
+        self.db.query(File).filter(File.repository_id == repo_id).delete()
+        self.db.commit()
+
+        for path in iter_repo_files(repo_root):
+            try:
+                if not path.is_file(): continue
+                relative_path = path.relative_to(repo_root)
+                relative_path_str = str(relative_path)
+                suffix = path.suffix.lower() or None
+                file_meta = classify_file(relative_path, repo_root=repo_root)
+                is_text = is_probably_text_file(path)
+                language = None
+                text = ""
+                line_count = 0
+
+                if is_text:
+                    language = detect_file_language(relative_path)
+                    text = safe_read_text(path)
+                    line_count = count_lines(text) if text else 0
+
+                should_parse = (
+                    (file_meta["file_kind"] in {"source", "test", "config", "build", "script", "doc", "markup", "style", "data"} or is_text)
+                    and not file_meta["is_vendor"] and not file_meta["is_generated"]
+                )
+
+                if file_meta["file_kind"] == "asset" and not is_text:
+                    parse_status = "metadata_only"
+                elif should_parse:
+                    parse_status = "content_extracted"
+                else:
+                    parse_status = "discovered"
+
+                try:
+                    size_bytes = path.stat().st_size
+                except OSError:
+                    size_bytes = 0
+
+                try:
+                    checksum = sha256_file(path)
+                except Exception:
+                    checksum = None
+
+                ingest_hints = None
+                if file_meta["file_kind"] in {"build", "config"} or path.name in _CONFIG_HINTS:
+                    ingest_hints = _ingest_framework_hints(path, text if is_text else None)
+
+                file_obj = File(
+                    repository_id=repo_id,
+                    path=relative_path_str,
+                    content=text or None,
+                    language=language,
+                    extension=suffix,
+                    file_kind=file_meta["file_kind"],
+                    size_bytes=size_bytes,
+                    line_count=line_count,
+                    is_generated=file_meta["is_generated"],
+                    is_test=file_meta["is_test"],
+                    is_config=file_meta["is_config"],
+                    is_doc=file_meta["is_doc"],
+                    is_vendor=file_meta["is_vendor"],
+                    parse_status=parse_status,
+                    checksum=checksum,
+                    framework_hints=ingest_hints,
+                )
+                batch.append(file_obj)
+                total_files += 1
+
+                if len(batch) >= _BATCH:
+                    try:
+                        self.db.add_all(batch)
+                        self.db.flush()
+                        self.db.commit()
+                        inserted += len(batch)
+                        _ingest_logger.info("[ingest_svc] repo=%s batch committed (%d files)", repo_id, inserted)
+                        yield batch
+                    except Exception as bulk_err:
+                        self.db.rollback()
+                        for row in batch:
+                            try:
+                                self.db.add(row)
+                                self.db.commit()
+                                inserted += 1
+                                yield [row]
+                            except Exception:
+                                self.db.rollback()
+                    batch = []
+
+            except Exception as e:
+                error_files += 1
+
+        if batch:
+            try:
+                self.db.add_all(batch)
+                self.db.flush()
+                self.db.commit()
+                inserted += len(batch)
+                yield batch
+            except Exception:
+                self.db.rollback()
+                for row in batch:
+                    try:
+                        self.db.add(row)
+                        self.db.commit()
+                        inserted += 1
+                        yield [row]
+                    except Exception:
+                        self.db.rollback()
+
+        try:
+            from sqlalchemy import update as _update
+            self.db.execute(_update(Repository).where(Repository.id == repo_id).values(total_files=total_files))
+            self.db.commit()
+            repository.total_files = total_files
+        except Exception as count_err:
+            self.db.rollback()
 

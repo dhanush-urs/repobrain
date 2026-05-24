@@ -329,15 +329,37 @@ class UniversalAnalysisService:
                     ) or 0
                     manifest_count += count
 
-                # Check for workspace indicators
-                workspace_indicators = self.db.scalar(
-                    select(func.count(File.id)).where(
-                        File.repository_id == repository_id,
-                        File.path.regexp_match(r".*(apps|packages|services|libs|workspaces)/.*")
+                # Check for specific monorepo configuration files at the root
+                monorepo_configs = [
+                    "pnpm-workspace.yaml", "turbo.json", "lerna.json", "nx.json",
+                    "rush.json", "workspace.json"
+                ]
+                has_monorepo_config = False
+                for cfg in monorepo_configs:
+                    exists = self.db.scalar(
+                        select(File.id).where(
+                            File.repository_id == repository_id,
+                            File.path == cfg
+                        ).limit(1)
                     )
-                ) or 0
+                    if exists:
+                        has_monorepo_config = True
+                        break
+                
+                # Check for typical workspace directory structures using LIKE instead of regexp_match
+                # to ensure cross-database compatibility (SQLite/Postgres).
+                workspace_dirs = ["apps/%", "packages/%", "services/%", "libs/%", "workspaces/%"]
+                workspace_indicators = 0
+                for wdir in workspace_dirs:
+                    count = self.db.scalar(
+                        select(func.count(File.id)).where(
+                            File.repository_id == repository_id,
+                            File.path.like(wdir)
+                        )
+                    ) or 0
+                    workspace_indicators += count
 
-                monorepo_detected = manifest_count >= 3 or workspace_indicators >= 5
+                monorepo_detected = has_monorepo_config or manifest_count >= 3 or workspace_indicators >= 5
 
             except Exception as e:
                 logger.debug(f"Monorepo detection failed: {e}")

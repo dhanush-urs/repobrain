@@ -23,7 +23,7 @@ export default async function RepoOverviewPage({ params }: Props) {
 
   if (!repo) return notFound();
 
-  const repoName = repo.repo_url?.split("/").pop() || "Unknown Repository";
+  const repoName = repo.repo_url?.split("/").pop()?.replace(".git", "") || "Unknown Repository";
   const status = (repo.status ?? "unknown").toLowerCase();
   const isReady = status === "ready";
 

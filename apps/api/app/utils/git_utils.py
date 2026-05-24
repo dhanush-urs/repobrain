@@ -191,14 +191,14 @@ def clone_repository(
                 shutil.rmtree(target_path, ignore_errors=True)
                 target_path.mkdir(parents=True, exist_ok=True)
             else:
-                # Fetch succeeded — clean working tree, keep .git.
-                for child in target_path.iterdir():
-                    if child.name == ".git":
-                        continue
-                    if child.is_file():
-                        child.unlink()
-                    else:
-                        shutil.rmtree(child, ignore_errors=True)
+                # Fetch succeeded — reset working tree to match origin.
+                try:
+                    repo.git.reset("--hard", "FETCH_HEAD")
+                    repo.git.clean("-fdx")
+                except Exception:
+                    # If reset fails, wipe and re-clone
+                    shutil.rmtree(target_path, ignore_errors=True)
+                    target_path.mkdir(parents=True, exist_ok=True)
         else:
             # Directory exists but no .git — wipe it so clone has a clean target.
             shutil.rmtree(target_path, ignore_errors=True)
@@ -216,7 +216,7 @@ def clone_repository(
                 try:
                     repo = Repo.clone_from(
                             clone_url, target_path, branch=branch,
-                            env=env, multi_options=["--template="]
+                            env=env, multi_options=["--template=", "--filter=blob:none", "--depth=1", "--single-branch"]
                         )
                 except GitCommandError as e:
                     branch_err = str(e).lower()
@@ -225,7 +225,7 @@ def clone_repository(
                         try:
                             repo = Repo.clone_from(
                                 clone_url, target_path,
-                                env=env, multi_options=["--template="]
+                                env=env, multi_options=["--template=", "--filter=blob:none", "--depth=1", "--single-branch"]
                             )
                         except GitCommandError as e2:
                             raise ValueError(_classify_clone_error(e2, repo_url)) from e2
@@ -235,7 +235,7 @@ def clone_repository(
                 try:
                     repo = Repo.clone_from(
                         clone_url, target_path,
-                        env=env, multi_options=["--template="]
+                        env=env, multi_options=["--template=", "--filter=blob:none", "--depth=1", "--single-branch"]
                     )
                 except GitCommandError as e:
                     raise ValueError(_classify_clone_error(e, repo_url)) from e
@@ -254,13 +254,15 @@ def clone_repository(
             pass  # Ignore fetch errors when we already have local data.
 
     # ------------------------------------------------------------------
-    # Checkout the requested branch (best-effort).
+    # Checkout the requested branch and ensure working tree is clean.
     # ------------------------------------------------------------------
-    if branch and repo is not None:
+    if repo is not None:
         try:
-            repo.git.checkout(branch)
+            if branch:
+                repo.git.checkout(branch)
+            repo.git.reset("--hard")
         except GitCommandError:
-            pass  # Stick with whatever branch was cloned.
+            pass  # Stick with whatever branch was cloned/reset.
 
     # ------------------------------------------------------------------
     # Resolve HEAD commit.

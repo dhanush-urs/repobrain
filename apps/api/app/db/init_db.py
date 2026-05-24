@@ -2,6 +2,9 @@ import logging
 import os
 
 from sqlalchemy import text
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from alembic.runtime.migration import MigrationContext
 from app.db.base import Base
 from app.db.session import engine
 
@@ -22,42 +25,59 @@ _FILES_EXTRA_COLUMNS: list[tuple[str, str]] = [
 
 def _ensure_extra_columns(conn) -> None:
     """Add any missing optional columns to the files table (idempotent)."""
+    # Check existing columns first to avoid Postgres transaction aborts on error
+    res = conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='files'"))
+    existing_cols = {row[0] for row in res}
+    
     for col_name, col_type in _FILES_EXTRA_COLUMNS:
-        try:
-            conn.execute(
-                text(f"ALTER TABLE files ADD COLUMN IF NOT EXISTS {col_name} {col_type}")
-            )
-        except Exception as exc:
-            # Non-fatal: log and continue — the column may already exist or the
-            # DB may not support IF NOT EXISTS (older Postgres).
-            logger.warning(f"Could not add column files.{col_name}: {exc}")
+        if col_name not in existing_cols:
+            try:
+                # Use savepoint to prevent transaction abort if something else goes wrong
+                with conn.begin_nested():
+                    conn.execute(
+                        text(f"ALTER TABLE files ADD COLUMN {col_name} {col_type}")
+                    )
+            except Exception as exc:
+                logger.warning(f"Could not add column files.{col_name}: {exc}")
 
 
 def init_db() -> None:
-    """Initialize database.
-
-    In PRODUCTION (APP_ENV=production):
-        - Does NOT call create_all(). Schema is managed only by Alembic.
-        - Validates DB is reachable with a light probe.
-
-    In DEVELOPMENT / TEST:
-        - Calls create_all() for convenience so a fresh local DB works without
-          requiring migrations to be applied manually.
-        - Also ensures optional enrichment columns exist (idempotent ALTER TABLE).
-    """
+    """Initialize database with schema validation and self-healing migrations."""
     app_env = os.getenv("APP_ENV", "development").lower()
 
-    if app_env == "production":
-        # Production: schema managed by Alembic only. Do NOT mutate schema.
-        logger.info("Production mode: skipping create_all() — Alembic manages schema.")
-        return
+    # 1. Check schema drift using Alembic
+    logger.info("Validating database schema migrations...")
+    alembic_cfg = Config("alembic.ini")
+    
+    with engine.begin() as conn:
+        context = MigrationContext.configure(conn)
+        current_rev = context.get_current_revision()
+        
+        script = ScriptDirectory.from_config(alembic_cfg)
+        head_rev = script.get_current_head()
 
-    # Development / test: auto-create tables for convenience
-    logger.info(f"Dev/test mode (APP_ENV={app_env}): running create_all() for local convenience.")
-    Base.metadata.create_all(bind=engine)
+    logger.info(f"DB Current Revision: {current_rev}")
+    logger.info(f"Alembic Head Revision: {head_rev}")
 
-    # Ensure enrichment columns added by migration a0a725601d8a are present.
-    # create_all() only creates missing tables, not missing columns on existing tables.
+    if current_rev != head_rev:
+        logger.warning(f"Schema mismatch detected: DB is at {current_rev}, but head is {head_rev}")
+        if app_env == "production":
+            logger.error("Production mode: Refusing to auto-migrate. Please run `alembic upgrade head`.")
+            raise RuntimeError(f"Database schema mismatch. Please run migrations. Current: {current_rev}, Expected: {head_rev}")
+        else:
+            logger.info(f"Dev/test mode: Auto-applying migrations to self-heal schema...")
+            import alembic.command
+            alembic.command.upgrade(alembic_cfg, "head")
+            logger.info("Migrations applied successfully.")
+    else:
+        logger.info("Database schema is up to date.")
+
+    # 2. In dev mode, still run create_all just in case it's a completely fresh DB
+    if app_env != "production":
+        logger.info(f"Dev/test mode (APP_ENV={app_env}): running create_all() for local convenience.")
+        Base.metadata.create_all(bind=engine)
+
+    # 3. Ensure enrichment columns added by migration a0a725601d8a are present.
     with engine.begin() as conn:
         _ensure_extra_columns(conn)
     logger.info("init_db: extra column check complete.")

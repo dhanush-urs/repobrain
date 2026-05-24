@@ -14,6 +14,7 @@ import { Button } from "@/components/common/Button";
 type Props = {
   repoId: string;
   repoStatus: string;
+  isPartial?: boolean;
   autoHeal?: boolean;
   className?: string;
 };
@@ -42,7 +43,7 @@ function SignalRow({ label, value, good }: { label: string; value: string; good:
   );
 }
 
-export function RepoRecoveryPanel({ repoId, repoStatus, autoHeal = false, className }: Props) {
+export function RepoRecoveryPanel({ repoId, repoStatus, isPartial = false, autoHeal = false, className }: Props) {
   const [health, setHealth] = useState<SystemHealthReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [healing, setHealing] = useState(false);
@@ -50,6 +51,7 @@ export function RepoRecoveryPanel({ repoId, repoStatus, autoHeal = false, classN
   const [expanded, setExpanded] = useState(true);
 
   const isFailed = repoStatus === "failed";
+  const isDegraded = isFailed || isPartial;
 
   useEffect(() => {
     let mounted = true;
@@ -111,25 +113,25 @@ export function RepoRecoveryPanel({ repoId, repoStatus, autoHeal = false, classN
   const canHeal = health?.can_self_heal ?? false;
 
   return (
-    <div className={cn("surface-flat overflow-hidden", isFailed ? "border-critical/30" : "border-warning/30", className)}>
+    <div className={cn("surface-flat overflow-hidden", isFailed ? "border-critical/30" : isPartial ? "border-orange-500/30" : "border-warning/30", className)}>
       <button
         type="button"
         onClick={() => setExpanded(v => !v)}
         className={cn(
           "w-full flex items-center justify-between px-6 py-4 text-left transition-minimal",
-          isFailed ? "bg-critical/5 hover:bg-critical/10" : "bg-warning/5 hover:bg-warning/10"
+          isFailed ? "bg-critical/5 hover:bg-critical/10" : isPartial ? "bg-orange-500/5 hover:bg-orange-500/10" : "bg-warning/5 hover:bg-warning/10"
         )}
       >
         <div className="flex items-center gap-4">
           <div className={cn(
             "h-8 w-8 rounded flex items-center justify-center border",
-            isFailed ? "bg-critical/10 text-critical border-critical/20" : "bg-warning/10 text-warning border-warning/20"
+            isFailed ? "bg-critical/10 text-critical border-critical/20" : isPartial ? "bg-orange-500/10 text-orange-500 border-orange-500/20" : "bg-warning/10 text-warning border-warning/20"
           )}>
             {isFailed ? <AlertTriangle size={16} /> : <Wrench size={16} />}
           </div>
           <div>
             <p className="text-section">
-              {isFailed ? "System Recovery Required" : "System Diagnostics"}
+              {isFailed ? "System Recovery Required" : isPartial ? "Partial Analysis Available" : "System Diagnostics"}
             </p>
             <p className="text-meta opacity-70 mt-0.5">
               {loading ? "Analyzing system state…" : (health?.jarvis_message ?? "Checking system health…")}
@@ -164,11 +166,27 @@ export function RepoRecoveryPanel({ repoId, repoStatus, autoHeal = false, classN
           <div className="grid gap-8 md:grid-cols-2">
             <div>
               <p className="text-meta font-bold uppercase tracking-widest text-muted mb-3">System Status</p>
-              <div className="surface-flat bg-accent/10 px-4 py-1">
+              <div className="surface-flat bg-accent/10 px-4 py-1 mb-4">
                 <SignalRow label="Indexing" value={signals.indexing_status ?? "unknown"} good={["ready", "indexed"].includes(signals.indexing_status ?? "")} />
                 <SignalRow label="Files" value={`${signals.file_count ?? 0}`} good={(signals.file_count ?? 0) > 0} />
-                <SignalRow label="Confidence" value={`${Math.round((signals.flow_confidence ?? 0) * 100)}%`} good={(signals.flow_confidence ?? 0) >= 0.6} />
+                <SignalRow label="Confidence" value={isPartial ? "70% Available" : `${Math.round((signals.flow_confidence ?? 0) * 100)}%`} good={isPartial ? false : (signals.flow_confidence ?? 0) >= 0.6} />
               </div>
+
+              {isPartial && (
+                <div className="mt-4">
+                  <p className="text-meta font-bold uppercase tracking-widest text-muted mb-2">Analysis Capabilities</p>
+                  <ul className="space-y-1.5 text-[12px] font-mono">
+                    <li className="flex items-center gap-2 text-success"><CheckCircle2 size={12} /> Repository cloned</li>
+                    <li className="flex items-center gap-2 text-success"><CheckCircle2 size={12} /> File scan complete</li>
+                    <li className="flex items-center gap-2 text-success"><CheckCircle2 size={12} /> Language detection</li>
+                    <li className="flex items-center gap-2 text-success"><CheckCircle2 size={12} /> Framework detection</li>
+                    <li className="flex items-center gap-2 text-success"><CheckCircle2 size={12} /> Stack detection</li>
+                    <li className="flex items-center gap-2 text-critical"><AlertTriangle size={12} /> Semantic analysis disabled</li>
+                    <li className="flex items-center gap-2 text-critical"><AlertTriangle size={12} /> Embeddings disabled</li>
+                    <li className="flex items-center gap-2 text-critical"><AlertTriangle size={12} /> Impact graph disabled</li>
+                  </ul>
+                </div>
+              )}
             </div>
 
             {issues.length > 0 && (

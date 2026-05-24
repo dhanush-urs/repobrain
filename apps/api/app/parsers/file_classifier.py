@@ -1,47 +1,114 @@
+"""
+file_classifier.py — Generic, language-agnostic file classification.
+
+Classifies any file into a structural role (source, test, config, build, etc.)
+based only on extension, filename, and path structure signals.
+
+Key correctness rules:
+  - No hardcoded repository names or languages.
+  - Vendor/generated checks use RELATIVE path parts only.
+  - CODE_EXTENSIONS covers all common languages including Dart, Lua, VimL,
+    Elixir, Haskell, Julia, Zig, Nim — any omission causes files to be
+    classified as 'unknown' and excluded from AST parsing.
+"""
+from __future__ import annotations
+
 from pathlib import Path
 
 
-# ── Extension sets ──────────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+# Extension sets — classified by structural role
+# ---------------------------------------------------------------------------
 
-DOC_EXTENSIONS = {".md", ".mdx", ".txt", ".rst", ".adoc"}
+DOC_EXTENSIONS: frozenset[str] = frozenset({
+    ".md", ".mdx", ".txt", ".rst", ".adoc", ".asciidoc", ".org",
+})
 
-CONFIG_EXTENSIONS = {
-    ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg",
+CONFIG_EXTENSIONS: frozenset[str] = frozenset({
+    ".json", ".json5", ".jsonc",
+    ".yaml", ".yml", ".toml", ".ini", ".cfg",
     ".env", ".properties", ".conf", ".hcl", ".tf",
-}
+})
 
-LOCK_EXTENSIONS = {".lock"}
+LOCK_EXTENSIONS: frozenset[str] = frozenset({".lock", ".sum"})
 
-SCRIPT_EXTENSIONS = {".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat"}
+SCRIPT_EXTENSIONS: frozenset[str] = frozenset({
+    ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd",
+})
 
-TEMPLATE_EXTENSIONS = {
-    ".html", ".htm",
+TEMPLATE_EXTENSIONS: frozenset[str] = frozenset({
+    ".html", ".htm", ".xhtml",
     ".ejs", ".hbs", ".handlebars", ".pug", ".jinja", ".jinja2",
-    ".njk", ".liquid", ".mustache", ".twig",
-}
+    ".njk", ".liquid", ".mustache", ".twig", ".erb",
+})
 
-STYLE_EXTENSIONS = {".css", ".scss", ".sass", ".less"}
+STYLE_EXTENSIONS: frozenset[str] = frozenset({
+    ".css", ".scss", ".sass", ".less", ".styl",
+})
 
-DATA_EXTENSIONS = {".csv", ".tsv", ".sql", ".xml", ".graphql", ".gql", ".proto", ".prisma"}
+DATA_EXTENSIONS: frozenset[str] = frozenset({
+    ".csv", ".tsv", ".sql", ".xml",
+    ".graphql", ".gql", ".proto", ".prisma",
+})
 
-ASSET_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
-    ".mp4", ".mp3", ".wav", ".ogg",
-    ".pdf", ".woff", ".woff2", ".ttf", ".eot",
-    ".zip", ".tar", ".gz", ".tgz",
-}
+ASSET_EXTENSIONS: frozenset[str] = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tiff",
+    ".mp4", ".mp3", ".wav", ".ogg", ".avi", ".mov",
+    ".pdf", ".woff", ".woff2", ".ttf", ".eot", ".otf",
+    ".zip", ".tar", ".gz", ".tgz", ".rar", ".7z",
+    ".exe", ".dll", ".so", ".dylib", ".a", ".lib",
+    ".pyc", ".pyo", ".class", ".jar", ".war",
+})
 
-CODE_EXTENSIONS = {
-    ".py", ".js", ".jsx", ".ts", ".tsx",
-    ".java", ".go", ".rs", ".c", ".cpp", ".h", ".hpp",
-    ".cs", ".rb", ".php", ".swift", ".kt", ".kts", ".scala",
-    ".svg",  # SVG is technically markup/data but treat as source-like
-}
+# All source code extensions — any file with one of these extensions is a
+# first-class source file regardless of which language it uses.
+CODE_EXTENSIONS: frozenset[str] = frozenset({
+    # Python
+    ".py", ".pyw", ".pyi",
+    # JavaScript / TypeScript
+    ".js", ".jsx", ".mjs", ".cjs",
+    ".ts", ".tsx", ".mts", ".cts",
+    # Java / JVM
+    ".java", ".kt", ".kts", ".scala", ".groovy",
+    # C / C++
+    ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh",
+    # Systems / compiled
+    ".go", ".rs", ".zig", ".nim", ".v", ".d",
+    # .NET
+    ".cs", ".vb", ".fs", ".fsi", ".fsx",
+    # Mobile
+    ".swift", ".m", ".mm",
+    # Dart / Flutter
+    ".dart",
+    # Ruby
+    ".rb", ".rake", ".gemspec",
+    # PHP
+    ".php",
+    # Elixir / Erlang
+    ".ex", ".exs", ".erl", ".hrl",
+    # Haskell / OCaml / ML
+    ".hs", ".lhs", ".ml", ".mli",
+    # Clojure / Lisp
+    ".clj", ".cljs", ".cljc", ".el", ".lisp", ".scm",
+    # Julia / R
+    ".jl", ".r", ".R",
+    # Lua
+    ".lua",
+    # VimL / Neovim
+    ".vim",
+    # SVG (treated as source-like markup)
+    ".svg",
+})
 
-# Named files that are always "build" regardless of extension
-BUILD_FILES = {
+
+# ---------------------------------------------------------------------------
+# Named-file overrides
+# ---------------------------------------------------------------------------
+
+BUILD_FILES: frozenset[str] = frozenset({
     "Dockerfile", "docker-compose.yml", "docker-compose.yaml",
     "Makefile", "Jenkinsfile", "Procfile", "Caddyfile", "Vagrantfile",
+    "Rakefile", "Guardfile", "Capfile", "Fastfile", "Podfile",
     "pom.xml", "build.gradle", "build.gradle.kts",
     "go.mod", "go.sum",
     "Cargo.toml", "Cargo.lock",
@@ -54,69 +121,123 @@ BUILD_FILES = {
     "next.config.ts", "next.config.js", "next.config.mjs",
     "tsconfig.json", "jsconfig.json",
     ".gitignore", ".dockerignore", ".nvmrc", ".node-version",
-}
+    "pubspec.yaml", "pubspec.lock",   # Dart / Flutter
+    "mix.exs",                         # Elixir
+    "stack.yaml", "cabal.project",     # Haskell
+    "build.zig",                       # Zig
+})
 
-# Named files that are config
-CONFIG_FILES = {
+CONFIG_FILES: frozenset[str] = frozenset({
     ".env", ".env.example", ".env.local", ".env.production",
     ".env.development", ".env.test", ".env.staging",
     ".editorconfig", ".prettierrc", ".eslintrc", ".babelrc",
     ".eslintignore", ".prettierignore",
     "CODEOWNERS", "renovate.json",
-}
+    ".luarc.json", ".stylua.toml",   # Lua tooling
+    "selene.toml",                   # Lua linter
+})
 
-# Named files that are docs
-DOC_FILES = {
+DOC_FILES: frozenset[str] = frozenset({
     "README", "README.md", "README.rst", "README.txt",
     "CHANGELOG", "CHANGELOG.md", "CHANGES", "HISTORY",
     "LICENSE", "LICENCE", "NOTICE", "COPYING",
     "AUTHORS", "CONTRIBUTORS", "HACKING", "TODO",
-}
+})
 
 
-# ── Classifier helpers ──────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+# Classifier helpers
+# ---------------------------------------------------------------------------
+
+# Directory names that indicate vendor / generated content.
+# IMPORTANT: These are matched against RELATIVE path parts only.
+_VENDOR_DIRS: frozenset[str] = frozenset({
+    "node_modules", "vendor", "dist", "build", "out",
+    ".next", ".nuxt", ".svelte-kit", "coverage", "target",
+    ".gradle", "__pycache__", ".venv", "venv", "env",
+    ".dart_tool", ".pub-cache",
+    "CMakeFiles",
+})
+
 
 def is_test_file(path: Path) -> bool:
+    """Return True if this file appears to be a test."""
     normalized = str(path).lower()
     filename = path.name.lower()
     if filename.startswith("test_") or filename.endswith("_test.py"):
         return True
+    if filename.endswith("_test.dart") or filename.endswith("_spec.dart"):
+        return True
     if ".spec." in filename or ".test." in filename:
         return True
-    return any(m in normalized for m in ("/test/", "/tests/", "\\test\\", "\\tests\\"))
-
-
-def is_vendor_file(path: Path) -> bool:
-    vendor_dirs = {
-        "node_modules", "vendor", "dist", "build", "out",
-        ".next", ".nuxt", ".svelte-kit", "coverage", "target",
-        ".gradle", "__pycache__", ".venv", "venv", "env",
-    }
-    if {part.lower() for part in path.parts} & vendor_dirs:
+    if filename.endswith("_test.go") or filename.endswith("_test.rs"):
         return True
+    return any(m in normalized for m in ("/test/", "/tests/", "/spec/", "/specs/",
+                                          "\\test\\", "\\tests\\"))
+
+
+def is_vendor_file(path: Path, repo_root: Path | None = None) -> bool:
+    """
+    Return True if this file lives inside a vendor / generated directory.
+
+    Uses RELATIVE path parts when repo_root is provided, falling back to the
+    full path parts (still correct if no ancestor directory name collides with
+    a common word like 'build').
+    """
+    if repo_root is not None:
+        try:
+            parts = {p.lower() for p in path.relative_to(repo_root).parts[:-1]}
+        except ValueError:
+            parts = {p.lower() for p in path.parts[:-1]}
+    else:
+        parts = {p.lower() for p in path.parts[:-1]}
+
+    if parts & _VENDOR_DIRS:
+        return True
+
     filename = path.name.lower()
     return filename.endswith(".min.js") or filename.endswith(".min.css")
 
 
 def is_generated_file(path: Path) -> bool:
+    """Return True if this file appears to be auto-generated."""
     filename = path.name.lower()
     generated_markers = [
         ".generated.", "_generated.", "generated_",
-        ".pb.go", ".designer.cs",
+        ".pb.go", ".designer.cs", ".freezed.dart", ".g.dart",
+        ".gr.dart",  # Dart code-gen
     ]
     if any(m in filename for m in generated_markers):
         return True
     return filename.endswith(".min.js") or filename.endswith(".min.css")
 
 
-# ── Main classifier ─────────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+# Main classifier
+# ---------------------------------------------------------------------------
 
-def classify_file(path: Path) -> dict:
+def classify_file(path: Path, repo_root: Path | None = None) -> dict:
+    """
+    Return a classification dict for a single file.
+
+    Args:
+        path: Absolute or relative path to the file.
+        repo_root: If provided, vendor-dir matching uses relative parts only.
+
+    Returns a dict with keys:
+        file_kind  — one of: source, test, build, config, script, doc,
+                              markup, style, data, asset, unknown
+        is_test    — bool
+        is_config  — bool
+        is_doc     — bool
+        is_vendor  — bool
+        is_generated — bool
+    """
     suffix = path.suffix.lower()
     filename = path.name
 
     test_flag = is_test_file(path)
-    vendor_flag = is_vendor_file(path)
+    vendor_flag = is_vendor_file(path, repo_root)
     generated_flag = is_generated_file(path)
 
     is_doc = (
@@ -131,7 +252,7 @@ def classify_file(path: Path) -> dict:
         or filename.startswith(".env")
     )
 
-    # Determine file_kind — first-match priority
+    # file_kind — first match wins
     if filename in BUILD_FILES:
         file_kind = "build"
     elif test_flag:
@@ -150,7 +271,7 @@ def classify_file(path: Path) -> dict:
         file_kind = "style"
     elif suffix in DATA_EXTENSIONS:
         file_kind = "data"
-    elif suffix in CODE_EXTENSIONS or filename in {"Dockerfile"}:
+    elif suffix in CODE_EXTENSIONS or filename == "Dockerfile":
         file_kind = "source"
     else:
         file_kind = "unknown"

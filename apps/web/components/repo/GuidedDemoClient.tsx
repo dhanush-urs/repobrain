@@ -113,7 +113,7 @@ function HeroSection({ result, repoId, onRegenerate, loading }: {
             {s.detected_languages.slice(0, 3).map(l => (
               <span key={l} className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-mono text-slate-300">{l}</span>
             ))}
-            {s.frameworks?.slice(0, 3).map(f => (
+            {(s as any).frameworks?.slice(0, 3).map((f: string) => (
               <span key={f} className="rounded border border-cyan-500/20 bg-cyan-500/5 px-2 py-0.5 text-[10px] font-mono text-cyan-400">{f}</span>
             ))}
           </div>
@@ -153,7 +153,7 @@ function HeroSection({ result, repoId, onRegenerate, loading }: {
 // ---------------------------------------------------------------------------
 
 function DemoScriptCard({ result }: { result: GuidedDemoResult }) {
-  const s = result.summary;
+  const s = result.summary as any;
   const impressive = (result as any).impressive;
 
   const bullets = [
@@ -179,7 +179,7 @@ function DemoScriptCard({ result }: { result: GuidedDemoResult }) {
   // Parse bullet lines from analysis block
   const analysisLines = analysisPart
     .split("\n")
-    .map(l => l.replace(/^[•\-]\s*/, "").trim())
+    .map((l: string) => l.replace(/^[•\-]\s*/, "").trim())
     .filter(Boolean);
 
   // Build flow steps for the execution path strip
@@ -220,7 +220,7 @@ function DemoScriptCard({ result }: { result: GuidedDemoResult }) {
             </span>
           </div>
           <ul className="space-y-1.5">
-            {analysisLines.map((line, i) => {
+            {analysisLines.map((line: string, i: number) => {
               // Colour-code by agent prefix
               const isFlow = line.startsWith("Flow Agent:");
               const isRisk = line.startsWith("Risk Agent:");
@@ -257,7 +257,7 @@ function DemoScriptCard({ result }: { result: GuidedDemoResult }) {
             Execution Path
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {flowSteps.map((step, i) => (
+            {flowSteps.map((step: string, i: number) => (
               <span key={i} className="flex items-center gap-1.5">
                 <span className="rounded border border-indigo-500/20 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-mono text-indigo-300">
                   {step}
@@ -321,6 +321,7 @@ function ImpressiveSection({ impressive }: { impressive: { headline: string; poi
 // ---------------------------------------------------------------------------
 
 function SummarySection({ summary }: { summary: GuidedDemoResult["summary"] }) {
+  const s = summary as any;
   return (
     <div className="rounded-xl border border-white/5 bg-slate-900/40 p-5 space-y-4">
       <SectionHeader
@@ -336,16 +337,16 @@ function SummarySection({ summary }: { summary: GuidedDemoResult["summary"] }) {
         </div>
         <div>
           <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Primary Language</div>
-          <div className="text-sm text-slate-200">{summary.primary_language || "Unknown"}</div>
+          <div className="text-sm text-slate-200">{s.primary_language || "Unknown"}</div>
         </div>
         <div>
           <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Entry Point</div>
-          <div className="text-sm font-mono text-slate-200">{summary.entrypoint_file || "—"}</div>
+          <div className="text-sm font-mono text-slate-200">{s.entrypoint_file || "—"}</div>
         </div>
       </div>
       {summary.archetype_evidence?.length > 0 && (
         <div className="flex flex-wrap gap-1.5 pt-1">
-          {summary.archetype_evidence.map((e, i) => (
+          {summary.archetype_evidence.map((e: string, i: number) => (
             <span key={i} className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-0.5 text-[10px] text-slate-400">{e}</span>
           ))}
         </div>

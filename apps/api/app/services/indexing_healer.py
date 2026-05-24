@@ -309,20 +309,6 @@ class IndexingHealer:
                 job.failed_stage = failed_stage
                 job.last_error = raw_error[:2000]
 
-            # Check for partial success first — if we have files, don't mark failed
-            partial = self._check_partial_success(repository)
-            if partial["has_content"]:
-                self._apply_partial_success(repository, job, partial, clean_msg)
-                self.db.commit()
-                return {
-                    "action": "partial_success",
-                    "failure_type": failure_type,
-                    "retry_count": repository.retry_count,
-                    "message": clean_msg,
-                    "files": partial["file_count"],
-                    "chunks": partial["chunk_count"],
-                }
-
             # Terminal failures — don't retry
             if failure_type in _TERMINAL:
                 self._mark_terminal(repository, job, clean_msg, failure_type)
@@ -341,14 +327,30 @@ class IndexingHealer:
                     "[Healer] repo=%s exhausted retries (%d/%d)",
                     repository.id, current_retries, MAX_RETRIES,
                 )
-                self._mark_terminal(repository, job, f"Max retries ({MAX_RETRIES}) exhausted. Last error: {clean_msg}", failure_type)
-                self.db.commit()
-                return {
-                    "action": "exhausted",
-                    "failure_type": failure_type,
-                    "retry_count": current_retries,
-                    "message": f"Max retries exhausted. {clean_msg}",
-                }
+                
+                # Check for partial success before marking terminal
+                partial = self._check_partial_success(repository)
+                if partial["has_content"]:
+                    self._apply_partial_success(repository, job, partial, "Degraded Mode (Max Retries Exhausted): " + clean_msg)
+                    repository.status = "degraded"  # Graceful degradation
+                    self.db.commit()
+                    return {
+                        "action": "degraded",
+                        "failure_type": failure_type,
+                        "retry_count": current_retries,
+                        "message": "Degraded Mode. " + clean_msg,
+                        "files": partial["file_count"],
+                        "chunks": partial["chunk_count"],
+                    }
+                else:
+                    self._mark_terminal(repository, job, f"Max retries ({MAX_RETRIES}) exhausted. Last error: {clean_msg}", failure_type)
+                    self.db.commit()
+                    return {
+                        "action": "exhausted",
+                        "failure_type": failure_type,
+                        "retry_count": current_retries,
+                        "message": f"Max retries exhausted. {clean_msg}",
+                    }
 
             # Schedule retry
             delay = self._backoff_delay(current_retries)
@@ -576,14 +578,20 @@ def run_watchdog(db: Session) -> dict:
     # ── Pass 1: repos stuck in a running state ──────────────────────────────
     try:
         now = datetime.now(timezone.utc)
-        cutoff = now.timestamp() - WATCHDOG_STALE_SECONDS
+        min_cutoff = now.timestamp() - 300
 
-        stuck_repos = list(db.scalars(
+        potential_stuck_repos = list(db.scalars(
             select(Repository).where(
                 Repository.status.in_(list(_RUNNING_STATUSES)),
-                Repository.updated_at < datetime.fromtimestamp(cutoff, tz=timezone.utc),
+                Repository.updated_at < datetime.fromtimestamp(min_cutoff, tz=timezone.utc),
             )
         ).all())
+
+        stuck_repos = []
+        for repo in potential_stuck_repos:
+            estimated_timeout = max(300, min(1800, (repo.total_files or 0) * 0.05))
+            if repo.updated_at.timestamp() < now.timestamp() - estimated_timeout:
+                stuck_repos.append(repo)
 
         if stuck_repos:
             logger.warning("[Watchdog] Pass-1: Found %d stuck repo(s)", len(stuck_repos))
@@ -628,11 +636,12 @@ def run_watchdog(db: Session) -> dict:
                     # Reset to a running state so the healer can schedule a retry.
                     # Keep retry_count so exponential backoff applies.
                     repo.status = "indexing"
+                    repo.failure_type = "stalled"
                     db.commit()
                     result = healer.handle_failure(
                         repository=repo,
                         job=None,
-                        error="Watchdog Pass-2: repo marked ready but has 0 files — forced re-index",
+                        error="Watchdog Pass-2: Pipeline stalled (marked ready but has 0 files) — forced re-index",
                         failed_stage="clone",
                     )
                     healed.append({

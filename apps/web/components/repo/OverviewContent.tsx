@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { RepoSummaryGrid } from "@/components/repo/RepoSummaryGrid";
 import { SystemSignals } from "@/components/repo/SystemSignals";
 import type { SystemSignal } from "@/components/repo/SystemSignals";
@@ -8,7 +8,18 @@ import { LanguageDistributionChart } from "@/components/repo/LanguageDistributio
 import { StackDetectionSection } from "@/components/repo/StackDetectionSection";
 import { RepoRecoveryPanel } from "@/components/repo/RepoRecoveryPanel";
 import { RepoStatusBadge } from "@/components/repo/RepoStatusBadge";
+import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import type { Repository, OverviewInsights } from "@/lib/types";
+function deepFreeze<T extends object>(obj: T): T {
+  Object.keys(obj).forEach((prop) => {
+    const val = (obj as any)[prop];
+    if (val && typeof val === "object" && !Object.isFrozen(val)) {
+      deepFreeze(val);
+    }
+  });
+  return Object.freeze(obj);
+}
+
 
 const POLL_INTERVAL_MS = 4_000;
 const TERMINAL_STATUSES = new Set(["ready", "failed", "error"]);
@@ -30,12 +41,64 @@ function normalizeInsights(raw: any): OverviewInsights | null {
   return {
     totalFiles: typeof raw.totalFiles === "number" ? raw.totalFiles : 0,
     primaryFramework: typeof raw.primaryFramework === "string" ? raw.primaryFramework : null,
+    architectureMode: typeof raw.architectureMode === "string" ? raw.architectureMode : null,
+    analysisConfidence: typeof raw.analysisConfidence === "string" ? raw.analysisConfidence : null,
     languages: Array.isArray(raw.languages) ? raw.languages : [],
     stack:
       raw.stack && typeof raw.stack === "object" && !Array.isArray(raw.stack)
         ? raw.stack
         : {},
+    analysisState: typeof raw.analysisState === "string" ? raw.analysisState : "UNKNOWN",
+    analysisComplete: !!raw.analysisComplete,
+    analysisCompletedAt: typeof raw.analysisCompletedAt === "string" ? raw.analysisCompletedAt : null,
+    repoMode: typeof raw.repoMode === "string" ? raw.repoMode : null,
+    intelligenceCompleteness: typeof raw.intelligenceCompleteness === "string" ? raw.intelligenceCompleteness : null,
+    framework_state: raw.framework_state,
   };
+}
+
+function normalizeAnalysisState(rawStatus: string, insights: OverviewInsights | null): string {
+  const s = rawStatus.toLowerCase();
+  if (s === "failed" || s === "error" || s.includes("error")) return "ERROR";
+  if (s === "ready") return "READY";
+
+  let stageIndex = 0;
+  if (s === "cloning") stageIndex = 1;
+  else if (["scanning", "indexed", "indexing"].includes(s)) stageIndex = 2;
+  else if (["parsing", "classifying", "ingesting"].includes(s) || s === "parsed") stageIndex = 3;
+  else if (["embedding", "embedded"].includes(s)) stageIndex = 4;
+  else if (["finalizing"].includes(s)) stageIndex = 4;
+  else if (s === "running") stageIndex = 1;
+
+  const STAGES = ["QUEUED", "CLONING", "SCANNING", "PARSING", "EMBEDDING", "READY"];
+  return STAGES[stageIndex] || "UNKNOWN";
+}
+
+function useActiveTimer(startTime?: string | null, isRunning?: boolean) {
+  const [elapsed, setElapsed] = useState("");
+  
+  useEffect(() => {
+    if (!startTime) {
+      setElapsed("");
+      return;
+    }
+    const startTs = new Date(startTime).getTime();
+    
+    const tick = () => {
+      const diff = Math.max(0, Date.now() - startTs);
+      const mins = Math.floor(diff / 60000);
+      const secs = Math.floor((diff % 60000) / 1000);
+      setElapsed(`${mins}m ${secs}s`);
+    };
+    
+    tick(); // Initial
+    if (!isRunning) return;
+    
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [startTime, isRunning]);
+  
+  return elapsed;
 }
 
 export function OverviewContent({
@@ -49,95 +112,151 @@ export function OverviewContent({
   const [repo, setRepo] = useState<Repository>(initialRepo);
   const [insights, setInsights] = useState<OverviewInsights | null>(initialInsights);
   const mountedRef = useRef(true);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seqIdRef = useRef<number>(0);
 
   const currentStatus = (repo.status ?? "unknown").toLowerCase();
   const isIndexing = !TERMINAL_STATUSES.has(currentStatus);
   const isFailed = currentStatus === "failed" || currentStatus === "error";
 
-  const poll = useCallback(async () => {
-    if (!mountedRef.current) return;
-
-    try {
-      // 1. Refresh repo status
-      let newStatus = currentStatus;
-      const repoRes = await fetch(`/api/v1/repos/${repoId}`, { cache: "no-store" });
-      if (repoRes.ok && mountedRef.current) {
-        const data: Repository = await repoRes.json();
-        setRepo(data);
-        newStatus = (data?.status ?? "").toLowerCase();
-      }
-
-      // 2. Refresh overview insights — always fetch, even when terminal.
-      //    This ensures language distribution + stack appear for ready repos.
-      const insRes = await fetch(`/api/v1/repos/${repoId}/overview-insights`, {
-        cache: "no-store",
-      });
-      if (insRes.ok && mountedRef.current) {
-        const raw = await insRes.json();
-        const normalized = normalizeInsights(raw);
-        if (normalized) setInsights(normalized);
-      }
-
-      // Stop polling only after insights have been fetched
-      if (TERMINAL_STATUSES.has(newStatus)) return;
-    } catch {
-      // Network error — keep polling, don't crash
-    }
-
-    if (mountedRef.current) {
-      const nextInterval = SLOW_POLL_STATUSES.has((repo.status ?? "").toLowerCase())
-        ? 15_000
-        : POLL_INTERVAL_MS;
-      timerRef.current = setTimeout(poll, nextInterval);
-    }
-  }, [repoId]);
+  // Isolate state on rapid repo switching
+  useEffect(() => {
+    setRepo(initialRepo);
+    setInsights(initialInsights);
+    seqIdRef.current = 0; // Reset on repo change
+  }, [repoId, initialRepo, initialInsights]);
 
   useEffect(() => {
+    let timeoutId: ReturnType<typeof setTimeout>;
     mountedRef.current = true;
 
+    const runPoll = async () => {
+      if (!mountedRef.current) return;
+
+      const currentSeqId = ++seqIdRef.current;
+      let newStatus = currentStatus;
+      let newRepoData = repo;
+
+      try {
+        const repoRes = await fetch(`/api/v1/repos/${repoId}`, { cache: "no-store" });
+        if (repoRes.ok && mountedRef.current) {
+          const data: Repository = await repoRes.json();
+          // Reject stale snapshots from out-of-order network responses
+          if (currentSeqId >= seqIdRef.current) {
+            setRepo(data);
+            newRepoData = data;
+            newStatus = (data?.status ?? "").toLowerCase();
+          }
+        }
+      } catch {}
+
+      try {
+        const insRes = await fetch(`/api/v1/repos/${repoId}/overview-insights`, { cache: "no-store" });
+        if (insRes.ok && mountedRef.current) {
+          const raw = await insRes.json();
+          const normalized = normalizeInsights(raw);
+          if (normalized && currentSeqId >= seqIdRef.current) {
+            // Guarantee monotonic analysisState
+            normalized.analysisState = normalizeAnalysisState(newStatus, normalized);
+            
+            // Reject caching partial payloads while indexing unless already ready
+            if (isIndexing && normalized.analysisState !== "READY") {
+              // But keep the metrics if they are monotonic
+              setInsights(prev => {
+                if (!prev) return normalized;
+                // Merge safely to prevent regressions
+                return {
+                  ...normalized,
+                  totalFiles: Math.max(prev.totalFiles || 0, normalized.totalFiles || 0)
+                };
+              });
+            } else {
+              if (process.env.NODE_ENV === "development") deepFreeze(normalized);
+              setInsights(normalized);
+            }
+          }
+        }
+      } catch {}
+
+      if (!mountedRef.current || TERMINAL_STATUSES.has(newStatus)) return;
+
+      const nextInterval = SLOW_POLL_STATUSES.has(newStatus) ? 15_000 : POLL_INTERVAL_MS;
+      timeoutId = setTimeout(runPoll, nextInterval);
+    };
+
     if (!isIndexing) {
-      // Already in terminal state: do ONE immediate refresh so insights render
-      // correctly even when server-side fetch returned totalFiles=0 or empty stack.
       const needsInsightsRefresh =
         !insights || insights.totalFiles === 0 || Object.keys(insights.stack).length === 0;
       if (needsInsightsRefresh) {
+        const currentSeqId = ++seqIdRef.current;
         fetch(`/api/v1/repos/${repoId}/overview-insights`, { cache: "no-store" })
           .then((r) => r.ok ? r.json() : null)
           .then((raw) => {
-            if (raw && mountedRef.current) {
+            if (raw && mountedRef.current && currentSeqId >= seqIdRef.current) {
               const normalized = normalizeInsights(raw);
-              if (normalized) setInsights(normalized);
+              if (normalized) {
+                normalized.analysisState = normalizeAnalysisState(currentStatus, normalized);
+                if (process.env.NODE_ENV === "development") deepFreeze(normalized);
+                setInsights(normalized);
+              }
             }
           })
           .catch(() => {});
       }
-      return; // no recurring poll for terminal repos
+    } else {
+      timeoutId = setTimeout(runPoll, POLL_INTERVAL_MS);
     }
 
-    timerRef.current = setTimeout(poll, POLL_INTERVAL_MS);
-
-    return () => {
-      mountedRef.current = false;
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, [isIndexing, poll]);
-
-  // Also do a one-shot repo refresh so the badge updates if server rendered stale status
-  useEffect(() => {
-    mountedRef.current = true;
+    // One-shot repo refresh to catch stale SSR status
     fetch(`/api/v1/repos/${repoId}`, { cache: "no-store" })
       .then((r) => r.ok ? r.json() : null)
       .then((data) => { if (data && mountedRef.current) setRepo(data); })
       .catch(() => {});
-    return () => { mountedRef.current = false; };
-  }, [repoId]);
 
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(timeoutId);
+    };
+  }, [repoId, isIndexing]);
+
+
+  const timerElapsed = useActiveTimer(repo.created_at, isIndexing);
+
+  // Use the monotonic analysisState directly
+  const isAnalysisReady = insights?.analysisState === "READY";
+  const architectureReady = isAnalysisReady && insights?.analysisComplete === true;
+  const showSkeletons = !architectureReady;
 
   return (
     <>
-      {/* Live status badge — reads from polled repo state, never stale */}
-      <div className="flex items-center justify-end -mt-1 mb-1">
+      {/* Confidence Metadata Chips */}
+      {architectureReady && insights && (
+        <div className="flex items-center gap-2 mb-4">
+          {insights.repoMode && (
+            <span className="inline-flex items-center rounded border border-info/20 bg-info/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-info">
+              {insights.repoMode.replace("_", " ")}
+            </span>
+          )}
+          {insights.analysisConfidence && (
+            <span className="inline-flex items-center rounded border border-success/20 bg-success/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-success">
+              {insights.analysisConfidence} CONFIDENCE
+            </span>
+          )}
+          {insights.intelligenceCompleteness === "PARTIAL INDEX" && (insights.analysisState === "READY" || insights.analysisState === "ERROR") && (
+            <span className="inline-flex items-center rounded border border-warning/20 bg-warning/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-warning">
+              {insights.intelligenceCompleteness}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Live status badge and active timer — reads from polled repo state, never stale */}
+      <div className="flex items-center justify-end gap-3 -mt-1 mb-1">
+        {timerElapsed && isIndexing && (
+          <span className="text-[11px] font-mono text-muted/80 flex items-center gap-1.5 animate-pulse-subtle">
+            <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+            {timerElapsed} elapsed
+          </span>
+        )}
         <RepoStatusBadge status={currentStatus} />
       </div>
 
@@ -151,20 +270,26 @@ export function OverviewContent({
 
       {isFailed && (
         <section>
-          <RepoRecoveryPanel repoId={repoId} repoStatus={repo.status} autoHeal={true} />
+          <RepoRecoveryPanel repoId={repoId} repoStatus={repo.status} isPartial={repo.indexing_mode === "partial"} autoHeal={true} />
         </section>
       )}
 
       <section>
-        <RepoSummaryGrid repo={repo} overviewInsights={insights} isIndexing={isIndexing} />
+        <ErrorBoundary fallbackMessage="Summary cards failed to render.">
+          <RepoSummaryGrid repo={repo} overviewInsights={insights} isIndexing={isIndexing} />
+        </ErrorBoundary>
       </section>
 
       <section>
-        <LanguageDistributionChart languages={insights?.languages ?? []} />
+        <ErrorBoundary fallbackMessage="Language chart failed to render.">
+          <LanguageDistributionChart languages={showSkeletons ? undefined : (insights?.languages ?? [])} />
+        </ErrorBoundary>
       </section>
 
       <section>
-        <StackDetectionSection stack={insights?.stack ?? {}} />
+        <ErrorBoundary fallbackMessage="Stack detection failed to render.">
+          <StackDetectionSection stack={showSkeletons ? undefined : (insights?.stack ?? {})} analysisConfidence={insights?.analysisConfidence} framework_state={insights?.framework_state} />
+        </ErrorBoundary>
       </section>
     </>
   );

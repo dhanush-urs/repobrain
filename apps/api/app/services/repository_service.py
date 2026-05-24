@@ -73,6 +73,7 @@ class RepositoryService:
                 default_branch=existing.default_branch or payload.branch,
                 local_path=existing.local_path,
                 status=existing.status,
+                indexing_mode=existing.indexing_mode,
                 primary_language=existing.primary_language,
                 framework=existing.detected_frameworks,
                 created_at=existing.created_at,
@@ -86,6 +87,7 @@ class RepositoryService:
             "owner": owner,
             "branch": payload.branch,
             "status": "connected",
+            "indexing_mode": None,
             "created_at": datetime.now(timezone.utc),
         }
 
@@ -113,6 +115,7 @@ class RepositoryService:
                     default_branch=db_repo.default_branch,
                     local_path=db_repo.local_path,
                     status=db_repo.status,
+                    indexing_mode=db_repo.indexing_mode,
                     primary_language=db_repo.primary_language,
                     framework=db_repo.detected_frameworks,
                     created_at=db_repo.created_at,

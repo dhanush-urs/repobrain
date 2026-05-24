@@ -205,6 +205,17 @@ def _resolve_import_ref(
             candidates.append(bare)
             candidates.append(bare.split("/")[-1].split(".")[-1])
 
+    # ── Strategy 3.5: path aliases (e.g., @/, ~/, $lib/) ─────────────────────
+    if tr.startswith("@/") or tr.startswith("~/"):
+        bare = tr[2:]
+        candidates.append(bare)
+        candidates.append(bare.split("/")[-1].split(".")[-1])
+    elif tr.startswith("$"):
+        # e.g. $lib/foo -> lib/foo
+        bare = tr[1:]
+        candidates.append(bare)
+        candidates.append(bare.split("/")[-1].split(".")[-1])
+
     # ── Strategy 4: path-style variants of dot-notation ──────────────────────
     for c in list(candidates):
         if c and "." in c and "/" not in c and not c.startswith("."):
@@ -474,26 +485,30 @@ def _infer_edges_from_content(
         if not content:
             continue
 
-        # Step A: import-based edges
-        targets = _extract_import_targets(content)
-        for raw_target in targets:
-            resolved = _resolve_import_ref(raw_target, None, path_index)
-            if resolved and resolved != fid:
-                key = (fid, resolved)
-                if key not in seen:
-                    seen.add(key)
-                    inferred.append((fid, resolved, "inferred"))
+        try:
+            # Step A: import-based edges
+            targets = _extract_import_targets(content)
+            for raw_target in targets:
+                resolved = _resolve_import_ref(raw_target, None, path_index)
+                if resolved and resolved != fid:
+                    key = (fid, resolved)
+                    if key not in seen:
+                        seen.add(key)
+                        inferred.append((fid, resolved, "inferred"))
 
-        # Step B: constructor instantiation edges (new ClassName(...))
-        # Useful for Java/C#/C++ where local classes are instantiated without imports
-        ctor_targets = _extract_constructor_targets(content)
-        for class_name in ctor_targets:
-            resolved = _resolve_import_ref(class_name, None, path_index)
-            if resolved and resolved != fid:
-                key = (fid, resolved)
-                if key not in seen:
-                    seen.add(key)
-                    inferred.append((fid, resolved, "inferred"))
+            # Step B: constructor instantiation edges (new ClassName(...))
+            # Useful for Java/C#/C++ where local classes are instantiated without imports
+            ctor_targets = _extract_constructor_targets(content)
+            for class_name in ctor_targets:
+                resolved = _resolve_import_ref(class_name, None, path_index)
+                if resolved and resolved != fid:
+                    key = (fid, resolved)
+                    if key not in seen:
+                        seen.add(key)
+                        inferred.append((fid, resolved, "inferred"))
+        except Exception as e:
+            logger.warning(f"Failed to infer edges from content for file {path}: {e}")
+            continue
 
     return inferred
 

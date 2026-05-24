@@ -21,7 +21,11 @@ COPY requirements-dev.txt .
 
 RUN pip install --no-cache-dir -r requirements-dev.txt
 
-COPY . .
+COPY alembic.ini pyproject.toml ./
+COPY alembic/ ./alembic/
+COPY app/ ./app/
+COPY scripts/ ./scripts/
+COPY tests/ ./tests/
 
 # Ensure the data directories exist and are owned by the non-root user
 RUN mkdir -p /app/data/repos /app/data/tmp \

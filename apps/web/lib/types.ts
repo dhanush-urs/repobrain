@@ -17,13 +17,25 @@ export type Repository = {
   last_error?: string | null;
   failure_reason?: string | null;
   retry_count?: number;
+  indexing_mode?: string | null;
 };
 
 export type OverviewInsights = {
   totalFiles: number;
+  totalRepositoryFiles?: number;
+  analyzedSourceFiles?: number;
+  excludedFiles?: number;
   primaryFramework?: string | null;
+  architectureMode?: string | null;
+  analysisConfidence?: "HIGH" | "MEDIUM" | "LOW" | null;
   languages: Array<{ name: string; count: number; scaledCount?: number }>;
-  stack: Record<string, string[]>;
+  stack: Record<string, Array<{ name: string; confidence: number; evidence: string[] }>>;
+  analysisState?: string;
+  analysisComplete?: boolean;
+  analysisCompletedAt?: string | null;
+  repoMode?: string | null;
+  intelligenceCompleteness?: string | null;
+  framework_state?: any;
 };
 
 export type FileRecord = {

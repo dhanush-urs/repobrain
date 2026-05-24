@@ -9,8 +9,32 @@ import { Search, Loader2, FileCode, GitBranch, Workflow, MessageSquare, AlertCir
 import { Button } from "@/components/common/Button";
 import { Card } from "@/components/common/Card";
 import { cn } from "@/lib/utils";
-// Import canonical role labels/colors from FileFilters (single source of truth)
-import { ROLE_LABELS, ROLE_COLORS } from "@/components/repo/FileFilters";
+// Canonical role labels and colors
+const ROLE_LABELS: Record<string, string> = {
+  entrypoint: "Entry", route: "Route", service: "Service",
+  model: "Model", schema: "Schema", repository: "Repo",
+  frontend: "Frontend", api_client: "API Client",
+  config: "Config", integration: "Integration",
+  middleware: "Middleware", worker: "Worker",
+  utility: "Util", test: "Test", unknown: "",
+};
+
+const ROLE_COLORS: Record<string, string> = {
+  entrypoint:  "text-rose-400 border-rose-500/20 bg-rose-500/5",
+  route:       "text-indigo-400 border-indigo-500/20 bg-indigo-500/5",
+  service:     "text-violet-400 border-violet-500/20 bg-violet-500/5",
+  model:       "text-emerald-400 border-emerald-500/20 bg-emerald-500/5",
+  schema:      "text-teal-400 border-teal-500/20 bg-teal-500/5",
+  repository:  "text-cyan-400 border-cyan-500/20 bg-cyan-500/5",
+  frontend:    "text-amber-400 border-amber-500/20 bg-amber-500/5",
+  api_client:  "text-orange-400 border-orange-500/20 bg-orange-500/5",
+  config:      "text-slate-400 border-slate-500/20 bg-slate-500/5",
+  integration: "text-pink-400 border-pink-500/20 bg-pink-500/5",
+  middleware:  "text-yellow-400 border-yellow-500/20 bg-yellow-500/5",
+  worker:      "text-orange-400 border-orange-500/20 bg-orange-500/5",
+  utility:     "text-slate-500 border-slate-600/20 bg-slate-600/5",
+  test:        "text-slate-600 border-slate-700/20 bg-slate-700/5",
+};
 
 type Props = {
   repoId: string;

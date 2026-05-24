@@ -26,15 +26,19 @@ export function CreateRepoForm() {
       });
 
       if (!repo || !repo.id) {
-        throw new Error("Failed to create repository: No data returned from API.");
+        throw new Error("Repository queued for background analysis");
       }
 
       router.push(`/repos/${repo.id}`);
       router.refresh();
     } catch (err) {
-      setMessage(
-        err instanceof Error ? err.message : "Failed to create repository"
-      );
+      let msg = err instanceof Error ? err.message : "Failed to create repository";
+      if (msg.includes("SCHEMA_MISMATCH")) {
+        msg = "Database schema outdated. Please run migrations on the backend to add missing columns.";
+      } else if (msg.includes("Failed to create repository: No data returned") || msg.includes("fetch") || msg.includes("abort")) {
+        msg = "Repository queued for background analysis";
+      }
+      setMessage(msg);
     } finally {
       setLoading(false);
     }

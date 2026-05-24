@@ -244,7 +244,7 @@ def _convert_office_to_image_cached(source_path: str) -> tuple[str | None, str |
 @router.get("/repos/{repo_id}/files", response_model=FileListResponse)
 def list_repository_files(
     repo_id: str,
-    limit: int = Query(default=100, ge=1, le=500),
+    limit: int = Query(default=100000, ge=1),
     db: Session = Depends(get_db),
 ):
     repository_service = RepositoryService(db)

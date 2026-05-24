@@ -6,61 +6,72 @@ import { Skeleton } from "@/components/common/Skeleton";
 type LanguageEntry = { name: string; count: number; scaledCount?: number };
 
 type Props = {
-  /**
-   * undefined → loading (show skeleton)
-   * null      → failed/unavailable (do not render)
-   * []        → valid empty repo (do not render)
-   * entries   → render chart
-   */
   languages: LanguageEntry[] | undefined | null;
 };
 
-// Bar dimensions — slim, fixed-width, premium analytics feel
-// Module-level constants: stable across HMR, never recreated per render.
-const BAR_WIDTH    = 28;   // px — narrow bar width
-const BAR_GAP      = 20;   // px — gap between bars
-const CHART_HEIGHT = 120;  // px — compact bar track height
-const MIN_BAR_PX   = 4;    // px — minimum visible height for nonzero counts
-
-// Pre-computed stable style objects
-const BAR_TRACK_STYLE: React.CSSProperties = { height: `${CHART_HEIGHT}px` };
-const BAR_ROW_STYLE: React.CSSProperties   = {
-  gap: `${BAR_GAP}px`,
-  height: `${CHART_HEIGHT + 36}px`,  // extra space for label below
+// Standard GitHub-like colors for common languages
+const LANG_COLORS: Record<string, string> = {
+  "TypeScript": "#3178c6",
+  "JavaScript": "#f1e05a",
+  "Python": "#3572A5",
+  "Go": "#00ADD8",
+  "Rust": "#dea584",
+  "Java": "#b07219",
+  "C++": "#f34b7d",
+  "C": "#555555",
+  "C#": "#178600",
+  "PHP": "#4F5D95",
+  "Ruby": "#701516",
+  "HTML": "#e34c26",
+  "CSS": "#563d7c",
+  "Shell": "#89e051",
+  "Vue": "#41b883",
+  "Svelte": "#ff3e00",
+  "Dockerfile": "#384d54",
+  "Docker": "#384d54",
+  "YAML": "#cb171e",
+  "Kubernetes YAML": "#326ce5",
+  "Helm": "#0f1689",
+  "Terraform/HCL": "#5c4ee5",
+  "JSON": "#292929",
+  "Other": "#858585"
 };
 
+const getLangColor = (name: string) => LANG_COLORS[name] || "#858585";
+
 type TooltipState = {
-  name: string;
+  label: string;
   count: number;
   percent: number;
-  // viewport-relative coords from MouseEvent — escapes all overflow/clip ancestors
   clientX: number;
   clientY: number;
 } | null;
 
-export function LanguageDistributionChart({ languages }: Props) {
+export const LanguageDistributionChart = React.memo(function LanguageDistributionChart({ languages }: Props) {
   const [tooltip, setTooltip] = useState<TooltipState>(null);
 
-  // Clear tooltip when pointer exits the browser window entirely
   useEffect(() => {
     const clear = () => setTooltip(null);
     document.addEventListener("mouseleave", clear);
     return () => document.removeEventListener("mouseleave", clear);
   }, []);
 
-  // ── Loading skeleton ────────────────────────────────────────────────────────
   if (languages === undefined) {
     return (
       <div className="surface-flat rounded-[4px] p-5">
         <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary mb-4">
           Language Distribution
         </p>
-        <Skeleton className="h-[160px] w-full rounded-[4px]" />
+        <Skeleton className="h-3 w-full rounded-full mb-4" />
+        <div className="flex gap-4">
+          <Skeleton className="h-2 w-16" />
+          <Skeleton className="h-2 w-16" />
+          <Skeleton className="h-2 w-16" />
+        </div>
       </div>
     );
   }
 
-  // ── Empty state ────────────────────────────────────────────────────────────
   if (!languages || languages.length === 0) {
     return (
       <div className="surface-flat rounded-[4px] p-5">
@@ -72,64 +83,61 @@ export function LanguageDistributionChart({ languages }: Props) {
     );
   }
 
-  const maxCount = Math.max(...languages.map((l) => l.count));
-  if (maxCount <= 0) return null;
+  // Calculate total safely
+  const totalCount = languages.reduce((sum, l) => sum + (l.count || 0), 0);
 
-  // Total raw count for percentage calculation (includes "Other" bucket)
-  const totalCount = languages.reduce((sum, l) => sum + l.count, 0);
-
-  // Use scaledCount (sqrt-scaled by backend) for bar heights when available
-  const maxScaled = Math.max(...languages.map((l) => l.scaledCount ?? l.count));
-  if (maxScaled <= 0) return null;
-
-  // Total chart width — centers the bar group inside the card
-  const totalWidth = languages.length * BAR_WIDTH + (languages.length - 1) * BAR_GAP;
+  // Process languages: top 5, rest into Other
+  const sorted = [...languages].sort((a, b) => (b.count || 0) - (a.count || 0));
+  const topLangs = sorted.slice(0, 5);
+  const remaining = sorted.slice(5);
+  
+  const displayLangs = [...topLangs];
+  if (remaining.length > 0) {
+    const otherCount = remaining.reduce((sum, l) => sum + (l.count || 0), 0);
+    const existingOther = displayLangs.find(l => l.name === "Other");
+    if (existingOther) {
+      existingOther.count += otherCount;
+    } else {
+      displayLangs.push({ name: "Other", count: otherCount });
+    }
+  }
 
   return (
-    <div className="surface-flat rounded-[4px] p-5">
-      {/* Section label */}
-      <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary mb-5">
+    <div className="surface-flat rounded-[4px] p-5 relative">
+      <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary mb-4">
         Language Distribution
       </p>
 
-      {/* ── Floating tooltip — position:fixed escapes overflow-x-auto clipping ── *
-       *  Root cause of previous invisibility: the old tooltip used position:absolute
-       *  inside an overflow-x-auto wrapper. Per CSS spec, when overflow-x is non-
-       *  visible, overflow-y is forced to auto, clipping the absolutely-positioned
-       *  tooltip that extended above the container bounds. position:fixed renders
-       *  into the viewport stacking context, bypassing all ancestor clips. */}
+      {/* Tooltip */}
       {tooltip && (
         <div
           className="pointer-events-none"
           style={{
             position: "fixed",
             left: tooltip.clientX,
-            top: tooltip.clientY - 68,   // sit above the cursor
+            top: tooltip.clientY - 48,
             transform: "translateX(-50%)",
             zIndex: 9999,
           }}
         >
-          {/* Tooltip card — dark bg, subtle border, compact */}
           <div
-            className="rounded-[4px] px-3 py-2 whitespace-nowrap"
+            className="rounded-[4px] px-3 py-1.5 whitespace-nowrap"
             style={{
               background: "#18181B",
               border: "1px solid #2C2C2F",
               boxShadow: "0 4px 16px rgba(0,0,0,0.55)",
             }}
           >
-            <p className="text-[11px] font-semibold text-foreground leading-tight mb-0.5">
-              {tooltip.name}
-            </p>
-            <p className="text-[10px] text-muted tabular-nums leading-tight">
-              <span className="text-secondary font-medium">
-                {tooltip.count.toLocaleString()}
+            <p className="text-[11px] font-semibold text-foreground leading-tight">
+              {tooltip.label}
+              <span className="mx-1.5 opacity-40">·</span>
+              <span className="text-secondary">{tooltip.count.toLocaleString()}</span> files
+              <span className="mx-1.5 opacity-40">·</span>
+              <span className="text-muted">
+                {tooltip.percent > 0 && tooltip.percent < 1 ? "< 1%" : `${tooltip.percent.toFixed(1)}%`}
               </span>
-              <span className="mx-1 opacity-40">·</span>
-              <span>{tooltip.percent.toFixed(1)}%</span>
             </p>
           </div>
-          {/* Down-pointing caret */}
           <div className="flex justify-center mt-[-1px]">
             <div
               className="w-0 h-0"
@@ -143,80 +151,69 @@ export function LanguageDistributionChart({ languages }: Props) {
         </div>
       )}
 
-      {/* Chart wrapper — scrolls on narrow screens */}
-      <div className="w-full overflow-x-auto">
-        <div className="flex justify-center">
-          <div className="relative" style={{ width: `${totalWidth}px` }}>
+      {/* Horizontal Bar Container */}
+      <div className="flex w-full h-3 rounded-sm overflow-hidden mb-4 bg-white/5 shadow-inner">
+        {displayLangs.map((lang, index) => {
+          // If total is <= 0, we fallback to raw counts or equal distribution
+          let rawPercent = 0;
+          if (totalCount > 0) {
+             rawPercent = (lang.count / totalCount) * 100;
+          } else {
+             // fallback for empty repos/metadata-only repos
+             rawPercent = (100 / displayLangs.length);
+          }
+          
+          // Ensure min 2% width if data exists, avoiding 0 or NaN widths
+          const safeWidth = isNaN(rawPercent) || rawPercent <= 0 ? 0 : Math.max(rawPercent, 2);
+          
+          let tooltipLabel = lang.name;
+          if (lang.name === "Other" && remaining.length > 0) {
+            tooltipLabel = "Other (additional languages grouped into Other)";
+          }
 
-            {/* ── Bar + label columns ─────────────────────────────────────── */}
-            <div className="flex items-end" style={BAR_ROW_STYLE}>
-              {languages.map((lang) => {
-                const scaledVal = lang.scaledCount ?? lang.count;
-                const ratio     = scaledVal / maxScaled;
-                const barPx     = lang.count > 0
-                  ? Math.max(Math.round(ratio * CHART_HEIGHT), MIN_BAR_PX)
-                  : 0;
-                const percent   = totalCount > 0 ? (lang.count / totalCount) * 100 : 0;
-                const isHovered = tooltip?.name === lang.name;
+          return (
+            <div
+              key={lang.name}
+              style={{ 
+                width: `${safeWidth}%`,
+                backgroundColor: getLangColor(lang.name) 
+              }}
+              className="h-full hover:brightness-110 transition-all cursor-pointer border-r border-background/20 last:border-r-0"
+              onMouseMove={(e) =>
+                setTooltip({
+                  label: tooltipLabel,
+                  count: lang.count,
+                  percent: rawPercent,
+                  clientX: e.clientX,
+                  clientY: e.clientY,
+                })
+              }
+              onMouseLeave={() => setTooltip(null)}
+            />
+          );
+        })}
+      </div>
 
-                const barStyle: React.CSSProperties = {
-                  height: `${barPx}px`,
-                  backgroundColor: isHovered
-                    ? "rgba(255,255,255,0.60)"
-                    : "rgba(255,255,255,0.18)",
-                  transform: isHovered ? "scaleY(1.04)" : "scaleY(1)",
-                  transformOrigin: "bottom",
-                  transition: "background-color 120ms ease, transform 120ms ease",
-                };
-                const colStyle: React.CSSProperties  = { width: `${BAR_WIDTH}px` };
-                const labelStyle: React.CSSProperties = {
-                  maxWidth: `${BAR_WIDTH + 8}px`,
-                  color: isHovered ? "rgba(255,255,255,0.75)" : undefined,
-                  transition: "color 120ms ease",
-                };
-
-                return (
-                  <div
-                    key={lang.name}
-                    className="flex flex-col items-center cursor-pointer"
-                    style={colStyle}
-                    onMouseMove={(e) =>
-                      setTooltip({
-                        name: lang.name,
-                        count: lang.count,
-                        percent,
-                        clientX: e.clientX,
-                        clientY: e.clientY,
-                      })
-                    }
-                    onMouseLeave={() => setTooltip(null)}
-                  >
-                    {/* Bar track — fixed height, bar anchored to bottom */}
-                    <div className="w-full flex items-end" style={BAR_TRACK_STYLE}>
-                      <div
-                        className="w-full rounded-xl"
-                        style={barStyle}
-                        role="img"
-                        aria-label={`${lang.name}: ${lang.count.toLocaleString()} files (${percent.toFixed(1)}%)`}
-                      />
-                    </div>
-
-                    {/* Language label */}
-                    <span
-                      className="mt-2 text-[9px] font-medium text-muted truncate w-full text-center leading-tight select-none"
-                      style={labelStyle}
-                      title={lang.name}
-                    >
-                      {lang.name}
-                    </span>
-                  </div>
-                );
-              })}
+      {/* Legend */}
+      <div className="flex flex-wrap gap-x-4 gap-y-2 text-[11px]">
+        {displayLangs.map((lang) => {
+          const rawPercent = totalCount > 0 ? (lang.count / totalCount) * 100 : (100 / displayLangs.length);
+          if (isNaN(rawPercent) || rawPercent <= 0) return null;
+          
+          return (
+            <div key={lang.name} className="flex items-center gap-1.5 cursor-default hover:opacity-80 transition-opacity">
+              <span 
+                className="w-2 h-2 rounded-full shadow-inner" 
+                style={{ backgroundColor: getLangColor(lang.name) }} 
+              />
+              <span className="font-medium text-slate-300">{lang.name}</span>
+              <span className="text-muted tabular-nums">
+                {rawPercent > 0 && rawPercent < 1 ? "< 1%" : `${rawPercent.toFixed(1)}%`}
+              </span>
             </div>
-
-          </div>
-        </div>
+          );
+        })}
       </div>
     </div>
   );
-}
+});

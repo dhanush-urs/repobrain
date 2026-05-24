@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text, func
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -24,6 +24,11 @@ class Repository(Base):
     primary_language: Mapped[str | None] = mapped_column(String(100), nullable=True)
     detected_languages: Mapped[str | None] = mapped_column(Text, nullable=True)
     detected_frameworks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    
+    # Advanced Intelligence State
+    framework_state: Mapped[str | None] = mapped_column(Text, nullable=True)
+    architecture_class: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    repo_tier: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     total_files: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_symbols: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -33,6 +38,12 @@ class Repository(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lifetime_retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    watchdog_heal_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    # Telemetry and Execution modes
+    indexing_mode: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    analysis_metrics: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

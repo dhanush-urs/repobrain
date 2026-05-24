@@ -1,9 +1,10 @@
-import { getKnowledgeGraph, getRepository, getExecutionFlow } from "@/lib/api";
-import { GraphClient } from "@/components/repo/GraphClient";
+import { Suspense } from "react";
+import { getKnowledgeGraph, getRepository } from "@/lib/api";
+import { GraphClientShell } from "@/components/repo/GraphClientShell";
 import { RepoStatusBadge } from "@/components/repo/RepoStatusBadge";
 import { SystemSignals } from "@/components/repo/SystemSignals";
 import type { SystemSignal } from "@/components/repo/SystemSignals";
-import { GitBranch } from "lucide-react";
+import { GitBranch, Loader2 } from "lucide-react";
 
 type Props = {
   params: Promise<{ repoId: string }>;
@@ -14,14 +15,44 @@ export const dynamic = "force-dynamic";
 export default async function RepoGraphPage({ params }: Props) {
   const { repoId } = await params;
 
+  return (
+    <Suspense fallback={<GraphSkeleton />}>
+      <GraphDataLoader repoId={repoId} />
+    </Suspense>
+  );
+}
+
+function GraphSkeleton() {
+  return (
+    <div className="flex flex-col items-center justify-center h-full min-h-[420px] gap-5 py-24 text-center select-none">
+      <div className="relative">
+        <div className="h-14 w-14 rounded-[4px] bg-white/[0.03] border border-border flex items-center justify-center">
+          <GitBranch size={22} className="text-muted/40" />
+        </div>
+        <span className="absolute -top-1 -right-1 flex h-3 w-3">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-50" />
+          <span className="relative inline-flex rounded-full h-3 w-3 bg-indigo-400" />
+        </span>
+      </div>
+      <div className="space-y-2 max-w-xs">
+        <p className="text-section font-semibold text-foreground flex items-center justify-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin text-muted" />
+          Loading knowledge graph…
+        </p>
+        <p className="text-body text-muted leading-relaxed">
+          Retrieving repository graph topology...
+        </p>
+      </div>
+    </div>
+  );
+}
+
+async function GraphDataLoader({ repoId }: { repoId: string }) {
   const repo = await getRepository(repoId).catch(() => null);
   const status = (repo?.status ?? "unknown").toLowerCase();
 
   // Always attempt to fetch graph data — graceful null when unavailable
   const graphData = await getKnowledgeGraph(repoId, { view: "clusters", max_nodes: 100 }).catch(() => null);
-
-  let flowData: any = null;
-  try { flowData = await getExecutionFlow(repoId, { mode: "primary", depth: 3 }); } catch { /* graceful */ }
 
   // No graph data yet — inline progressive state, never redirect
   if (!graphData) {
@@ -75,13 +106,9 @@ export default async function RepoGraphPage({ params }: Props) {
   const isSparse = graphData?.graph_stats?.sparse ?? (totalResolved < 5);
   const nodeCount = Array.isArray(graphData?.nodes) ? graphData.nodes.length : 0;
   const edgeCount = Array.isArray(graphData?.edges) ? graphData.edges.length : 0;
-  const selectedEntrypoint = flowData?.selected_entrypoint ?? null;
-  const flowNodes = flowData?.paths?.[0]?.nodes ?? [];
 
   const signals: SystemSignal[] = [
     { label: "Graph coverage", value: isSparse ? "Sparse" : `${nodeCount} nodes`, tone: isSparse ? "warning" : "success" },
-    ...(selectedEntrypoint ? [{ label: "Entrypoint", value: selectedEntrypoint.split("/").pop() ?? selectedEntrypoint, tone: "normal" as const, href: `/repos/${repoId}/flows?source=graph` }] : []),
-    ...(flowNodes.length > 0 ? [{ label: "Flow depth", value: `${flowNodes.length} nodes`, tone: "normal" as const, href: `/repos/${repoId}/flows?source=graph` }] : []),
     { label: "Edges", value: String(edgeCount), tone: edgeCount > 0 ? "muted" as const : "warning" as const },
   ];
 
@@ -93,7 +120,7 @@ export default async function RepoGraphPage({ params }: Props) {
       <div className="px-4 pt-4 pb-2">
         <SystemSignals signals={signals} hint={hint} hintHref={hintHref} />
       </div>
-      <GraphClient repoId={repoId} initialData={safeGraphData} />
+      <GraphClientShell repoId={repoId} initialData={safeGraphData} />
     </div>
   );
 }
