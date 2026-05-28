@@ -140,7 +140,53 @@ export function FileFilters({ repoId, files }: Props) {
   }), [files, intel, intelByPath]);
 
   const filtered = useMemo(() => {
+    // Pre-filter: remove cache, build artifacts, lock files, and generated files
+    // Keep important dotfiles (.gitignore, .env.example, etc.)
+    const JUNK_PATTERNS = [
+      /\/__pycache__\//,
+      /\.pyc$/,
+      /\.pyo$/,
+      /\/\.pytest_cache\//,
+      /\/node_modules\//,
+      /\/dist\//,
+      /\/build\//,
+      /\/\.next\//,
+      /\/\.cache\//,
+      /\/coverage\//,
+      /\/\.mypy_cache\//,
+      /\/\.ruff_cache\//,
+      /\/\.tox\//,
+      /\/venv\//,
+      /\/\.venv\//,
+      /\/env\//,
+      /\/\.env\//,
+      /\/htmlcov\//,
+      /\/\.eggs\//,
+      /\/.*\.egg-info\//,
+      /package-lock\.json$/,
+      /pnpm-lock\.yaml$/,
+      /yarn\.lock$/,
+      /poetry\.lock$/,
+      /Pipfile\.lock$/,
+      /Cargo\.lock$/,
+      /composer\.lock$/,
+      /Gemfile\.lock$/,
+    ];
+
+    const ALWAYS_KEEP = [".gitignore", ".gitattributes", ".editorconfig", ".env.example", ".nvmrc", "Makefile", "Dockerfile"];
+
     let result = filesEnriched.filter((file) => {
+      const p = file.path || "";
+      // Always keep important dotfiles and config files regardless of other rules
+      if (ALWAYS_KEEP.some(k => p.endsWith(k) || p.endsWith("/" + k))) return true;
+      // Exclude junk patterns
+      if (JUNK_PATTERNS.some(rx => rx.test(p))) return false;
+      // Also exclude files the backend flagged as generated or vendor
+      if (file.is_generated || file.is_vendor) return false;
+      return true;
+    });
+
+    result = result.filter((file) => {
       let matchesQuery = true;
       const q = query.trim().toLowerCase();
       

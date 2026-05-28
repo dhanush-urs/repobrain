@@ -14,7 +14,7 @@ from app.db.models.repo_job import RepoJob
 from app.db.models.repository import Repository
 from app.schemas.repository import RepoCreateRequest, RepoListResponse, RepoResponse, _STAGE_LABELS
 from app.services.job_service import JobService
-from app.services.repository_service import RepositoryService
+from app.services.repository_service import RepositoryService, RepositoryExistsError
 from app.db.session import SessionLocal
 
 logger = logging.getLogger(__name__)
@@ -99,6 +99,16 @@ def create_repo(payload: RepoCreateRequest, background_tasks: BackgroundTasks, d
 
     try:
         repo = repository_service.create_repository(payload)
+    except RepositoryExistsError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "status": "exists",
+                "repository_id": e.repo.id,
+                "full_name": getattr(e.repo, "full_name", None) or f"{getattr(e.repo, 'owner', '')}/{getattr(e.repo, 'name', '')}",
+                "message": "Repository already indexed"
+            }
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except (OperationalError, ProgrammingError) as e:
@@ -130,6 +140,68 @@ def create_repo(payload: RepoCreateRequest, background_tasks: BackgroundTasks, d
 
     return repo
 
+
+@router.get("/{repo_id}/pipeline", include_in_schema=True)
+def get_repo_pipeline_state(repo_id: str, db: Session = Depends(get_db)):
+    """
+    Returns the deterministic state of the repository's ingestion pipeline.
+    """
+    from app.services.pipeline_orchestrator import PipelineOrchestrator
+    
+    state = PipelineOrchestrator(db).get_pipeline_state(repo_id)
+    if not state:
+        raise HTTPException(status_code=404, detail="Pipeline run not found for repository")
+        
+    return state
+
+@router.get("/{repo_id}/pipeline-debug", include_in_schema=False)
+def get_repo_pipeline_debug(repo_id: str, db: Session = Depends(get_db)):
+    """
+    Returns granular pipeline state by querying the DB counts directly,
+    independently of Celery state or Repository cached columns.
+    """
+    from sqlalchemy import select, func
+    from app.db.models.file import File
+    from app.db.models.symbol import Symbol
+    from app.db.models.dependency_edge import DependencyEdge
+    from app.services.pipeline_orchestrator import PipelineOrchestrator
+
+    file_count = db.execute(select(func.count(File.id)).where(File.repository_id == repo_id)).scalar() or 0
+    symbol_count = db.execute(select(func.count(Symbol.id)).where(Symbol.repository_id == repo_id)).scalar() or 0
+    edge_count = db.execute(select(func.count(DependencyEdge.id)).where(DependencyEdge.repository_id == repo_id)).scalar() or 0
+
+    # Files actually sent through AST parsing (parse_status = "parsed")
+    parsed_count = db.execute(
+        select(func.count(File.id)).where(File.repository_id == repo_id, File.parse_status == "parsed")
+    ).scalar() or 0
+
+    # Files eligible for parsing but not yet parsed
+    content_extracted_count = db.execute(
+        select(func.count(File.id)).where(File.repository_id == repo_id, File.parse_status == "content_extracted")
+    ).scalar() or 0
+
+    # Embedding chunks (may be None if EmbeddingChunk model/table not yet created)
+    chunk_count = 0
+    try:
+        from app.db.models.embedding_chunk import EmbeddingChunk
+        chunk_count = db.execute(select(func.count(EmbeddingChunk.id)).where(EmbeddingChunk.repository_id == repo_id)).scalar() or 0
+    except Exception:
+        pass
+
+    run = PipelineOrchestrator(db).get_pipeline_state(repo_id)
+
+    return {
+        "repository_id": repo_id,
+        "database_counts": {
+            "files_persisted": file_count,
+            "files_ast_parsed": parsed_count,
+            "files_pending_parse": content_extracted_count,
+            "symbols_persisted": symbol_count,
+            "dependency_edges_persisted": edge_count,
+            "embedding_chunks": chunk_count,
+        },
+        "pipeline_state": run
+    }
 
 @router.get("/debug", include_in_schema=False)
 def debug_repo_state(db: Session = Depends(get_db)):
@@ -346,6 +418,31 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
             db.commit()
         except Exception:
             db.rollback()
+
+    # ── Zombie-heal: auto-promote stuck non-terminal repos ────────────────────
+    # A repo is a zombie if it has been stuck in a non-terminal state for 30+
+    # minutes AND already has files in the DB (pipeline completed but never
+    # finalized status). Promote to "ready" so the frontend stops showing SCANNING.
+    _NON_TERMINAL_STUCK = {"indexing", "scanning", "parsing", "cloning", "running", "retrying"}
+    if repo.status in _NON_TERMINAL_STUCK and live_total > 0:
+        from datetime import datetime, timezone
+        _updated = getattr(repo, "updated_at", None)
+        _age_minutes = (
+            (datetime.now(timezone.utc) - _updated.replace(tzinfo=timezone.utc)).total_seconds() / 60
+            if _updated else 999
+        )
+        if _age_minutes > 30:
+            _old_status = repo.status
+            try:
+                repo.status = "ready"
+                db.commit()
+                is_ready = True
+                logger.info(
+                    "[zombie-heal] repo=%s promoted %s→ready (files=%d, age=%.0fm)",
+                    repo_id, _old_status, live_total, _age_minutes,
+                )
+            except Exception:
+                db.rollback()
 
     full_name = getattr(repo, "full_name", "") or ""
     owner = full_name.split("/")[0] if "/" in full_name else "unknown"

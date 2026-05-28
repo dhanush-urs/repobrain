@@ -36,7 +36,7 @@ def generate_guided_demo(repo_id: str, db: Session = Depends(get_db)):
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
 
-    if repo.status not in ("ready", "indexed", "parsed", "embedding", "connected"):
+    if repo.status not in ("ready", "indexed", "parsed", "embedding", "embedded", "connected"):
         raise HTTPException(
             status_code=422,
             detail=f"Repository is not ready for analysis (status={repo.status}). Index it first.",

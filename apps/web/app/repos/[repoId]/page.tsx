@@ -69,11 +69,19 @@ export default async function RepoOverviewPage({ params }: Props) {
       initialInsights = {
         totalFiles: typeof raw.totalFiles === "number" ? raw.totalFiles : 0,
         primaryFramework: typeof raw.primaryFramework === "string" ? raw.primaryFramework : null,
+        architectureMode: typeof raw.architectureMode === "string" ? raw.architectureMode : null,
         languages: Array.isArray(raw.languages) ? raw.languages : [],
         stack:
           raw.stack && typeof raw.stack === "object" && !Array.isArray(raw.stack)
             ? raw.stack
             : {},
+        // Pass through analysis state so OverviewContent doesn't flash skeletons on re-navigation
+        analysisState: typeof raw.analysisState === "string" ? raw.analysisState : null,
+        analysisComplete: typeof raw.analysisComplete === "boolean" ? raw.analysisComplete : false,
+        analysisConfidence: typeof raw.analysisConfidence === "string" ? raw.analysisConfidence : null,
+        intelligenceCompleteness: typeof raw.intelligenceCompleteness === "string" ? raw.intelligenceCompleteness : null,
+        repoMode: typeof raw.repoMode === "string" ? raw.repoMode : null,
+        framework_state: raw.framework_state ?? null,
       };
     }
   } catch { /* graceful — client will fetch */ }

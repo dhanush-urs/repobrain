@@ -18,3 +18,4 @@ from app.db.models.risk_metric import RiskMetric
 from app.db.models.symbol import Symbol
 from app.db.models.user import User
 from app.db.models.webhook_event import WebhookEvent
+from app.db.models.repository_pipeline_run import RepositoryPipelineRun

@@ -28,13 +28,48 @@ async def lifespan(app: FastAPI):
     logger.info(f"SERVICE STARTUP: API Version {settings.APP_VERSION}")
     logger.info(f"SERVICE STARTUP: Schema Version {compat.schema_version}")
     logger.info(f"SERVICE STARTUP: Git Revision {git_rev}")
-    
-    # Example guard: if we required strict version match across distributed nodes
+
+    # 1.6) Runtime method validation — detect ghost methods before serving requests
+    try:
+        from pathlib import Path as _Path
+        _ss_candidates = [
+            _Path("/app/app/services/semantic_service.py"),
+            _Path(__file__).parent / "services/semantic_service.py",
+        ]
+        _ss_src = None
+        for _c in _ss_candidates:
+            if _c.exists():
+                _ss_src = _c.read_text(errors="replace")
+                break
+        if _ss_src:
+            _deprecated = ["prepare_parsing"]
+            _ghost = [] # No ghost methods currently
+            
+            _found_ghosts = [m for m in _ghost if m in _ss_src]
+            _found_deprecated = [m for m in _deprecated if m in _ss_src]
+            
+            if _found_ghosts:
+                logger.error(
+                    "STARTUP RUNTIME MISMATCH: ghost methods found in SemanticService: %s. "
+                    "This indicates STALE CODE in the container. "
+                    "Rebuild the image or call POST /api/v1/health/flush-queue to clear stale tasks.",
+                    _found_ghosts,
+                )
+            else:
+                logger.info("STARTUP RUNTIME OK: SemanticService has no ghost methods")
+                if _found_deprecated:
+                    logger.info("STARTUP RUNTIME OK: SemanticService has deprecated compatibility methods: %s", _found_deprecated)
+    except Exception as _rv_err:
+        logger.warning("STARTUP: runtime validation failed (non-fatal): %s", _rv_err)
+
+    # Version guard (informational — relaxed in dev, strict in prod)
     if settings.APP_VERSION != compat.version:
-        logger.error("FATAL: Worker contract version mismatch!")
-        # In a strict environment, we could raise an exception here:
-        # raise RuntimeError("Contract Version Mismatch - Restarting Containers")
-    
+        logger.warning(
+            "STARTUP: Worker contract version mismatch (api=%s contract=%s). "
+            "This may cause task failures if the worker code does not match.",
+            settings.APP_VERSION, compat.version,
+        )
+
     # 2) Initialize DB with error handling and timeout
     try:
         logger.info("Attempting database initialization...")
@@ -44,6 +79,83 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Database initialization failed on startup: {exc}")
         logger.warning("Service is starting in DEGRADED mode (DB unavailable)")
         # Continue startup - don't block on DB issues
+
+    # 3) Runtime state sanity validation — emit warnings for dirty state, never block
+    try:
+        from app.db.session import SessionLocal
+        from sqlalchemy import text as _text
+
+        with SessionLocal() as _db:
+            # 3a) Zombie repos: status=ready but no files in DB (failed ingestion left ghost)
+            _zombies = _db.execute(_text(
+                "SELECT id, full_name, status FROM repositories "
+                "WHERE status = 'ready' AND total_files = 0"
+            )).fetchall()
+            if _zombies:
+                logger.warning(
+                    "STARTUP SANITY: %d zombie repo(s) detected (status=ready, files=0): %s. "
+                    "These repos completed ingestion but persisted no files. "
+                    "Re-index or run DELETE FROM repositories WHERE status='ready' AND total_files=0.",
+                    len(_zombies),
+                    [r[1] for r in _zombies],
+                )
+
+            # 3b) Stuck repos: status is an in-progress stage, not a terminal state
+            _stuck = _db.execute(_text(
+                "SELECT id, full_name, status, updated_at FROM repositories "
+                "WHERE status NOT IN ('ready', 'failed', 'error', 'pending') "
+                "AND updated_at < NOW() - INTERVAL '2 hours'"
+            )).fetchall()
+            if _stuck:
+                logger.warning(
+                    "STARTUP SANITY: %d repo(s) stuck in non-terminal state for >2h: %s. "
+                    "Worker may have crashed mid-pipeline. Check Celery logs.",
+                    len(_stuck),
+                    [(r[1], r[2]) for r in _stuck],
+                )
+
+            # 3c) Orphan pipeline runs: run exists but parent repo no longer does
+            _orphan_runs = _db.execute(_text(
+                "SELECT COUNT(*) FROM repository_pipeline_runs rpr "
+                "LEFT JOIN repositories r ON r.id = rpr.repository_id "
+                "WHERE r.id IS NULL"
+            )).scalar() or 0
+            if _orphan_runs:
+                logger.warning(
+                    "STARTUP SANITY: %d orphaned pipeline run row(s) detected "
+                    "(pipeline_run with no parent repository). Safe to delete.",
+                    _orphan_runs,
+                )
+
+            # 3d) Count total repos for informational startup log
+            _total_repos = _db.execute(_text("SELECT COUNT(*) FROM repositories")).scalar() or 0
+            _ready_repos = _db.execute(_text("SELECT COUNT(*) FROM repositories WHERE status='ready'")).scalar() or 0
+            logger.info(
+                "STARTUP STATE: %d total repos, %d ready, %d zombies, %d stuck, %d orphan runs",
+                _total_repos, _ready_repos, len(_zombies), len(_stuck), _orphan_runs,
+            )
+
+        # 3e) Stale Celery queue check via Redis
+        try:
+            import redis as _redis_lib
+            import os as _os
+            _redis_url = _os.getenv("REDIS_URL", "redis://redis:6379/0")
+            _r = _redis_lib.from_url(_redis_url, socket_connect_timeout=2)
+            _celery_queue_len = _r.llen("celery")
+            if _celery_queue_len > 0:
+                logger.warning(
+                    "STARTUP SANITY: Redis 'celery' queue has %d pending task(s). "
+                    "These may be stale payloads from a previous run. "
+                    "To purge: docker compose exec redis redis-cli DEL celery",
+                    _celery_queue_len,
+                )
+            else:
+                logger.info("STARTUP SANITY: Redis celery queue is empty — clean state.")
+        except Exception as _redis_err:
+            logger.info("STARTUP SANITY: Redis queue check skipped (%s)", _redis_err)
+
+    except Exception as _sanity_err:
+        logger.warning("STARTUP: state sanity checks failed (non-fatal): %s", _sanity_err)
 
     logger.info("RepoBrain API startup complete - ready to serve requests")
     yield

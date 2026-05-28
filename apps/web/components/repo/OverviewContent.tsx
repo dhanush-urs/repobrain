@@ -8,6 +8,9 @@ import { LanguageDistributionChart } from "@/components/repo/LanguageDistributio
 import { StackDetectionSection } from "@/components/repo/StackDetectionSection";
 import { RepoRecoveryPanel } from "@/components/repo/RepoRecoveryPanel";
 import { RepoStatusBadge } from "@/components/repo/RepoStatusBadge";
+import { RepoObservabilityDashboard } from "@/components/repo/RepoObservabilityDashboard";
+import { PipelineTimeline } from "@/components/repo/PipelineTimeline";
+import { ContributionHistoryChart } from "@/components/repo/ContributionHistoryChart";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import type { Repository, OverviewInsights } from "@/lib/types";
 function deepFreeze<T extends object>(obj: T): T {
@@ -22,7 +25,7 @@ function deepFreeze<T extends object>(obj: T): T {
 
 
 const POLL_INTERVAL_MS = 4_000;
-const TERMINAL_STATUSES = new Set(["ready", "failed", "error"]);
+const TERMINAL_STATUSES = new Set(["ready", "failed", "error", "embedded"]);
 // "retrying" is not terminal (auto-retry in progress) but warrants a slower
 // poll cadence — the healer backoff is 10–90s, so 15s poll is sufficient.
 const SLOW_POLL_STATUSES = new Set(["retrying"]);
@@ -224,7 +227,14 @@ export function OverviewContent({
   // Use the monotonic analysisState directly
   const isAnalysisReady = insights?.analysisState === "READY";
   const architectureReady = isAnalysisReady && insights?.analysisComplete === true;
-  const showSkeletons = !architectureReady;
+  // Show data whenever we actually have it — don't gate on READY for language/stack
+  const hasLanguageData = (insights?.languages?.length ?? 0) > 0;
+  const hasStackData = Object.keys(insights?.stack ?? {}).length > 0;
+  const showSkeletons = !architectureReady && !hasLanguageData && !hasStackData;
+  // For language chart specifically — show if data exists regardless of READY state
+  const showLanguageSkeleton = !hasLanguageData;
+  // For stack specifically — show if data exists regardless of READY state
+  const showStackSkeleton = !hasStackData;
 
   return (
     <>
@@ -260,6 +270,8 @@ export function OverviewContent({
         <RepoStatusBadge status={currentStatus} />
       </div>
 
+      <PipelineTimeline repoId={repoId} />
+
       {initialSignals.length > 0 && (
         <SystemSignals
           signals={initialSignals}
@@ -282,15 +294,29 @@ export function OverviewContent({
 
       <section>
         <ErrorBoundary fallbackMessage="Language chart failed to render.">
-          <LanguageDistributionChart languages={showSkeletons ? undefined : (insights?.languages ?? [])} />
+          <LanguageDistributionChart languages={showLanguageSkeleton ? undefined : (insights?.languages ?? [])} />
+        </ErrorBoundary>
+      </section>
+
+      <section>
+        <ErrorBoundary fallbackMessage="Observability dashboard failed to render.">
+          <RepoObservabilityDashboard repo={repo} />
         </ErrorBoundary>
       </section>
 
       <section>
         <ErrorBoundary fallbackMessage="Stack detection failed to render.">
-          <StackDetectionSection stack={showSkeletons ? undefined : (insights?.stack ?? {})} analysisConfidence={insights?.analysisConfidence} framework_state={insights?.framework_state} />
+          <StackDetectionSection stack={showStackSkeleton ? undefined : (insights?.stack ?? {})} analysisConfidence={insights?.analysisConfidence} framework_state={insights?.framework_state} />
         </ErrorBoundary>
       </section>
+
+      {repo.repo_url && (
+        <section>
+          <ErrorBoundary fallbackMessage="Contribution history failed to render.">
+            <ContributionHistoryChart repoUrl={repo.repo_url} />
+          </ErrorBoundary>
+        </section>
+      )}
     </>
   );
 }

@@ -569,8 +569,16 @@ export function GraphClient({ repoId, initialData }: Props) {
       target: normalizeId(e.target),
     }));
 
-    // Step 2: Recalculate inbound/outbound counts based on normalized graph
-    const finalNodes = normalizedNodes.map((n: any) => ({
+    // Step 2: Deduplicate nodes by normalized id (backend can return dups)
+    const seenNodeIds = new Set<string>();
+    const dedupedNodes = normalizedNodes.filter((n: any) => {
+      if (seenNodeIds.has(n.id)) return false;
+      seenNodeIds.add(n.id);
+      return true;
+    });
+
+    // Step 3: Recalculate inbound/outbound counts based on normalized graph
+    const finalNodes = dedupedNodes.map((n: any) => ({
       ...n,
       inbound_count: normalizedEdges.filter((e: any) => e.target === n.id).length,
       outbound_count: normalizedEdges.filter((e: any) => e.source === n.id).length,

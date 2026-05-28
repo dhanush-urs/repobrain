@@ -152,45 +152,30 @@ def iter_repo_files(repo_root: Path):
     - Hidden directories (starting with '.') are walked unless explicitly in
       IGNORED_DIRS (e.g. '.git', '.venv').
     """
-    seen_real_paths: set[Path] = set()
+    import os
+    seen_real_paths = set()
 
-    for path in repo_root.rglob("*"):
-        # Skip directories — rglob yields them too
-        if path.is_dir():
-            continue
+    for root, dirs, files in os.walk(repo_root):
+        # PRUNE ignored directories in-place so os.walk doesn't traverse them
+        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
 
-        # Skip if it's not a regular file (could be socket, device, etc.)
-        # Note: is_file() returns True for symlinks to files, which is correct.
-        if not path.is_file():
-            continue
+        root_path = Path(root)
+        for file_name in files:
+            path = root_path / file_name
 
-        # Detect and skip symlink cycles (not the symlink itself — it may
-        # point to a valid source file we want to include).
-        if path.is_symlink():
-            try:
-                real = path.resolve(strict=False)
-                if real in seen_real_paths:
-                    continue
-                seen_real_paths.add(real)
-            except Exception:
-                # If we can't resolve the symlink, skip it
+            if not path.is_file():
                 continue
 
-        # Compute relative path parts and check for ignored directories.
-        # CRITICAL: use path.relative_to(repo_root).parts, NOT path.parts,
-        # so the clone root's own path segments don't trigger false exclusions.
-        try:
-            rel_parts = path.relative_to(repo_root).parts
-        except ValueError:
-            # Path is somehow outside repo_root — skip it
-            continue
+            if path.is_symlink():
+                try:
+                    real = path.resolve(strict=False)
+                    if real in seen_real_paths:
+                        continue
+                    seen_real_paths.add(real)
+                except Exception:
+                    continue
 
-        # Skip if any ancestor directory name is in IGNORED_DIRS
-        # rel_parts[-1] is the filename itself, so iterate rel_parts[:-1]
-        if any(part in IGNORED_DIRS for part in rel_parts[:-1]):
-            continue
-
-        yield path
+            yield path
 
 
 # ---------------------------------------------------------------------------

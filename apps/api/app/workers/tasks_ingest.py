@@ -1,48 +1,40 @@
 """
-tasks_ingest.py — Full indexing pipeline with self-healing and structured instrumentation.
+tasks_ingest.py — Isolated stage pipeline for deterministic indexing.
 
-Pipeline stages (each wrapped in try/except, never crashes the worker):
-  1. CLONE        — git clone / fetch + validation
-  2. CLASSIFY     — language + framework detection (committed immediately)
-  3. INGEST       — file inventory (content extraction, committed incrementally)
-  4. PARSE        — AST symbols + dependency edges
-  5. EMBED        — vector embeddings
+Refactored from monolithic index_repository into a Celery Chain:
+  1. [CLONE] + [SCAN]   — git clone / fetch + language detection
+  2. [DISCOVERY]+[AST]  — batched AST extraction
+  3. [SEMANTIC]         — LLM enrichment
+  4. [GRAPH]            — dependency + intelligence graph
+  5. [FINALIZE]         — embeddings dispatch and DB status
 
-On any stage failure:
-  - Failure is classified (auth / not_found / timeout / parser_error / etc.)
-  - IndexingHealer decides: retry, block, or accept partial success
-  - Retry uses exponential backoff via Celery countdown
-  - Partial success (files exist) always preferred over hard failure
-
-Every log line includes: repo_id, current status, elapsed_ms.
+Hardened with:
+  - RepositoryPipelineRun persistence
+  - PostgreSQL advisory locking
+  - Idempotent checkpoints
+  - Resumable orchestrator
 """
 
 import logging
 import time
 import traceback
+from pathlib import Path
+import os
 from billiard.exceptions import SoftTimeLimitExceeded
+from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy import delete
 
 from app.db.models.repo_job import RepoJob
 from app.db.models.repository import Repository
 from app.db.session import WorkerSessionLocal
 from app.services.ingestion_service import IngestionService
+from app.services.pipeline_orchestrator import PipelineOrchestrator
 from app.utils.time import utc_now
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
-
-class PipelineIntegrityError(Exception):
-    """Raised when data mysteriously disappears between pipeline stages."""
-    pass
-
-
-# ---------------------------------------------------------------------------
-# Structured log helper
-# ---------------------------------------------------------------------------
-
 def _log(level: str, repo_id: str, status: str, msg: str, elapsed_ms: float | None = None, **extra) -> None:
-    """Emit a structured log line with mandatory repo_id, status, and elapsed_ms."""
     parts = [f"[ingest] repo={repo_id} status={status}"]
     if elapsed_ms is not None:
         parts.append(f"elapsed_ms={elapsed_ms:.0f}")
@@ -52,19 +44,7 @@ def _log(level: str, repo_id: str, status: str, msg: str, elapsed_ms: float | No
     line = " ".join(parts)
     getattr(logger, level)(line)
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 def _safe_commit(db, label: str = "", repo_id: str = "", status: str = "") -> bool:
-    """Commit without raising — returns True on success, False on failure.
-
-    Callers MUST check the return value when the committed value matters for
-    downstream pipeline correctness.  On False the session has been rolled back
-    and all tracked objects have been expunged; callers should re-fetch any ORM
-    objects they hold before proceeding.
-    """
     try:
         db.commit()
         return True
@@ -76,599 +56,473 @@ def _safe_commit(db, label: str = "", repo_id: str = "", status: str = "") -> bo
             pass
         return False
 
-
-def _update_stage(
-    db,
-    job: RepoJob,
-    repository: Repository,
-    status: str,
-    message: str,
-    repo_id: str = "",
-    elapsed_ms: float | None = None,
-) -> None:
-    """Update both job message and repo status atomically, then log."""
-    try:
-        if job:
-            job.message = message
-        if repository:
-            repository.status = status
-        _safe_commit(db, f"stage:{status}", repo_id=repo_id, status=status)
-        _log("info", repo_id or (repository.id if repository else "?"), status,
-             f"STAGE TRANSITION: {message}", elapsed_ms=elapsed_ms)
-    except Exception as e:
-        logger.warning("[ingest] _update_stage failed repo=%s: %s", repo_id, e)
-
-
 # ---------------------------------------------------------------------------
-# Main task
+# Stage 1: Clone and Scan
 # ---------------------------------------------------------------------------
 
-@celery_app.task(name="app.workers.tasks_ingest.index_repository")
-def index_repository(repository_id: str, job_id: str, **kwargs) -> dict:
-    """
-    Full indexing pipeline.  Never raises — all exceptions are caught and
-    routed through IndexingHealer for classification and recovery.
-    """
+@celery_app.task(name="app.workers.tasks_ingest.stage_clone_and_scan", bind=True)
+def stage_clone_and_scan(self, repository_id: str, job_id: str, **kwargs) -> dict:
     t0 = time.monotonic()
-
-    def _elapsed() -> float:
-        return (time.monotonic() - t0) * 1000
-
+    def _elapsed(): return (time.monotonic() - t0) * 1000
     db = WorkerSessionLocal()
-
-    _log("info", repository_id, "starting", "TASK STARTED — pipeline beginning", elapsed_ms=0)
+    orchestrator = PipelineOrchestrator(db)
+    
+    # Concurrency control
+    if not orchestrator.acquire_lock(repository_id):
+        _log("warning", repository_id, "locked", "Failed to acquire lock for clone_and_scan")
+        db.close()
+        # Delay and retry implicitly handled by Celery or fail fast
+        return {"status": "failed", "error": "Concurrent execution blocked by advisory lock"}
 
     try:
         repository = db.get(Repository, repository_id)
         job = db.get(RepoJob, job_id)
-
         if not repository or not job:
-            logger.error("[ingest] repo=%s or job=%s not found", repository_id, job_id)
-            return {"status": "error", "message": "Repository or job not found"}
-
-        if job.status == "cancelled":
-            _log("info", repository_id, "cancelled", f"Job {job_id} was cancelled by a newer run. Exiting.")
-            return {"status": "cancelled", "message": "Superseded"}
-
-        # ── Stale / duplicate job cleanup ────────────────────────────────────
-        # Cancel any sibling index_repository jobs for the same repo that are
-        # still queued OR running.  When the watchdog or a restart fans out N
-        # tasks simultaneously, all N are in "queued" state when they start;
-        # the old guard (status="running") missed all of them.  The first task
-        # to reach this point wins; all others self-cancel immediately.
-        from sqlalchemy import select as _select
-        stale_jobs = list(db.scalars(
-            _select(RepoJob).where(
-                RepoJob.repository_id == repository_id,
-                RepoJob.job_type == "index_repository",
-                RepoJob.status.in_(["running", "queued"]),
-                RepoJob.id != job_id,
-            )
-        ).all())
-        for stale in stale_jobs:
-            stale.status = "cancelled"
-            stale.completed_at = utc_now()
-            stale.message = "Superseded by a newer index_repository run."
-        if stale_jobs:
-            _safe_commit(db, "stale_cleanup", repo_id=repository_id, status=repository.status)
-            _log("info", repository_id, repository.status, f"Cancelled {len(stale_jobs)} stale/queued job(s)")
-
-        # ── Mark job started ─────────────────────────────────────────────────
-        import os
-        if os.environ.get("FORCE_FRESH_ANALYSIS", "false").lower() == "true":
-            _log("info", repository_id, "cleanup", "FORCE_FRESH_ANALYSIS is true. Purging previous state...")
-            try:
-                from app.services.graph_engine import GraphEngine
-                graph = GraphEngine()
-                graph.clear_repository(repository_id)
-            except Exception as e:
-                logger.warning("Failed to purge graph for %s: %s", repository_id, e)
-
-            # DB files are deleted automatically in ingest_file_inventory
-
-        job.status = "running"
-        job.started_at = utc_now()
-        _update_stage(db, job, repository, "indexing",
-                      "Repository ingestion started", repo_id=repository_id, elapsed_ms=_elapsed())
-
-        ingestion_service = IngestionService(db)
-
-        # ════════════════════════════════════════════════════════════════════
-        # STAGE 1: CLONE
-        # ════════════════════════════════════════════════════════════════════
-        local_path = None
-        commit_sha = "unknown"
-        snapshot = None
-        t_clone = time.monotonic()
-
-        _update_stage(db, job, repository, "cloning",
-                      "Stage: CLONE — Cloning repository snapshot",
-                      repo_id=repository_id, elapsed_ms=_elapsed())
-        try:
-            local_path, commit_sha, snapshot = ingestion_service.clone_and_snapshot(repository)
-
-            # Explicit clone validation — a missing directory is an instant failure
-            if not local_path or not local_path.exists():
-                raise ValueError(f"Clone completed but local path does not exist: {local_path}")
-            if not (local_path / ".git").exists():
-                raise ValueError(f"Clone completed but .git directory missing at {local_path}")
-
-            # Count cloned files for diagnostics
-            cloned_files = sum(1 for _ in local_path.rglob("*") if _.is_file()) if local_path.exists() else 0
-            clone_elapsed = (time.monotonic() - t_clone) * 1000
-
-            _log("info", repository_id, "cloning",
-                 "CLONE OK",
-                 elapsed_ms=_elapsed(),
-                 path=str(local_path),
-                 sha=commit_sha[:8],
-                 cloned_files=cloned_files,
-                 clone_ms=f"{clone_elapsed:.0f}")
-            logger.info("Repository cloned")
-                 
-            logger.info("\nCLONE:\ninput: %s\noutput: %s\nabsolute path: %s\nprocessing duration: %.0fms\n",
-                        repository.repo_url, cloned_files, local_path, clone_elapsed)
-        except Exception as clone_err:
-            _log("error", repository_id, "cloning",
-                 f"CLONE FAILED: {clone_err}",
-                 elapsed_ms=_elapsed())
-            from app.services.indexing_healer import IndexingHealer
-            healer = IndexingHealer(db)
-            result = healer.handle_failure(repository, job, clone_err, failed_stage="clone")
+            return {"status": "failed", "error": "Repository or job not found"}
+        
+        run = orchestrator.get_or_create_pipeline_run(repository_id, job_id)
+        if orchestrator.should_skip_stage(run, "clone"):
+            _log("info", repository_id, "clone", "Stage previously completed, bypassing.")
             return {
-                "status": "failed",
+                "status": "success",
                 "repository_id": repository_id,
                 "job_id": job_id,
-                "stage": "clone",
-                "failure_type": result.get("failure_type"),
-                "action": result.get("action"),
-                "error": str(clone_err),
+                "local_path": str(repository.local_path) if repository.local_path else None,
+                "commit_sha": kwargs.get("commit_sha", "unknown"),
+                "primary_language": repository.primary_language,
+                "detected_frameworks": repository.detected_frameworks,
+                "elapsed_ms": 0
             }
 
-        
-        # ════════════════════════════════════════════════════════════════════
-        # STAGE 2: CLASSIFY (non-fatal — degraded metadata is fine)
-        # ════════════════════════════════════════════════════════════════════
-        primary_language = "unknown"
-        detected_frameworks = "none"
-        t_classify = time.monotonic()
+        orchestrator.mark_stage_started(run, "clone", worker_id=self.request.hostname)
+        job.status = "running"
+        job.started_at = utc_now()
+        repository.status = "cloning"
+        _safe_commit(db, "stage:cloning", repo_id=repository_id, status="cloning")
 
-        _update_stage(db, job, repository, "classifying",
-                      "Stage: CLASSIFY — Detecting frameworks and languages",
-                      repo_id=repository_id, elapsed_ms=_elapsed())
+        ingestion_service = IngestionService(db)
         try:
+            local_path, commit_sha, snapshot = ingestion_service.clone_and_snapshot(repository)
+            if not local_path or not local_path.exists():
+                raise ValueError("Clone completed but local path does not exist")
+            
+            repository.status = "classifying"
+            _safe_commit(db, "stage:classifying", repo_id=repository_id, status="classifying")
+            
             metadata = ingestion_service.detect_repo_metadata(repository, local_path)
             primary_language = metadata.get("primary_language") or "unknown"
             detected_frameworks = metadata.get("detected_frameworks") or "none"
-            
-            # Commit the fast fingerprinting stage to make the UI usable
             _safe_commit(db, "classify", repo_id=repository_id, status="classifying")
             
-            _log("info", repository_id, "classifying",
-                 "CLASSIFY OK — metadata persisted",
-                 elapsed_ms=_elapsed(),
-                 lang=primary_language,
-                 frameworks=detected_frameworks,
-                 classify_ms=f"{(time.monotonic() - t_classify) * 1000:.0f}")
-                 
-            logger.info("\nCLASSIFY:\ninput: %s\noutput: lang=%s framework=%s\nprocessing duration: %.0fms\n",
-                        local_path, primary_language, detected_frameworks, (time.monotonic() - t_classify) * 1000)
-        except Exception as classify_err:
-            _log("warning", repository_id, "classifying",
-                 f"CLASSIFY non-fatal (degraded metadata): {classify_err}",
-                 elapsed_ms=_elapsed())
-            primary_language = getattr(repository, "primary_language", None) or "unknown"
-            detected_frameworks = getattr(repository, "detected_frameworks", None) or "none"
+            # Persist checkpoint metrics
+            orchestrator.mark_stage_completed(run, "clone", duration_ms=_elapsed(), metrics={
+                "local_path": str(local_path),
+                "commit_sha": commit_sha,
+                "primary_language": primary_language,
+                "detected_frameworks": detected_frameworks
+            })
 
+            return {
+                "status": "success",
+                "repository_id": repository_id,
+                "job_id": job_id,
+                "local_path": str(local_path),
+                "commit_sha": commit_sha,
+                "snapshot_id": snapshot.id if snapshot else None,
+                "primary_language": primary_language,
+                "detected_frameworks": detected_frameworks,
+                "elapsed_ms": _elapsed()
+            }
+        except Exception as clone_err:
+            from app.services.indexing_healer import IndexingHealer
+            IndexingHealer(db).handle_failure(repository, job, clone_err, failed_stage="clone")
+            orchestrator.mark_stage_failed(run, "clone", str(clone_err))
+            return {"status": "failed", "repository_id": repository_id, "job_id": job_id, "error": str(clone_err)}
+    finally:
+        orchestrator.release_lock(repository_id)
+        db.close()
 
-        # ════════════════════════════════════════════════════════════════════
-        # STAGE 3 & 4: INGEST & PARSE (Batched stream processing)
-        # ════════════════════════════════════════════════════════════════════
-        total_files = 0
-        safe_mode = False
-        indexing_tier = "deep"
-        t_ingest = time.monotonic()
-        
-        _update_stage(db, job, repository, "indexing",
-                      "Stage: INGEST & PARSE — Reading files and parsing semantics in batches",
-                      repo_id=repository_id, elapsed_ms=_elapsed())
+# ---------------------------------------------------------------------------
+# Stage 2: AST Discovery and Parse
+# ---------------------------------------------------------------------------
+
+@celery_app.task(name="app.workers.tasks_ingest.stage_ast_discovery_and_parse", bind=True)
+def stage_ast_discovery_and_parse(self, prev_result: dict) -> dict:
+    if prev_result.get("status") in ("failed", "cancelled"): return prev_result
+    
+    t0 = time.monotonic()
+    repository_id = prev_result["repository_id"]
+    job_id = prev_result["job_id"]
+    local_path_str = prev_result.get("local_path")
+    if not local_path_str: return {"status": "failed", "error": "No local path propagated"}
+    local_path = Path(local_path_str)
+    
+    db = WorkerSessionLocal()
+    orchestrator = PipelineOrchestrator(db)
+
+    if not orchestrator.acquire_lock(repository_id):
+        db.close()
+        return {"status": "failed", "error": "Concurrent execution blocked by advisory lock"}
+
+    try:
+        repository = db.get(Repository, repository_id)
+        job = db.get(RepoJob, job_id)
+        if not repository or not job: return {"status": "failed", "error": "Not found"}
+
+        run = orchestrator.get_or_create_pipeline_run(repository_id, job_id)
+        if orchestrator.should_skip_stage(run, "parse"):
+            _log("info", repository_id, "parse", "Stage previously completed, bypassing.")
+            metrics = run.stage_metrics.get("parse", {})
+            prev_result.update({
+                "total_files": metrics.get("total_files", 0),
+                "parsed_files": metrics.get("parsed_files", 0),
+                "indexing_tier": metrics.get("indexing_tier", "deep"),
+            })
+            return prev_result
+
+        orchestrator.mark_stage_started(run, "parse", worker_id=self.request.hostname)
+        repository.status = "indexing"
+        _safe_commit(db, "stage:indexing", repo_id=repository_id, status="indexing")
 
         from app.services.semantic_service import SemanticService
-        from app.services.repo_intelligence_service import RepoIntelligenceService
-        from sqlalchemy import delete
         from app.db.models.symbol import Symbol
         from app.db.models.dependency_edge import DependencyEdge
-
         semantic_service = SemanticService(db)
-        logger.info("Parser initialized")
-        logger.info("Semantic initialized")
-        
-        # Clear old semantic data before starting
+        ingestion_service = IngestionService(db)
+
+        # Idempotency: Clear previous parsing state
         try:
             semantic_service.db.execute(delete(Symbol).where(Symbol.repository_id == repository_id))
             semantic_service.db.execute(delete(DependencyEdge).where(DependencyEdge.repository_id == repository_id))
             semantic_service.db.commit()
-        except Exception as e:
-            logger.warning("Failed to clear semantic data for %s: %s", repository_id, e)
+        except Exception:
+            pass
+
+        total_files = 0
+        parsed_files = 0
+        symbols_extracted = 0
+        indexing_tier = "deep"
 
         try:
-            parsed_files = 0
-            symbols_extracted = 0
-            
             for file_batch in ingestion_service.iter_ingest_file_inventory(repository, local_path):
                 batch_size = len(file_batch)
                 total_files += batch_size
                 
-                # Dynamic safe mode
                 if total_files > 15000 and indexing_tier == "deep":
                     indexing_tier = "sampled"
-                    _log("warning", repository_id, "profiling", f"Tier: SAMPLED (files={total_files}) — Will skip EMBED.")
                 if total_files > 30000 and indexing_tier != "lightweight":
                     indexing_tier = "lightweight"
-                    _log("warning", repository_id, "profiling", f"Tier: LIGHTWEIGHT (files={total_files}) — Skipping further PARSE.")
-                
-                # Parse batch immediately if not lightweight
+
                 if indexing_tier != "lightweight":
                     try:
                         parse_result = semantic_service.parse_files_batch(repository, file_batch, local_path)
                         parsed_files += parse_result["parsed_files"]
                         symbols_extracted += parse_result["total_symbols"]
-                        
-                        # Initialize tracking flag for partial analysis
-                        if repository.analysis_metrics is None:
-                            repository.analysis_metrics = {}
+                        if repository.analysis_metrics is None: repository.analysis_metrics = {}
                         repository.analysis_metrics["semantic_enabled"] = True
+                        flag_modified(repository, "analysis_metrics")
                     except Exception as e:
-                        logger.error(f"[SEMANTIC ERROR]\nRepository: {repository.name}\nError: {e}")
-                        indexing_tier = "partial"
-                        repository.indexing_mode = "partial"
-                        if repository.analysis_metrics is None:
-                            repository.analysis_metrics = {}
-                        repository.analysis_metrics["semantic_enabled"] = False
-                        _safe_commit(db, "partial_degrade", repo_id=repository_id, status="indexing")
+                        _log("error", repository_id, "parse_batch_failed", f"Failed to parse batch of {batch_size} files: {e}")
+                        # If a batch fails, we log it but don't instantly terminate. We check symbols at the end.
 
-                # Expose real-time progress metrics (saved to db)
                 repository.total_files = total_files
                 repository.total_symbols = symbols_extracted
                 _safe_commit(db, "batch_progress", repo_id=repository_id, status="indexing")
-                
-                _log("info", repository_id, "indexing",
-                     f"Batch processed: +{batch_size} files. Total files: {total_files}, parsed: {parsed_files}, symbols: {symbols_extracted}",
-                     elapsed_ms=_elapsed())
 
             if total_files == 0:
-                raise ValueError("File discovery returned 0 files. Repository may be empty.")
+                raise ValueError("0 files ingested — repository scan returned empty file tree.")
 
-            if indexing_tier not in ("lightweight", "partial"):
-                job.message = "Stage: PARSE — Building repository intelligence"
-                _safe_commit(db, "intel_start", repo_id=repository_id, status="parsing")
-                
-                try:
-                    semantic_service.enrich_repository(repository)
-                    logger.info("Graph generation started")
-                    semantic_service.finalize_parsing(repository)
-                    
-                    intel_service = RepoIntelligenceService(db)
-                    intel_service.build_repo_intelligence(repository)
-                    
-                    repository.status = "parsed"
-                    _safe_commit(db, "parse_done", repo_id=repository_id, status="parsed")
-                except Exception as e:
-                    logger.error(f"[SEMANTIC ERROR]\nRepository: {repository.name}\nError: {e}")
-                    indexing_tier = "partial"
-                    repository.indexing_mode = "partial"
-                    if repository.analysis_metrics is None:
-                        repository.analysis_metrics = {}
-                    repository.analysis_metrics["semantic_enabled"] = False
-                    
-                    repository.status = "parsed" # Still proceed
-                    _safe_commit(db, "partial_parse_done", repo_id=repository_id, status="parsed")
-            elif indexing_tier == "partial":
-                job.message = f"Partial Mode: {total_files} files ingested. Deep indexing degraded due to errors."
-                repository.status = "parsed"
-                _safe_commit(db, "partial_done", repo_id=repository_id, status="parsed")
+            if symbols_extracted == 0 and indexing_tier != "lightweight":
+                # Query DB for files whose language has an AST parser before deciding to fail.
+                # Non-parseable-language repos (Go, Rust, Ruby, C, etc.) legitimately have 0 symbols.
+                from sqlalchemy import select, func as _func
+                from app.db.models.file import File as _File
+                parseable_count = db.execute(
+                    select(_func.count(_File.id)).where(
+                        _File.repository_id == repository_id,
+                        _File.parse_status == "content_extracted",
+                        _File.language.in_(["Python", "JavaScript", "TypeScript", "Java"])
+                    )
+                ).scalar() or 0
 
-            else:
-                repository.status = "ready"
-                job.status = "completed"
-                job.message = f"Lightweight Mode: {total_files} files ingested. Deep indexing skipped."
-                _safe_commit(db, "lightweight_done", repo_id=repository_id, status="ready")
-                repository.retry_count = 0
-                repository.failure_type = None
-                repository.last_error = None
-                job.completed_at = utc_now()
-                db.commit()
-                return {
-                    "status": job.status,
-                    "repository_id": repository_id,
-                    "job_id": job_id,
-                    "snapshot_id": snapshot.id if snapshot else None,
-                    "commit_sha": commit_sha,
-                    "total_files": total_files,
-                    "primary_language": primary_language,
-                    "detected_frameworks": detected_frameworks,
-                    "elapsed_ms": _elapsed(),
-                }
-                
-        except ValueError as empty_err:
-            _log("error", repository_id, "indexing", f"INGEST EMPTY: {empty_err}", elapsed_ms=_elapsed())
-            repository.status = "failed"
-            job.status = "failed"
-            job.completed_at = utc_now()
-            job.message = str(empty_err)[:500]
-            _safe_commit(db, "empty_repo", repo_id=repository_id, status="failed")
-            return {
-                "status": "failed",
-                "repository_id": repository_id,
-                "job_id": job_id,
-                "stage": "ingest",
-                "failure_type": "empty_repo",
-                "error": str(empty_err),
-            }
+                if parseable_count > 0:
+                    # We had parseable files but still got 0 symbols — AST parsers crashed silently.
+                    raise ValueError(
+                        f"Zero symbols parsed despite {parseable_count} parseable files. "
+                        "AST parsers may be crashing silently — check worker logs for parser exceptions."
+                    )
+                else:
+                    # Non-parseable-language repo (Go, Rust, Ruby, etc.) — expected, do NOT fail.
+                    _log(
+                        "info", repository_id, "parse",
+                        "No symbols extracted — no Python/JS/Java files present. "
+                        "Continuing with file-level analysis only."
+                    )
+
+
+            elapsed = (time.monotonic() - t0) * 1000
+            orchestrator.mark_stage_completed(run, "parse", duration_ms=elapsed, metrics={
+                "total_files": total_files,
+                "parsed_files": parsed_files,
+                "symbols_extracted": symbols_extracted,
+                "indexing_tier": indexing_tier
+            })
+
+            prev_result.update({
+                "total_files": total_files,
+                "parsed_files": parsed_files,
+                "indexing_tier": indexing_tier,
+                "elapsed_ms": prev_result.get("elapsed_ms", 0) + elapsed
+            })
+            return prev_result
+
         except Exception as ingest_err:
-            _log("error", repository_id, "indexing", f"INGEST FAILED: {ingest_err}", elapsed_ms=_elapsed())
             from app.services.indexing_healer import IndexingHealer
-            healer = IndexingHealer(db)
-            result = healer.handle_failure(repository, job, ingest_err, failed_stage="ingest")
-            return {
-                "status": "failed",
-                "repository_id": repository_id,
-                "job_id": job_id,
-                "stage": "ingest",
-                "failure_type": result.get("failure_type"),
-                "action": result.get("action"),
-                "error": str(ingest_err),
-            }
+            IndexingHealer(db).handle_failure(repository, job, ingest_err, failed_stage="ingest")
+            orchestrator.mark_stage_failed(run, "parse", str(ingest_err))
+            prev_result["status"] = "failed"
+            return prev_result
+    finally:
+        orchestrator.release_lock(repository_id)
+        db.close()
 
-        # ════════════════════════════════════════════════════════════════════
-        # STAGE 5: EMBED (non-fatal — inventory is still useful without chunks)
-        # ════════════════════════════════════════════════════════════════════
-        embed_result: dict = {}
-        t_embed = time.monotonic()
+# ---------------------------------------------------------------------------
+# Stage 3: Semantic Enrichment
+# ---------------------------------------------------------------------------
+
+@celery_app.task(name="app.workers.tasks_ingest.stage_semantic_enrichment", bind=True)
+def stage_semantic_enrichment(self, prev_result: dict) -> dict:
+    if prev_result.get("status") in ("failed", "cancelled"): return prev_result
+    # BUG FIX: Only skip semantic for "lightweight" (>30k files). "partial" means graph was degraded
+    # but semantic may still be valuable and must NOT be skipped on retries.
+    if prev_result.get("indexing_tier") == "lightweight": return prev_result
+
+    t0 = time.monotonic()
+    repository_id = prev_result["repository_id"]
+    job_id = prev_result["job_id"]
+    db = WorkerSessionLocal()
+    orchestrator = PipelineOrchestrator(db)
+    
+    if not orchestrator.acquire_lock(repository_id):
+        db.close()
+        return {"status": "failed", "error": "Concurrent execution blocked by advisory lock"}
+
+    try:
+        repository = db.get(Repository, repository_id)
+        job = db.get(RepoJob, job_id)
         
-        if indexing_tier in ("sampled", "partial", "lightweight"):
-            _log("warning", repository_id, "embedding", f"{indexing_tier.upper()} TIER: Skipping embedding generation.")
+        run = orchestrator.get_or_create_pipeline_run(repository_id, job_id)
+        if orchestrator.should_skip_stage(run, "semantic"):
+            return prev_result
+
+        import os
+        if os.getenv("REPOBRAIN_DEBUG_STAGES") == "clone,parse":
+            _log("info", repository_id, "semantic", "Skipping due to REPOBRAIN_DEBUG_STAGES=clone,parse")
+            return prev_result
+
+        # NOTE: Semantic enrichment (LLM repo summary) does NOT require symbols.
+        # It reads README + manifest files which are always present regardless of language.
+
+        orchestrator.mark_stage_started(run, "semantic", worker_id=self.request.hostname)
+        repository.status = "parsing"
+        _safe_commit(db, "stage:parsing", repo_id=repository_id, status="parsing")
+        
+        from app.services.semantic_service import SemanticService
+        try:
+            SemanticService(db).enrich_repository(repository)
+            orchestrator.mark_stage_completed(run, "semantic", duration_ms=(time.monotonic() - t0) * 1000)
+        except Exception as e:
+            logger.error("[SEMANTIC][ERROR] enrichment failed: %s", e)
+            orchestrator.mark_stage_failed(run, "semantic", str(e), degraded=True)
+            prev_result["indexing_tier"] = "partial"
+            
+        prev_result["elapsed_ms"] = prev_result.get("elapsed_ms", 0) + (time.monotonic() - t0) * 1000
+        return prev_result
+    finally:
+        orchestrator.release_lock(repository_id)
+        db.close()
+
+# ---------------------------------------------------------------------------
+# Stage 4: Graph Generation
+# ---------------------------------------------------------------------------
+
+@celery_app.task(name="app.workers.tasks_ingest.stage_graph_generation", bind=True)
+def stage_graph_generation(self, prev_result: dict) -> dict:
+    if prev_result.get("status") in ("failed", "cancelled"): return prev_result
+    # BUG FIX: Only skip graph for "lightweight" repos. "partial" from a prior run must not
+    # permanently block graph generation on retry.
+    if prev_result.get("indexing_tier") == "lightweight": return prev_result
+
+    t0 = time.monotonic()
+    repository_id = prev_result["repository_id"]
+    job_id = prev_result["job_id"]
+    db = WorkerSessionLocal()
+    orchestrator = PipelineOrchestrator(db)
+    
+    if not orchestrator.acquire_lock(repository_id):
+        db.close()
+        return {"status": "failed", "error": "Concurrent execution blocked by advisory lock"}
+
+    try:
+        repository = db.get(Repository, repository_id)
+        job = db.get(RepoJob, job_id)
+        
+        run = orchestrator.get_or_create_pipeline_run(repository_id, job_id)
+        if orchestrator.should_skip_stage(run, "graph"):
+            return prev_result
+
+        import os
+        if os.getenv("REPOBRAIN_DEBUG_STAGES") == "clone,parse":
+            _log("info", repository_id, "graph", "Skipping due to REPOBRAIN_DEBUG_STAGES=clone,parse")
+            return prev_result
+
+        # Graceful graph generation: if there are no symbols (non-parseable-language repo),
+        # build a file-level graph only rather than raising and marking the repo failed.
+        from sqlalchemy import select, func
+        from app.db.models.symbol import Symbol
+        symbol_count = db.execute(select(func.count(Symbol.id)).where(Symbol.repository_id == repository_id)).scalar() or 0
+        if symbol_count == 0:
+            logger.warning(
+                "[graph] repo=%s No symbols in DB — will attempt file-level dependency graph only.",
+                repository_id
+            )
+
+        orchestrator.mark_stage_started(run, "graph", worker_id=self.request.hostname)
+        from app.services.semantic_service import SemanticService
+        from app.services.repo_intelligence_service import RepoIntelligenceService
+        
+        try:
+            SemanticService(db).finalize_parsing(repository)
+            RepoIntelligenceService(db).build_repo_intelligence(repository)
+            repository.status = "parsed"
+            _safe_commit(db, "parse_done", repo_id=repository_id, status="parsed")
+            orchestrator.mark_stage_completed(run, "graph", duration_ms=(time.monotonic() - t0) * 1000)
+        except Exception as e:
+            logger.error("[GRAPH][ERROR] graph build failed: %s", e)
+            orchestrator.mark_stage_failed(run, "graph", str(e), degraded=True)
+            prev_result["indexing_tier"] = "partial"
+            
+        prev_result["elapsed_ms"] = prev_result.get("elapsed_ms", 0) + (time.monotonic() - t0) * 1000
+        return prev_result
+    finally:
+        orchestrator.release_lock(repository_id)
+        db.close()
+
+# ---------------------------------------------------------------------------
+# Stage 5: Finalize Indexing
+# ---------------------------------------------------------------------------
+
+@celery_app.task(name="app.workers.tasks_ingest.stage_finalize_indexing", bind=True)
+def stage_finalize_indexing(self, prev_result: dict) -> dict:
+    if prev_result.get("status") in ("failed", "cancelled"): return prev_result
+
+    t0 = time.monotonic()
+    repository_id = prev_result["repository_id"]
+    job_id = prev_result["job_id"]
+    # BUG FIX: Separate discovered files from actually AST-analyzed files.
+    total_files = prev_result.get("total_files", 0)
+    analyzed_files = prev_result.get("parsed_files", 0)  # files that went through AST parsing
+    db = WorkerSessionLocal()
+    orchestrator = PipelineOrchestrator(db)
+    
+    if not orchestrator.acquire_lock(repository_id):
+        db.close()
+        return {"status": "failed", "error": "Concurrent execution blocked by advisory lock"}
+
+    try:
+        repository = db.get(Repository, repository_id)
+        job = db.get(RepoJob, job_id)
+        
+        run = orchestrator.get_or_create_pipeline_run(repository_id, job_id)
+        if orchestrator.should_skip_stage(run, "finalize"):
+            return prev_result
+
+        orchestrator.mark_stage_started(run, "finalize", worker_id=self.request.hostname)
+        
+        if total_files > 50000:
             repository.status = "ready"
             job.status = "completed"
-            job.message = f"{indexing_tier.capitalize()} Mode: {total_files} files ingested. Embeddings skipped."
-            _safe_commit(db, f"{indexing_tier}_done", repo_id=repository_id, status="ready")
-            repository.retry_count = 0
-            repository.failure_type = None
-            repository.last_error = None
-            job.completed_at = utc_now()
-            db.commit()
-            return {
-                "status": job.status,
-                "repository_id": repository_id,
-                "job_id": job_id,
-                "snapshot_id": snapshot.id if snapshot else None,
-                "commit_sha": commit_sha,
-                "total_files": total_files,
-                "primary_language": primary_language,
-                "detected_frameworks": detected_frameworks,
-                "elapsed_ms": _elapsed(),
-            }
-
-        _update_stage(db, job, repository, "embedding",
-                      "Stage: EMBED — Generating vector embeddings",
-                      repo_id=repository_id, elapsed_ms=_elapsed())
-        try:
-            from app.services.embedding_service import EmbeddingService
-            embedding_service = EmbeddingService(db)
-            embed_result = embedding_service.embed_repository(repository)
-            repository.status = "embedded"
-            _safe_commit(db, "embed_done", repo_id=repository_id, status="embedded")
-            _log("info", repository_id, "embedded",
-                 "EMBED OK",
-                 elapsed_ms=_elapsed(),
-                 chunks=embed_result.get("total_chunks", "?"),
-                 embed_ms=f"{(time.monotonic() - t_embed) * 1000:.0f}")
-        except Exception as embed_err:
-            _log("warning", repository_id, "embedding",
-                 f"EMBED non-fatal (proceeding to finalize): {embed_err}",
-                 elapsed_ms=_elapsed())
-            from app.services.indexing_healer import classify_failure
-            ftype = classify_failure(embed_err)
-            try:
-                db.rollback()
-                repository = db.get(Repository, repository_id)
-                job = db.get(RepoJob, job_id)
-                if repository:
-                    repository.failure_type = ftype
-                    repository.last_error = str(embed_err)[:2000]
-                    repository.status = "embedded_with_errors"
-                if job:
-                    job.failure_type = ftype
-                    job.failed_stage = "embed"
-                    job.last_error = str(embed_err)[:2000]
-                committed = _safe_commit(db, "embed_error_recovery", repo_id=repository_id, status="embedded_with_errors")
-            except Exception as recovery_err:
-                _log("warning", repository_id, "embedding",
-                     f"embed error recovery failed: {recovery_err}", elapsed_ms=_elapsed())
-                try:
-                    db.rollback()
-                    repository = db.get(Repository, repository_id)
-                    job = db.get(RepoJob, job_id)
-                except Exception:
-                    pass
-            else:
-                # If the error-recovery _safe_commit failed (returned False), the
-                # session was rolled back inside _safe_commit and all objects were
-                # expunged.  Re-fetch so finalization operates on a clean instance.
-                if not committed:
-                    try:
-                        repository = db.get(Repository, repository_id)
-                        job = db.get(RepoJob, job_id)
-                    except Exception:
-                        pass
-
-        # ════════════════════════════════════════════════════════════════════
-        # FINALIZE STATUS
-        # Rules:
-        #   READY   — files ingested (with or without chunks/embeddings)
-        #   FAILED  — 0 files (caught above at ingest stage)
-        #
-        # We always mark READY when files exist, regardless of chunk count.
-        # "indexed" (files only, no chunks) is a valid ready state — overview,
-        # graph, and file browser all work. Only semantic search degrades.
-        # ════════════════════════════════════════════════════════════════════
-        if total_files > 0:
-            # SAFE MODE: huge repos skip embeddings to preserve stability
-            if total_files > 50000:
-                safe_mode = True
-                _log("warning", repository_id, "parsing",
-                     f"SAFE MODE ACTIVE: {total_files} files — skipping embeddings.")
-                repository.status = "ready"
-                job.status = "completed"
-                job.message = (
-                    f"SAFE MODE: {total_files} files ingested. "
-                    "Embeddings and deep graphs disabled to preserve stability."
-                )
-            else:
-                repository.status = "ready"
-                job.status = "completed"
-                job.message = (
-                    f"Repository indexed: {total_files} files. "
-                    "Overview, Graph, and Flows are available. "
-                    "Embeddings are generating in the background."
-                )
-
-                # Defer the embedding task to background worker
-                try:
-                    logger.info("Embedding started")
-                    from app.workers.tasks_embed import embed_repository
-                    embed_repository.apply_async(
-                        args=[repository_id, job_id],
-                        countdown=2,
-                        serializer="utf8json",
-                    )
-                    _log("info", repository_id, "parsing",
-                         "Deferred embeddings to background worker.")
-                except Exception as defer_err:
-                    _log("warning", repository_id, "parsing",
-                         f"Failed to defer embeddings (non-fatal): "
-                         f"{type(defer_err).__name__}: {defer_err}")
+            job.message = (
+                f"SAFE MODE: {total_files} files discovered, {analyzed_files} analyzed. "
+                "Embeddings disabled for large repository."
+            )
         else:
-            repository.status = "failed"
-            job.status = "failed"
-            job.message = "0 files ingested — repository may be empty."
+            repository.status = "ready"
+            job.status = "completed"
+            job.message = (
+                f"Repository indexed: {total_files} files discovered, "
+                f"{analyzed_files} files analyzed. Embeddings backgrounding."
+            )
+            try:
+                from app.workers.tasks_embed import embed_repository
+                embed_repository.apply_async(args=[repository_id, job_id], countdown=2)
+            except Exception:
+                pass
 
-        # Clear retry counter on success
         if job.status == "completed":
             repository.retry_count = 0
             repository.failure_type = None
+            repository.failure_stage = None
+            repository.failure_reason = None
+            repository.traceback_summary = None
             repository.last_error = None
 
+        import resource
+        import sys
+        repository.indexing_duration_sec = (prev_result.get("elapsed_ms", 0) + (time.monotonic() - t0) * 1000) / 1000.0
+        # file_count_processed = AST-analyzed files (not total discovered files)
+        repository.file_count_processed = analyzed_files
+        repository.total_files = total_files
+        repository.parser_language = prev_result.get("primary_language")
+        
+        divisor = 1024.0 * 1024.0 if sys.platform == 'darwin' else 1024.0
+        peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / divisor
+        repository.memory_peak_mb = peak_mb
+
         job.completed_at = utc_now()
+        run.completed_at = utc_now()
+        _safe_commit(db, "finalize_pipeline", repo_id=repository_id, status="ready")
+        
+        elapsed = (time.monotonic() - t0) * 1000
+        orchestrator.mark_stage_completed(run, "finalize", duration_ms=elapsed, metrics={
+            "peak_memory_mb": peak_mb,
+            "total_duration_sec": repository.indexing_duration_sec
+        })
+        
+        prev_result["status"] = "completed"
+        prev_result["elapsed_ms"] = prev_result.get("elapsed_ms", 0) + elapsed
+        return prev_result
+    finally:
+        orchestrator.release_lock(repository_id)
+        db.close()
 
-        # ── FINALIZATION COMMIT ───────────────────────────────────────────────
-        _log("info", repository_id, repository.status,
-             "DB COMMIT STARTED — finalizing status",
-             elapsed_ms=_elapsed(),
-             final_status=repository.status,
-             job_status=job.status,
-             total_files=total_files)
-        try:
-            db.commit()
-            _log("info", repository_id, repository.status,
-                 "DB COMMIT OK — pipeline complete",
-                 elapsed_ms=_elapsed())
-        except Exception as commit_err:
-            _log("error", repository_id, repository.status,
-                 f"FINALIZE COMMIT FAILED: {commit_err}",
-                 elapsed_ms=_elapsed())
-            try:
-                db.rollback()
-                repository = db.get(Repository, repository_id)
-                job = db.get(RepoJob, job_id)
-                if repository:
-                    repository.status = "failed"
-                    repository.last_error = f"Finalization commit failed: {commit_err}"[:2000]
-                if job:
-                    job.status = "failed"
-                    job.message = f"Finalization commit failed: {commit_err}"[:500]
-                    job.completed_at = utc_now()
-                db.commit()
-            except Exception as recovery_err:
-                logger.error("[ingest] repo=%s finalize recovery also failed: %s", repository_id, recovery_err)
-            return {
-                "status": "failed",
-                "repository_id": repository_id,
-                "job_id": job_id,
-                "error": f"Finalization commit failed: {commit_err}",
-            }
+# ---------------------------------------------------------------------------
+# Monolithic entrypoint replacement
+# ---------------------------------------------------------------------------
 
-        _log("info", repository_id, repository.status,
-             "PIPELINE COMPLETE",
-             elapsed_ms=_elapsed(),
-             total_files=total_files)
-
-        return {
-            "status": job.status,
-            "repository_id": repository_id,
-            "job_id": job_id,
-            "snapshot_id": snapshot.id if snapshot else None,
-            "commit_sha": commit_sha,
-            "total_files": total_files,
-            "primary_language": primary_language,
-            "detected_frameworks": detected_frameworks,
-            "elapsed_ms": _elapsed(),
-        }
-
-    except SoftTimeLimitExceeded as exc:
-        error_msg = f"Task timed out (SoftTimeLimitExceeded). Pipeline took too long."
-        _log("error", repository_id, "timeout", error_msg, elapsed_ms=_elapsed())
-
-        try:
-            db.rollback()
-            repository = db.get(Repository, repository_id)
-            job = db.get(RepoJob, job_id)
-            if repository:
-                repository.status = "failed"
-                repository.failure_type = "timeout"
-                repository.last_error = error_msg
-            if job:
-                job.status = "failed"
-                job.failure_type = "timeout"
-                job.message = error_msg
-                job.completed_at = utc_now()
-            db.commit()
-        except Exception as inner:
-            logger.error("[ingest] timeout recovery failed: %s", inner)
-
-        return {
-            "status": "failed",
-            "repository_id": repository_id,
-            "job_id": job_id,
-            "error": error_msg,
-        }
-
-    except Exception as exc:
-        # ── Outer safety net — should never be reached in normal operation ──
-        error_msg = f"{type(exc).__name__}: {exc}"
-        _log("error", repository_id, "unknown",
-             f"OUTER CATCH (unexpected): {error_msg}",
-             elapsed_ms=_elapsed())
-        logger.error("[ingest] outer catch traceback:\n%s", traceback.format_exc())
-
-        try:
-            db.rollback()
-            repository = db.get(Repository, repository_id)
-            job = db.get(RepoJob, job_id)
-
-            from app.services.indexing_healer import IndexingHealer
-            healer = IndexingHealer(db)
-            healer.handle_failure(repository, job, exc, failed_stage="clone")
-        except Exception as inner:
-            logger.error("[ingest] outer catch recovery also failed: %s", inner)
-
-        return {
-            "status": "failed",
-            "repository_id": repository_id,
-            "job_id": job_id,
-            "error": error_msg,
-        }
-
+@celery_app.task(name="app.workers.tasks_ingest.index_repository")
+def index_repository(repository_id: str, job_id: str, **kwargs) -> dict:
+    from celery import chain
+    
+    # Creates the initial pipeline DB record synchronously before backgrounding
+    db = WorkerSessionLocal()
+    try:
+        PipelineOrchestrator(db).get_or_create_pipeline_run(repository_id, job_id)
     finally:
         db.close()
-        _log("info", repository_id, "done", "DB SESSION CLOSED", elapsed_ms=_elapsed())
+
+    c = chain(
+        stage_clone_and_scan.s(repository_id, job_id),
+        stage_ast_discovery_and_parse.s(),
+        stage_semantic_enrichment.s(),
+        stage_graph_generation.s(),
+        stage_finalize_indexing.s()
+    )
+    
+    sync_mode = os.getenv("REPOBRAIN_SYNC_MODE", "false").lower() == "true"
+    if sync_mode:
+        result = c.apply()
+        return result.get() if result else {"status": "failed"}
+    else:
+        c.apply_async()
+        return {"status": "dispatched", "pipeline": "isolated_stages"}

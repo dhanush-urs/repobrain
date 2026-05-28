@@ -29,6 +29,7 @@ export function Badge({ label, tone, className }: Props) {
     processing: tones.blue,
     running: tones.blue,
     pending: tones.amber,
+    retrying: tones.amber,
     queued: tones.slate,
     failed: tones.rose,
     error: tones.rose,
@@ -48,7 +49,7 @@ export function Badge({ label, tone, className }: Props) {
       <span className={cn("h-1 w-1 rounded-full shrink-0", 
                         l === "ready" || l === "completed" || l === "indexed" ? "bg-success" :
                         l === "failed" || l === "error" ? "bg-critical" :
-                        l === "pending" || l === "queued" ? "bg-warning" :
+                        l === "pending" || l === "queued" || l === "retrying" ? "bg-warning" :
                         "bg-info")} />
       {label}
     </span>

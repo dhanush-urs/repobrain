@@ -37,6 +37,14 @@ class Repository(Base):
     # Self-healing: last error surface and retry tracking
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    failure_stage: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    traceback_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parser_language: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    file_count_processed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    memory_peak_mb: Mapped[float | None] = mapped_column(Integer, nullable=True)
+    indexing_duration_sec: Mapped[float | None] = mapped_column(Integer, nullable=True)
+
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     lifetime_retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     watchdog_heal_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -57,3 +65,4 @@ class Repository(Base):
     jobs = relationship("RepoJob", back_populates="repository", cascade="all, delete-orphan")
     snapshots = relationship("RepoSnapshot", back_populates="repository", cascade="all, delete-orphan")
     intelligence = relationship("RepoIntelligence", back_populates="repository", uselist=False, cascade="all, delete-orphan")
+    pipeline_runs = relationship("RepositoryPipelineRun", back_populates="repository", cascade="all, delete-orphan")

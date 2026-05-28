@@ -1,4 +1,4 @@
-import { getAgents, getRepository, getKnowledgeGraph, getExecutionFlow } from "@/lib/api";
+import { getAgents, runAgents, getRepository, getKnowledgeGraph, getExecutionFlow } from "@/lib/api";
 import { AgentsLayout } from "@/components/repo/AgentsLayout";
 import type { SystemSignal } from "@/components/repo/SystemSignals";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -13,11 +13,27 @@ export const dynamic = "force-dynamic";
 export default async function AgentsPage({ params }: Props) {
   const { repoId } = await params;
 
-  const initialResult = await getAgents(repoId).catch(() => null);
-
   const repo = await getRepository(repoId).catch(() => null);
   const status = (repo?.status ?? "unknown").toLowerCase();
-  const isIndexing = !["ready", "failed", "error"].includes(status);
+  const isIndexing = !["ready", "failed", "error", "embedded"].includes(status);
+
+  let initialResult = await getAgents(repoId).catch(() => null);
+
+  // If agents haven't run yet and repo is ready, trigger a run automatically
+  if (
+    initialResult &&
+    initialResult.status === "idle" &&
+    repo &&
+    ["ready", "indexed", "embedded"].includes(status)
+  ) {
+    try {
+      await runAgents(repoId);
+      // Re-fetch — the background thread may have produced a result immediately
+      initialResult = await getAgents(repoId).catch(() => initialResult);
+    } catch {
+      // If trigger fails, just show the idle state — AgentsLayout handles this
+    }
+  }
 
   if (!initialResult) {
     const title = isIndexing ? "Analyzing repository…" : "No agent data yet";

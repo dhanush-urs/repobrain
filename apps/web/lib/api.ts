@@ -161,6 +161,19 @@ export async function createRepository(payload: {
   });
   
   if (!res.ok) {
+    // Fast-path for duplicate repository (409)
+    if (res.status === 409) {
+      try {
+        const errorData = await res.json();
+        const repoId = errorData?.detail?.repository_id;
+        if (repoId) {
+          throw new Error(`REPO_EXISTS:${repoId}`);
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message.startsWith("REPO_EXISTS:")) throw e;
+      }
+    }
+
     let errorMessage = `API Error ${res.status}`;
     try {
       const errorData = await res.json();
@@ -694,6 +707,22 @@ export async function getSystemHealth(repoId: string): Promise<SystemHealthRepor
     `/repos/${repoId}/system-health`,
     { cache: "no-store" },
     null,
+    8000,
+  );
+}
+
+export type ParsersHealthResponse = {
+  status: string;
+  parsers?: Array<{ language: string; status: string }>;
+  count?: number;
+  message?: string;
+};
+
+export async function getParsersHealth(): Promise<ParsersHealthResponse> {
+  return safeFetch(
+    `/health/parsers`,
+    { cache: "no-store" },
+    { status: "error", message: "Failed to fetch parsers health" },
     8000,
   );
 }

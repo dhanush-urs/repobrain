@@ -16,6 +16,12 @@ export type Repository = {
   failure_type?: string | null;
   last_error?: string | null;
   failure_reason?: string | null;
+  failure_stage?: string | null;
+  traceback_summary?: string | null;
+  parser_language?: string | null;
+  file_count_processed?: number | null;
+  memory_peak_mb?: number | null;
+  indexing_duration_sec?: number | null;
   retry_count?: number;
   indexing_mode?: string | null;
 };

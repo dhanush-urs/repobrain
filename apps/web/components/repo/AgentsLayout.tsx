@@ -147,14 +147,14 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
           </Card>
         )}
 
-        {/* MAIN GRID */}
+        {/* MAIN GRID — always render all 4 sections; show empty-state when no data */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 secondary-focus">
           {/* Architecture */}
-          {modules.length > 0 && (
-            <SectionCard
-              title="Architecture"
-              icon={<Layers size={14} className="text-info" />}
-            >
+          <SectionCard
+            title="Architecture"
+            icon={<Layers size={14} className="text-info" />}
+          >
+            {modules.length > 0 ? (
               <ul className="space-y-2">
                 {modules.slice(0, 6).map((mod, i) => (
                   <li
@@ -168,15 +168,21 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
                   </li>
                 ))}
               </ul>
-            </SectionCard>
-          )}
+            ) : (
+              <div className="flex items-center justify-center py-6 text-center">
+                <p className="text-[12px] text-muted">
+                  {data?.status === "running" ? "Architecture analysis in progress…" : "No module data yet. Run a full analysis to generate architecture insights."}
+                </p>
+              </div>
+            )}
+          </SectionCard>
 
           {/* Flow */}
-          {flows.length > 0 && (
-            <SectionCard
-              title="Flow"
-              icon={<Workflow size={14} className="text-warning" />}
-            >
+          <SectionCard
+            title="Flow"
+            icon={<Workflow size={14} className="text-warning" />}
+          >
+            {flows.length > 0 ? (
               <div className="space-y-3">
                 {flows.slice(0, 4).map((flow, i) => (
                   <div key={i} className="space-y-1">
@@ -194,52 +200,66 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
                   </div>
                 ))}
               </div>
-            </SectionCard>
-          )}
+            ) : (
+              <div className="flex items-center justify-center py-6 text-center">
+                <p className="text-[12px] text-muted">
+                  {data?.status === "running" ? "Execution flow analysis in progress…" : "No flow data yet. Run a full analysis to map execution paths."}
+                </p>
+              </div>
+            )}
+          </SectionCard>
 
           {/* Risk */}
-          {riskFiles.length > 0 && (
-            <SectionCard
-              title="Risk"
-              icon={<ShieldAlert size={14} className="text-critical" />}
-              className="border-critical/30 bg-critical/[0.01]"
-            >
-              {riskInsight && (
-                <div className="mb-3 px-2 py-1 rounded-[4px] bg-critical/5 border border-critical/10">
-                  <p className="text-[11px] font-medium text-critical">{riskInsight}</p>
-                </div>
-              )}
-              <ul className="space-y-2">
-                {riskFiles.slice(0, 4).map((item, i) => (
-                  <li key={i} className="flex items-center justify-between">
-                    <span className="text-meta font-mono text-secondary">{item.file}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] text-muted/60 uppercase font-medium">
-                        Identified
-                      </span>
-                      <span
-                        className={cn(
-                          "text-meta font-medium uppercase px-2 py-0.5 rounded-full",
-                          item.tone === "critical"
-                            ? "bg-critical/10 text-critical"
-                            : "bg-warning/10 text-warning"
-                        )}
-                      >
-                        {item.risk}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </SectionCard>
-          )}
+          <SectionCard
+            title="Risk"
+            icon={<ShieldAlert size={14} className="text-critical" />}
+            className="border-critical/30 bg-critical/[0.01]"
+          >
+            {riskFiles.length > 0 ? (
+              <>
+                {riskInsight && (
+                  <div className="mb-3 px-2 py-1 rounded-[4px] bg-critical/5 border border-critical/10">
+                    <p className="text-[11px] font-medium text-critical">{riskInsight}</p>
+                  </div>
+                )}
+                <ul className="space-y-2">
+                  {riskFiles.slice(0, 4).map((item, i) => (
+                    <li key={i} className="flex items-center justify-between">
+                      <span className="text-meta font-mono text-secondary">{item.file}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] text-muted/60 uppercase font-medium">
+                          Identified
+                        </span>
+                        <span
+                          className={cn(
+                            "text-meta font-medium uppercase px-2 py-0.5 rounded-full",
+                            item.tone === "critical"
+                              ? "bg-critical/10 text-critical"
+                              : "bg-warning/10 text-warning"
+                          )}
+                        >
+                          {item.risk}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <div className="flex items-center justify-center py-6 text-center">
+                <p className="text-[12px] text-muted">
+                  {data?.status === "running" ? "Risk analysis in progress…" : "No risk signals detected. Run a full analysis to surface hotspots."}
+                </p>
+              </div>
+            )}
+          </SectionCard>
 
           {/* Test gaps */}
-          {testGaps.length > 0 && (
-            <SectionCard
-              title="Test Gaps"
-              icon={<TestTube2 size={14} className="text-success" />}
-            >
+          <SectionCard
+            title="Test Gaps"
+            icon={<TestTube2 size={14} className="text-success" />}
+          >
+            {testGaps.length > 0 ? (
               <ul className="space-y-2">
                 {testGaps.slice(0, 4).map((item, i) => (
                   <li key={i} className="flex items-center justify-between">
@@ -248,8 +268,14 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
                   </li>
                 ))}
               </ul>
-            </SectionCard>
-          )}
+            ) : (
+              <div className="flex items-center justify-center py-6 text-center">
+                <p className="text-[12px] text-muted">
+                  {data?.status === "running" ? "Test gap analysis in progress…" : "No test gaps identified. Run a full analysis to find untested areas."}
+                </p>
+              </div>
+            )}
+          </SectionCard>
         </div>
       </div>
     </div>

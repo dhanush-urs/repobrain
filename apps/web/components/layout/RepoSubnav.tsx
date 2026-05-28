@@ -5,14 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
-  BarChart3,
-  FileCode,
-  Search,
-  GitBranch,
-  Zap,
-  Workflow,
-  Presentation,
-  Bot,
+  BarChart3, FileCode, Search, GitBranch,
+  Zap, Workflow, Presentation, Bot, MessageSquare,
 } from "lucide-react";
 
 type Props = {
@@ -28,7 +22,8 @@ const NAV_ITEMS = (repoId: string) => [
   { label: "Impact",      href: `/repos/${repoId}/impact`,      icon: <Zap size={14} /> },
   { label: "Flows",       href: `/repos/${repoId}/flows`,       icon: <Workflow size={14} /> },
   { label: "Files",       href: `/repos/${repoId}/files`,       icon: <FileCode size={14} /> },
-  { label: "Ask Repo",    href: `/repos/${repoId}/ask`,         icon: <Search size={14} /> },
+  { label: "Search",      href: `/repos/${repoId}/search`,      icon: <Search size={14} /> },
+  { label: "Ask Repo",    href: `/repos/${repoId}/ask`,         icon: <MessageSquare size={14} /> },
   { label: "Guided Demo", href: `/repos/${repoId}/guided-demo`, icon: <Presentation size={14} /> },
 ];
 
@@ -67,8 +62,7 @@ export function RepoSubnav({ repoId, repoStatus, variant = "vertical" }: Props) 
           {navItems.map((item) => {
             const isActive =
               pathname === item.href ||
-              (item.label !== "Overview" && pathname.startsWith(item.href)) ||
-              (item.label === "Ask Repo" && (pathname.startsWith(`/repos/${repoId}/ask`) || pathname.startsWith(`/repos/${repoId}/search`)));
+              (item.label !== "Overview" && pathname.startsWith(item.href));
 
             return (
               <Link
@@ -111,8 +105,7 @@ export function RepoSubnav({ repoId, repoStatus, variant = "vertical" }: Props) 
       {navItems.map((item) => {
         const isActive =
           pathname === item.href ||
-          (item.label !== "Overview" && pathname.startsWith(item.href)) ||
-          (item.label === "Ask Repo" && (pathname.startsWith(`/repos/${repoId}/ask`) || pathname.startsWith(`/repos/${repoId}/search`)));
+          (item.label !== "Overview" && pathname.startsWith(item.href));
 
         return (
           <Link

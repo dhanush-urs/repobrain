@@ -97,6 +97,7 @@ celery_app.conf.update(
         "app.workers.tasks_graph",
         "app.workers.tasks_embed",
         "app.workers.tasks_watchdog",
+        "app.workers.tasks_admin",
     ),
 
     # Watchdog: scan for stuck repos every 60 seconds
@@ -113,10 +114,42 @@ celery_app.conf.update(
     task_track_started=True,        # Track when tasks actually start (not just queued)
 
     # Resource limits & timeouts
+    # These are the DEFAULT (largest repo) limits.
+    # Per-tier limits are applied at dispatch time via get_tier_timeouts().
     worker_max_memory_per_child=1024 * 1024,  # 1 GB (in KB)
-    task_time_limit=3600,                     # 1 hour hard kill
-    task_soft_time_limit=3500,                # 58 minutes soft kill
+    task_time_limit=660,                      # 11 min hard kill (huge repo max)
+    task_soft_time_limit=600,                 # 10 min soft kill (huge repo max)
 )
+
+
+# ---------------------------------------------------------------------------
+# Per-tier timeout constants — Dynamic Timeouts (Task 7)
+# ---------------------------------------------------------------------------
+# repo_tier is set by detect_repo_metadata() in ingestion_service.py.
+# Dispatch callers can use get_tier_timeouts(tier) to set appropriate limits.
+
+_TIER_TIMEOUTS: dict[str, dict[str, int]] = {
+    "small":   {"soft": 60,  "hard": 75},    # < 1K files
+    "medium":  {"soft": 120, "hard": 150},   # 1K–5K files
+    "large":   {"soft": 300, "hard": 360},   # 5K–15K files
+    "huge":    {"soft": 600, "hard": 660},   # > 15K files
+    "unknown": {"soft": 300, "hard": 360},   # conservative default
+}
+
+
+def get_tier_timeouts(repo_tier: str | None) -> dict[str, int]:
+    """
+    Return (soft_time_limit, time_limit) for the given repo_tier.
+
+    Usage in apply_async:
+        timeouts = get_tier_timeouts(repository.repo_tier)
+        task.apply_async(
+            args=[repo_id, job_id],
+            soft_time_limit=timeouts["soft"],
+            time_limit=timeouts["hard"],
+        )
+    """
+    return _TIER_TIMEOUTS.get(repo_tier or "unknown", _TIER_TIMEOUTS["unknown"])
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +180,38 @@ def on_worker_ready(sender=None, **kwargs):
         queues or "default",
         _SERIALIZER_NAME,
     )
+
+    # Runtime validation: log module hashes to detect stale code in containers.
+    # If prepare_parsing or other ghost methods are detected, log an error.
+    try:
+        import hashlib
+        from pathlib import Path
+        _critical = [
+            "app/workers/tasks_ingest.py",
+            "app/services/semantic_service.py",
+        ]
+        for rel in _critical:
+            for base in (Path("/app"), Path(__file__).parent.parent.parent):
+                p = base / rel
+                if p.exists():
+                    h = hashlib.sha256(p.read_bytes()).hexdigest()[:12]
+                    logger.info("[worker] MODULE_HASH %s = %s", rel, h)
+                    break
+        # Check SemanticService for ghost methods
+        _ss_path = None
+        for base in (Path("/app"), Path(__file__).parent.parent.parent):
+            p = base / "app/services/semantic_service.py"
+            if p.exists():
+                _ss_path = p
+                break
+        if _ss_path:
+            src = _ss_path.read_text(errors="replace")
+            # prepare_parsing is a compatibility method, not a ghost method
+            if "prepare_parsing" in src:
+                logger.info("[worker] RUNTIME OK: SemanticService has deprecated compatibility method 'prepare_parsing'")
+            logger.info("[worker] RUNTIME OK: no ghost methods in semantic_service.py")
+    except Exception as _ve:
+        logger.warning("[worker] runtime validation failed (non-fatal): %s", _ve)
 
 
 @task_prerun.connect

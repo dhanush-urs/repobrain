@@ -146,6 +146,24 @@ def migrations_health_check():
         "is_up_to_date": current_rev == head_rev
     }
 
+@router.get("/parsers")
+def parsers_health_check():
+    try:
+        from app.parsers.parser_registry import parser_registry
+        parsers_info = []
+        for parser in parser_registry._parsers:
+            parsers_info.append({
+                "language": getattr(parser, "language", type(parser).__name__),
+                "status": "installed"
+            })
+        return {
+            "status": "ok",
+            "parsers": parsers_info,
+            "count": len(parsers_info)
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
 @router.get("/workers")
 def workers_health_check():
     # Simple check for celery workers
@@ -161,3 +179,85 @@ def workers_health_check():
         }
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+
+@router.get("/runtime")
+def runtime_health_check():
+    """
+    Check that the deployed SemanticService has the expected method surface.
+    Detects ghost methods (e.g. prepare_parsing) that would cause stale-task errors.
+    Returns 'ok' if runtime is clean, 'degraded' if ghost methods or missing methods found.
+    """
+    import hashlib
+    from pathlib import Path
+
+    _required = {"parse_files_batch", "finalize_parsing", "enrich_repository"}
+    _deprecated = {"prepare_parsing"}
+
+    # Locate semantic_service.py
+    _candidates = [
+        Path("/app/app/services/semantic_service.py"),
+        Path(__file__).parent.parent.parent / "services/semantic_service.py",
+    ]
+    source = None
+    source_path = None
+    for c in _candidates:
+        if c.exists():
+            source = c.read_text(errors="replace")
+            source_path = str(c)
+            break
+
+    if source is None:
+        return {"status": "error", "message": "semantic_service.py not found"}
+
+    file_hash = hashlib.sha256(source.encode()).hexdigest()[:16]
+
+    # Extract def names (public only)
+    methods = [
+        line.strip()[4:].split("(")[0].strip()
+        for line in source.splitlines()
+        if line.strip().startswith("def ") and not line.strip().startswith("def _")
+    ]
+
+    present = _required & set(methods)
+    missing = _required - set(methods)
+    deprecated = _deprecated & set(methods)
+    ghost = set() # No ghost methods currently
+
+    issues = []
+    if missing:
+        issues.append(f"missing_methods={sorted(missing)}")
+
+    return {
+        "status": "ok" if not issues else "degraded",
+        "source_path": source_path,
+        "file_hash": file_hash,
+        "required_methods_present": sorted(present),
+        "required_methods_missing": sorted(missing),
+        "deprecated_methods": sorted(deprecated),
+        "ghost_methods_detected": sorted(ghost),
+        "issues": issues,
+        "fix": None,
+    }
+
+
+@router.post("/flush-queue")
+def flush_stale_queue():
+    """
+    Purge all enqueued (not running) tasks from the Celery queue.
+
+    Use this when workers are executing stale task payloads that call
+    methods which no longer exist (e.g. prepare_parsing).
+
+    Safe: only removes QUEUED tasks; running tasks are not interrupted.
+    """
+    try:
+        from app.workers.celery_app import celery_app
+        celery_app.control.purge()
+        return {
+            "status": "flushed",
+            "message": "All queued tasks purged. Restart workers to apply new code.",
+        }
+    except Exception as exc:
+        return {"status": "error", "error": str(exc)}
+

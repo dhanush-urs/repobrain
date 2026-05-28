@@ -299,8 +299,13 @@ class IndexingHealer:
                 repository.retry_count, MAX_RETRIES, raw_error[:120],
             )
 
+            import traceback
+
             # Persist failure metadata on the repository
             repository.failure_type = failure_type
+            repository.failure_stage = failed_stage
+            repository.failure_reason = clean_msg
+            repository.traceback_summary = traceback.format_exc() if isinstance(error, Exception) else raw_error[:5000]
             repository.last_error = raw_error[:2000]
 
             # Persist on the job too

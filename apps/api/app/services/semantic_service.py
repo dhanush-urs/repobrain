@@ -2,6 +2,7 @@ from pathlib import Path
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.db.models.dependency_edge import DependencyEdge
 from app.db.models.file import File
@@ -211,15 +212,10 @@ class SemanticService:
         # Step 3: Resolve Dependency Graph
         resolved = self.graph_service.resolve_repository_dependencies(repository.id)
 
-        # Step 4: Enrich with semantic edges (route→service, service→model, uses_symbol, inferred_api)
-        try:
-            from app.services.graph_service import enrich_repository_edges
-            enrichment_counts = enrich_repository_edges(self.db, repository.id)
-            logger.info(f"[SemanticService] Semantic edge enrichment: {enrichment_counts}")
-        except Exception as _enrich_err:
-            logger.warning(f"[SemanticService] Semantic edge enrichment failed (non-fatal): {_enrich_err}")
-            enrichment_counts = {}
-        
+        # NOTE: enrich_repository_edges is NOT called here — it runs inside
+        # finalize_parsing() to avoid double execution when tasks_ingest.py
+        # calls both parse_repository() and finalize_parsing() in sequence.
+
         return {
             "parsed_files": parsed_files,
             "failed_files": failed_files,
@@ -227,7 +223,7 @@ class SemanticService:
             "total_symbols": total_symbols,
             "total_dependencies": total_dependencies,
             "resolved_dependencies": resolved,
-            "enriched_edges": enrichment_counts,
+            "enriched_edges": {},  # populated by finalize_parsing()
         }
 
     def enrich_repository(self, repository: Repository) -> dict:
@@ -457,3 +453,25 @@ class SemanticService:
             "enriched_edges": enrichment_counts,
         }
 
+    # -------------------------------------------------------------------------
+    # Sentinel: catch stale Celery queue payloads calling removed/renamed methods
+    # -------------------------------------------------------------------------
+
+    def prepare_parsing(self, *args, **kwargs):
+        """
+        DEPRECATED COMPATIBILITY METHOD
+
+        This method was introduced as a compatibility shim to handle old/stale
+        Celery tasks that were serialized into Redis calling 'prepare_parsing'.
+        Instead of raising an exception and crashing the pipeline, we log a
+        warning and return gracefully.
+
+        If you see this warning frequently, flush the Redis queue:
+          celery call app.workers.tasks_admin.flush_stale_queue
+        """
+        logger.warning(
+            "[SemanticService] 'prepare_parsing' called from a STALE task payload. "
+            "This is a deprecated compatibility method. To stop seeing this warning, "
+            "flush the Redis queue: celery call app.workers.tasks_admin.flush_stale_queue"
+        )
+        return {"status": "skipped", "message": "Deprecated compatibility method"}

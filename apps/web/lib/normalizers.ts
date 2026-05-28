@@ -22,6 +22,14 @@ export function normalizeRepository(repo: any): Repository {
     primary_language: repo?.primary_language || null,
     framework: repo?.framework || null,
     languages_used: Array.isArray(repo?.languages_used) ? repo.languages_used : [],
+    last_error: repo?.last_error || repo?.failure_reason || null,
+    failure_reason: repo?.failure_reason || null,
+    failure_stage: repo?.failure_stage || null,
+    traceback_summary: repo?.traceback_summary || null,
+    parser_language: repo?.parser_language || null,
+    file_count_processed: repo?.file_count_processed || null,
+    memory_peak_mb: repo?.memory_peak_mb || null,
+    indexing_duration_sec: repo?.indexing_duration_sec || null,
   };
 }
 

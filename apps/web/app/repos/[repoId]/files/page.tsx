@@ -1,6 +1,4 @@
 import { Card } from "@/components/common/Card";
-import { PageHeader } from "@/components/common/PageHeader";
-import { RepoSubnav } from "@/components/layout/RepoSubnav";
 import { FileFilters } from "@/components/repo/FileFilters";
 import { getRepository, getRepositoryFiles } from "@/lib/api";
 import { Clock, Database } from "lucide-react";
@@ -27,16 +25,6 @@ export default async function RepoFilesPage({ params }: Props) {
 
   return (
     <div className="flex flex-1 flex-col relative min-w-0 overflow-hidden space-y-6 pb-12 h-full">
-      <PageHeader
-        title="File Explorer"
-        subtitle="Browse and inspect indexed repository files."
-        className="mb-0 shrink-0"
-      />
-
-      <div className="shrink-0">
-        <RepoSubnav repoId={repoId} repoStatus={repoStatus} />
-      </div>
-
       <FilesContent repoId={repoId} data={data} repoStatus={repoStatus} />
     </div>
   );

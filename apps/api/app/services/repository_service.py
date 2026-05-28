@@ -16,43 +16,50 @@ from app.schemas.repository import RepoCreateRequest, RepoResponse
 # In-memory fallback store for Module 1 / degraded mode
 _IN_MEMORY_REPOS: List[RepoResponse] = []
 
+class RepositoryExistsError(Exception):
+    def __init__(self, repo: Union[Repository, RepoResponse]):
+        self.repo = repo
+        super().__init__(f"Repository already exists.")
 
-def _parse_github_repo_url(repo_url: str) -> tuple[str, str]:
+
+
+def _parse_github_repo_url(repo_url: str) -> tuple[str, str, str]:
     """
     Accepts:
     - https://github.com/owner/name
     - https://github.com/owner/name.git
+    - git@github.com:owner/name.git
 
-    Raises ValueError for any URL that is not a valid HTTPS GitHub URL.
-    This is the primary guard against malformed URLs (e.g. leading quotes,
-    wrong scheme, non-GitHub hosts) entering the pipeline.
+    Raises ValueError for any URL that is not a valid GitHub URL.
+    Returns: owner, name, canonical_url
     """
-    # Strip leading/trailing whitespace before parsing — catches the
-    # common copy-paste artifact of a leading quote: "'https://..."
     cleaned = repo_url.strip()
-    parsed = urlparse(cleaned)
-
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError(
-            f"Invalid repository URL: expected an https://github.com/... URL, "
-            f"got scheme='{parsed.scheme}'. Received: {repo_url!r}"
-        )
-
-    if "github.com" not in (parsed.netloc or "").lower():
-        raise ValueError(
-            f"Invalid repository URL: only github.com repositories are supported. "
-            f"Received: {cleaned!r}"
-        )
-
-    path_parts = [part for part in parsed.path.strip("/").split("/") if part]
+    
+    if cleaned.startswith("git@github.com:"):
+        path_part = cleaned.replace("git@github.com:", "")
+        path_parts = [part for part in path_part.strip("/").split("/") if part]
+    else:
+        parsed = urlparse(cleaned)
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError(
+                f"Invalid repository URL: expected an https://github.com/... or git@github.com:... URL, "
+                f"got scheme='{parsed.scheme}'. Received: {repo_url!r}"
+            )
+        if "github.com" not in (parsed.netloc or "").lower():
+            raise ValueError(
+                f"Invalid repository URL: only github.com repositories are supported. "
+                f"Received: {cleaned!r}"
+            )
+        path_parts = [part for part in parsed.path.strip("/").split("/") if part]
 
     if len(path_parts) < 2:
         raise ValueError("Invalid GitHub repository URL: expected https://github.com/owner/repo")
 
     owner = path_parts[0]
     name = path_parts[1].removesuffix(".git")
+    canonical_url = f"https://github.com/{owner}/{name}"
 
-    return owner, name
+    return owner, name, canonical_url
 
 
 class RepositoryService:
@@ -60,30 +67,23 @@ class RepositoryService:
         self.db = db
 
     def create_repository(self, payload: RepoCreateRequest) -> RepoResponse:
-        owner, name = _parse_github_repo_url(payload.repo_url)
+        owner, name, canonical_url = _parse_github_repo_url(payload.repo_url)
+        full_name = f"{owner}/{name}"
 
         # Check if already exists
-        existing = self.get_repository_by_url(payload.repo_url)
+        if self.db:
+            existing = self.db.scalar(select(Repository).where(Repository.full_name == full_name))
+        else:
+            existing = next((r for r in _IN_MEMORY_REPOS if getattr(r, "full_name", f"{r.owner}/{r.name}") == full_name), None)
+            
         if existing:
-            return RepoResponse(
-                id=existing.id,
-                repo_url=existing.repo_url,
-                name=existing.name,
-                owner=owner,
-                default_branch=existing.default_branch or payload.branch,
-                local_path=existing.local_path,
-                status=existing.status,
-                indexing_mode=existing.indexing_mode,
-                primary_language=existing.primary_language,
-                framework=existing.detected_frameworks,
-                created_at=existing.created_at,
-            )
+            raise RepositoryExistsError(existing)
 
         repo_data = {
             "id": str(uuid4()),
-            "repo_url": payload.repo_url,
+            "repo_url": canonical_url,
             "name": name,
-            "full_name": f"{owner}/{name}",
+            "full_name": full_name,
             "owner": owner,
             "branch": payload.branch,
             "status": "connected",

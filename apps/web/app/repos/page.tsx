@@ -60,7 +60,12 @@ export default async function ReposPage() {
         </div>
       ) : (
         <div className="grid gap-2">
-          {repos.map((repo) => (
+          {[...repos].sort((a, b) => {
+            const statusOrder: Record<string, number> = { ready: 0, indexing: 1, retrying: 2, failed: 3 };
+            const aOrder = statusOrder[a.status?.toLowerCase() || ""] ?? 4;
+            const bOrder = statusOrder[b.status?.toLowerCase() || ""] ?? 4;
+            return aOrder - bOrder;
+          }).map((repo) => (
             <Link key={repo.id} href={`/repos/${repo.id}`} prefetch={false} className="block">
               <div className="surface-flat p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between hover:bg-accent/30 transition-minimal">
                 <div className="flex items-center gap-4 min-w-0">
@@ -71,16 +76,37 @@ export default async function ReposPage() {
                     <h3 className="text-section truncate">
                       {repo.repo_url ? repo.repo_url.split("/").pop() : "Unnamed Repository"}
                     </h3>
-                    <div className="flex items-center gap-2 mt-0.5 text-meta">
-                      <span className="font-mono text-[11px] truncate max-w-[300px]">
-                        {repo.repo_url}
-                      </span>
-                      <span className="opacity-30">|</span>
-                      <span className="flex items-center gap-1">
-                        <GitBranch className="h-3 w-3" />
-                        {repo.default_branch || "main"}
-                      </span>
-                    </div>
+                    {repo.status === "failed" ? (
+                      <div className="flex flex-col mt-0.5">
+                        <span className="text-xs text-critical font-medium">
+                          {repo.failure_stage ? `Indexing failed during [${repo.failure_stage.toUpperCase()}]` : "Indexing failed"}
+                        </span>
+                        <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                          {repo.failure_reason || repo.last_error || "Unknown error"}
+                        </div>
+                        {(repo.traceback_summary || repo.last_error) && (
+                          <details className="mt-1" onClick={(e) => e.preventDefault()}>
+                            <summary className="text-[10px] text-muted-foreground cursor-pointer hover:text-foreground transition-colors select-none">
+                              [View Logs]
+                            </summary>
+                            <div className="mt-2 p-2 bg-black/40 rounded border border-critical/20 text-[10px] text-critical/80 font-mono overflow-x-auto max-h-32 whitespace-pre-wrap">
+                              {repo.traceback_summary || repo.last_error}
+                            </div>
+                          </details>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 mt-0.5 text-meta">
+                        <span className="font-mono text-[11px] truncate max-w-[300px]">
+                          {repo.repo_url}
+                        </span>
+                        <span className="opacity-30">|</span>
+                        <span className="flex items-center gap-1">
+                          <GitBranch className="h-3 w-3" />
+                          {repo.default_branch || "main"}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-4 shrink-0">
