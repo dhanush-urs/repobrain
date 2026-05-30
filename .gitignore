@@ -1,44 +1,53 @@
-node_modules/
-**/node_modules/
-.env
-.env.local
-dist/
-**/dist/
-build/
-**/build/
-.next/
-**/.next/
-.expo/
-**/.expo/
-.expo-shared/
-**/.expo-shared/
-.turbo/
-**/.turbo/
-.cache/
-**/.cache/
-coverage/
-**/coverage/
-.pnpm-store/
-**/.pnpm-store/
-*.log
-.DS_Store
-tmp/
-qa_logs_*/
+```
+# Dependencies
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 .venv/
 venv/
-tests/e2e/test-results/
-**/test-results/
-*.zip
-*.webm
-data/repos/
-apps/api/api.pid
-apps/api/rag_debug.txt
-apps/api/*.db
-apps/api/test_repobrain.db
-apps/web/package-lock.json
-apps/web/pnpm-lock.yaml
-apps/web/tsconfig.tsbuildinfo
-apps/api/alembic 2.ini
-apps/api/data/
+env/
+.pytest_cache/
+.mypy_cache/
+.coverage
+coverage/
+htmlcov/
+
+# Build and distribution artifacts
+dist/
+build/
+*.egg-info/
+.tox/
+.coverage*
+
+# Environment variables
+.env
+.env.local
+.env.*
+
+# Logs
+*.log
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*.tmp
+
+# Compiled files
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+*.class
+
+# Testing
+.nyc_output/
+coverage.xml
+```

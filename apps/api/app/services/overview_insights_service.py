@@ -40,21 +40,39 @@ _INFRA_LANGS: frozenset[str] = frozenset({
 })
 
 # Framework name keywords → stack category (substring match)
+# These determine where a detected framework appears in the Smart Stack display
 _FW_CATEGORY_KEYWORDS: dict[str, list[str]] = {
     "Backend": [
         "backend", "api", "server", "kernel", "system",
         "flask", "django", "fastapi", "express", "spring",
         "rails", "laravel", "gin", "fiber", "echo",
+        "nestjs", "nest.js", "koa", "hapi", "fastify",
+        "actix", "axum", "rocket", "warp", "fiber", "chi",
+        "quarkus", "micronaut", "dropwizard",
     ],
     "Frontend": [
         "frontend", "spa", "ui", "web", "react", "vue",
         "angular", "next", "nuxt", "svelte", "remix",
+        "gatsby", "astro", "qwik", "solid", "preact",
+        "ember", "backbone", "knockout",
     ],
     "Infrastructure": [
         "infra", "distributed", "cloud", "deploy", "docker",
         "kubernetes", "terraform", "k8s",
     ],
 }
+
+# Known backend frameworks that should NEVER be categorized as Frontend
+_BACKEND_FRAMEWORKS: frozenset[str] = frozenset({
+    "nestjs", "nest.js", "@nestjs/core",
+    "express", "fastify", "koa", "hapi",
+    "flask", "django", "fastapi", "starlette",
+    "spring", "spring boot", "quarkus", "micronaut",
+    "rails", "sinatra", "hanami",
+    "laravel", "symfony", "slim",
+    "gin", "fiber", "echo", "chi", "gorilla",
+    "actix", "axum", "rocket", "warp",
+})
 
 # Generic category labels that should never surface as framework names
 _GENERIC_LABELS: frozenset[str] = frozenset({
@@ -415,17 +433,22 @@ class OverviewInsightsService:
 
             # Skip short all-lowercase tokens that are likely package identifiers
             # (e.g. "lodash", "axios") — real framework labels are Title-cased or have spaces
-            if fw == fw.lower() and " " not in fw and len(fw) <= 20 and not any(
-                kw in fw_lower for kw in ("js", "py", "go", "rb", "rs")
-            ):
-                continue
+            # EXCEPTION: Known backend frameworks like "express", "fastify" are valid
+            if fw == fw.lower() and " " not in fw and len(fw) <= 20 and fw_lower not in _BACKEND_FRAMEWORKS:
+                if not any(kw in fw_lower for kw in ("js", "py", "go", "rb", "rs")):
+                    continue
 
             # Determine category by keyword match
+            # CRITICAL: Backend frameworks must NEVER be categorized as Frontend
             category = "Ecosystem"
             for cat, keywords in _FW_CATEGORY_KEYWORDS.items():
                 if any(kw in fw_lower for kw in keywords):
                     category = cat
                     break
+            
+            # Override: If this is a known backend framework, force it to Backend category
+            if fw_lower in _BACKEND_FRAMEWORKS:
+                category = "Backend"
 
             # Confidence = proportion of categorized files backing this category
             category_total = {

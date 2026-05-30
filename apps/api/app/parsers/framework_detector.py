@@ -43,6 +43,10 @@ _CI_AND_TOOLING: frozenset = frozenset({
     "uuid", "nanoid", "cuid", "shortid",
     "zod", "yup", "joi", "ajv", "class-validator",
     "tslib", "core-js", "regenerator-runtime",
+    # NPM type definitions and dev tooling — never show as frameworks
+    "@types/react", "@types/node", "@types/jest", "@types/express",
+    "@types/lodash", "@types/react-dom", "@testing-library/react",
+    "@testing-library/jest-dom", "ts-jest", "babel-jest",
 })
 
 # Known real frameworks — only these are eligible as primary_framework
