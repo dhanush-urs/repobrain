@@ -6,6 +6,7 @@ All fields derived from live DB state. Nothing hardcoded.
 
 from __future__ import annotations
 import logging
+import re
 from collections import defaultdict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -369,9 +370,25 @@ class OverviewInsightsService:
             if fw.strip()
         ]
 
-        # Primary framework = first entry that is not a generic category label
-        specific_fws = [fw for fw in fw_list if fw.lower() not in _GENERIC_LABELS]
-        primary_framework: str | None = specific_fws[0] if specific_fws else None
+        # Primary framework = first entry that is not a generic category label AND not junk
+        _JUNK_PRIMARY_PATTERNS = re.compile(
+            r'^(--|[\d\.\-]{3,}|[a-f0-9]{7,}|@[a-z]+/[a-z\-]+$)',
+            re.IGNORECASE
+        )
+
+        def _is_valid_primary(fw: str) -> bool:
+            if fw.lower() in _GENERIC_LABELS:
+                return False
+            if _JUNK_PRIMARY_PATTERNS.match(fw):
+                return False
+            if fw.isdigit():
+                return False
+            if len(fw) > 40:
+                return False
+            return True
+
+        valid_primaries = [fw for fw in fw_list if _is_valid_primary(fw)]
+        primary_framework: str | None = valid_primaries[0] if valid_primaries else None
 
         # Add detected frameworks to the right category
         # Filter out: NPM scoped packages (@scope/name), CI tool names, and
@@ -432,6 +449,15 @@ class OverviewInsightsService:
             infra_files=infra_files,
             total_categorized=total_categorized,
         )
+
+        # Remove Ecosystem entries with zero confidence — 0% is meaningless noise
+        if "Ecosystem" in stack:
+            stack["Ecosystem"] = [
+                e for e in stack["Ecosystem"]
+                if e.get("confidence", 0) > 0.0
+            ]
+            if not stack["Ecosystem"]:
+                del stack["Ecosystem"]
 
         return dict(stack), primary_framework, architecture_mode
 

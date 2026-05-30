@@ -2,7 +2,7 @@
 
 import React from "react";
 import { cn } from "@/lib/utils";
-import { Bot, Layers, Workflow, ShieldAlert, TestTube2 } from "lucide-react";
+import { Bot, Layers, Workflow, ShieldAlert, TestTube2, BookOpen, Wrench, Compass } from "lucide-react";
 import { Card } from "@/components/common/Card";
 import { EmptyState } from "@/components/common/EmptyState";
 import { SystemSignals } from "@/components/repo/SystemSignals";
@@ -147,7 +147,7 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
           </Card>
         )}
 
-        {/* MAIN GRID — always render all 4 sections; show empty-state when no data */}
+        {/* MAIN GRID — always render all sections; show empty-state when no data */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 secondary-focus">
           {/* Architecture */}
           <SectionCard
@@ -276,23 +276,110 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
               </div>
             )}
           </SectionCard>
+
+          {/* DOCUMENTATION */}
+          <SectionCard
+            title="Documentation"
+            icon={<BookOpen size={14} className="text-info" />}
+          >
+            {(data?.doc_coverage_pct !== null && data?.doc_coverage_pct !== undefined) ? (
+              <div className="space-y-3">
+                <p className="text-[12px] text-muted">{data.doc_summary}</p>
+                <div className="flex gap-4 text-[11px]">
+                  <span className={data.has_readme ? "text-success" : "text-critical"}>
+                    README {data.has_readme ? "✓" : "✗"}
+                  </span>
+                  <span className={data.has_changelog ? "text-success" : "text-muted"}>
+                    CHANGELOG {data.has_changelog ? "✓" : "✗"}
+                  </span>
+                </div>
+                {data.undocumented_modules?.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary">Missing Docs</p>
+                    {(data.undocumented_modules as string[]).slice(0, 4).map((mod, i) => (
+                      <p key={`doc-gap-${i}`} className="text-[11px] font-mono text-muted truncate">{mod}/</p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-center py-6 text-center">
+                <p className="text-[12px] text-muted">
+                  {data?.status === "running" ? "Documentation analysis in progress…" : "No documentation data yet."}
+                </p>
+              </div>
+            )}
+          </SectionCard>
+
+          {/* REFACTOR */}
+          <SectionCard
+            title="Refactor Opportunities"
+            icon={<Wrench size={14} className="text-warning" />}
+          >
+            {data?.refactor_opportunities?.length > 0 ? (
+              <div className="space-y-2">
+                {(data.refactor_opportunities as any[]).slice(0, 4).map((opp, i) => (
+                  <div key={`refactor-${i}`} className="flex items-start gap-2">
+                    <span className={cn(
+                      "text-[9px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 mt-0.5",
+                      opp.priority === "high" ? "bg-critical/20 text-critical" : "bg-warning/20 text-warning"
+                    )}>{opp.priority}</span>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-mono text-muted truncate">{String(opp.file ?? "").split("/").pop()}</p>
+                      <p className="text-[11px] text-muted/70 leading-relaxed">{opp.detail}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center justify-center py-6 text-center">
+                <p className="text-[12px] text-muted">
+                  {data?.status === "running" ? "Refactor analysis in progress…" : "No refactoring opportunities detected."}
+                </p>
+              </div>
+            )}
+          </SectionCard>
+
+          {/* ONBOARDING */}
+          <SectionCard
+            title="Onboarding Path"
+            icon={<Compass size={14} className="text-success" />}
+          >
+            {data?.onboarding_path?.length > 0 ? (
+              <div className="space-y-2">
+                {(data.onboarding_path as any[]).slice(0, 5).map((s, i) => (
+                  <div key={`onboard-${i}`} className="flex items-start gap-2">
+                    <span className="text-[10px] font-bold text-tertiary shrink-0 mt-0.5 w-4 text-right">{s.step}.</span>
+                    <div className="min-w-0">
+                      <p className="text-[9px] font-bold uppercase tracking-widest text-tertiary">{s.label}</p>
+                      <p className="text-[11px] font-mono text-foreground truncate">{String(s.file ?? "").split("/").slice(-2).join("/")}</p>
+                      <p className="text-[10px] text-muted/70 leading-relaxed line-clamp-2">{s.reason}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center justify-center py-6 text-center">
+                <p className="text-[12px] text-muted">
+                  {data?.status === "running" ? "Onboarding path analysis in progress…" : "No onboarding path generated yet."}
+                </p>
+              </div>
+            )}
+          </SectionCard>
         </div>
       </div>
     </div>
   );
 }
 
-function SectionCard({
-  title,
-  icon,
-  children,
-  className,
-}: {
+interface SectionCardProps {
   title: string;
   icon: React.ReactNode;
   children: React.ReactNode;
   className?: string;
-}) {
+}
+
+function SectionCard({ title, icon, children, className }: SectionCardProps) {
   return (
     <Card className={cn("flex flex-col gap-4", className)}>
       <div className="flex items-center gap-2 text-meta font-medium uppercase tracking-widest text-muted">

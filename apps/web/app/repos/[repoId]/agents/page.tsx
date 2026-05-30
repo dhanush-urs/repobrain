@@ -1,5 +1,5 @@
 import { getAgents, runAgents, getRepository, getKnowledgeGraph, getExecutionFlow } from "@/lib/api";
-import { AgentsLayout } from "@/components/repo/AgentsLayout";
+import { AgentsPoller } from "@/components/repo/AgentsPoller";
 import type { SystemSignal } from "@/components/repo/SystemSignals";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Bot } from "lucide-react";
@@ -81,9 +81,9 @@ export default async function AgentsPage({ params }: Props) {
   const signalHintHref = signalHint ? `/repos/${repoId}` : undefined;
 
   return (
-    <AgentsLayout
+    <AgentsPoller
       repoId={repoId}
-      data={initialResult}
+      initialData={initialResult}
       signals={signals}
       signalHint={signalHint}
       signalHintHref={signalHintHref}

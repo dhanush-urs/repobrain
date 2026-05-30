@@ -535,7 +535,7 @@ export function RepoGraphCanvas({ repoId, initialData }: Props) {
 
               <g transform={`translate(${transform.x},${transform.y}) scale(${transform.scale})`}>
                 {/* Edges */}
-                {layoutDone && visibleEdges.map(edge => {
+                {layoutDone && visibleEdges.map((edge, edgeIdx) => {
                   const src = edge.sourceNode;
                   const tgt = edge.targetNode;
                   if (!src || !tgt) return null;
@@ -559,7 +559,7 @@ export function RepoGraphCanvas({ repoId, initialData }: Props) {
 
                   return (
                     <line
-                      key={edge.id}
+                      key={`edge-${edge.id ?? edge.source}-${edge.target ?? ""}-${edgeIdx}`}
                       className="graph-edge"
                       x1={src.x + nx}
                       y1={src.y + ny}
@@ -576,7 +576,7 @@ export function RepoGraphCanvas({ repoId, initialData }: Props) {
                 })}
 
                 {/* Nodes */}
-                {layoutDone && simNodes.map(node => {
+                {layoutDone && simNodes.map((node, nodeIdx) => {
                   if (!isNodeVisible(node)) return null;
                   const r = nodeRadius(node);
                   const color = nodeColor(node);
@@ -589,7 +589,7 @@ export function RepoGraphCanvas({ repoId, initialData }: Props) {
 
                   return (
                     <g
-                      key={node.id}
+                      key={`node-${node.id}-${nodeIdx}`}
                       className="graph-node"
                       transform={`translate(${node.x},${node.y})`}
                       style={{ cursor: "pointer" }}

@@ -29,6 +29,9 @@ _EMPTY_RESULT = {
         "flow": {},
         "risk": {},
         "test": {},
+        "documentation": {},
+        "refactor": {},
+        "onboarding": {},
     },
     "coordinator": {
         "summary": "",

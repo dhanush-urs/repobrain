@@ -223,6 +223,46 @@ def ask_repository(
             file_id=resolved_file_id,
             strict_grounding=payload.strict_grounding,
         )
+
+        # ── Post-process: synthesize with Gemini if answer is raw chunk text ──
+        # This catches the fallback case where the LLM provider is None inside
+        # RAGService and _explain_from_evidence returns verbatim code/JSON text.
+        _answer_raw = result.get("answer") or ""
+        _mode = result.get("mode", "general")
+        _is_raw_chunk = (
+            _mode in ("fallback", "no_context", "not_found")
+            or "Surrounding context" in _answer_raw
+            or "this line performs" in _answer_raw
+            or _answer_raw.startswith("In `")
+        ) and _mode not in ("not_found", "no_context") and len(_answer_raw) > 20
+        _citations = result.get("citations") or []
+
+        if _is_raw_chunk and _answer_raw and _answer_raw != "Not found in repository context":
+            try:
+                import google.generativeai as genai
+                from app.core.config import settings
+                if settings.GEMINI_API_KEY:
+                    genai.configure(api_key=settings.GEMINI_API_KEY)
+                    _model = genai.GenerativeModel("gemini-1.5-flash")
+                    _context = _answer_raw[:2000]
+                    _prompt = f"""You are a code analyst for a software repository. Answer the user's question using the code context below.
+
+Question: {question}
+
+Code Context:
+{_context}
+
+Give a clear, direct answer. Mention specific files and functions when relevant. Use bullet points for multiple points. Do not say 'based on the context provided'."""
+                    _synth = _model.generate_content(_prompt)
+                    _synthesized = (_synth.text or "").strip()
+                    if _synthesized and len(_synthesized) > 30:
+                        result = dict(result)
+                        result["answer"] = _synthesized
+                        result["mode"] = "gemini_synthesized"
+                        result["llm_model"] = "gemini-1.5-flash"
+            except Exception as _synth_err:
+                logger.warning(f"Ask Repo synthesis fallback failed: {_synth_err}")
+                # Keep the original answer — better than crashing
     except Exception as e:
         logger.error(f"AskRepo API Crash: {e}")
         # Return a safe, grounded error response instead of 500

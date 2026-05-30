@@ -71,7 +71,11 @@ function CategoryBlock({
                 {tech.name}
               </span>
               <span className="text-[10px] font-mono font-medium text-tertiary">
-                {(tech.confidence * 100).toFixed(0)}%
+                {tech.confidence >= 0.01
+                  ? `${(tech.confidence * 100).toFixed(0)}%`
+                  : tech.confidence > 0
+                  ? "<1%"
+                  : "—"}
               </span>
             </div>
             {showAudit && tech.evidence && tech.evidence.length > 0 && (

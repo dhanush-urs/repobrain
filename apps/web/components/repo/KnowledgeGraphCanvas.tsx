@@ -626,7 +626,7 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
 
               <g transform={`translate(${transform.x},${transform.y}) scale(${transform.scale})`}>
                 {/* Edges — filtered by edge family, colored by graph layer */}
-                {layoutDone && filteredEdges.map(edge => {
+                {layoutDone && filteredEdges.map((edge, edgeIdx) => {
                   const s = edge.sourceNode, t = edge.targetNode;
                   if (!s || !t) return null;
                   if (!isVisible(s) || !isVisible(t)) return null;
@@ -648,7 +648,7 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
                   const midY = (s.y + t.y) / 2 + ny;
                   const edgeLabel = (edge as any).label || edge.edge_type || "";
                   return (
-                    <g key={edge.id}>
+                    <g key={`edge-${edge.id ?? edge.source}-${edge.target ?? ""}-${edgeIdx}`}>
                       <line
                         x1={s.x + nx} y1={s.y + ny}
                         x2={t.x + nx} y2={t.y + ny}
@@ -678,7 +678,7 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
                 })}
 
                 {/* Nodes */}
-                {layoutDone && simNodes.map(node => {
+                {layoutDone && simNodes.map((node, nodeIdx) => {
                   if (!isVisible(node)) return null;
                   const r = nodeRadius(node);
                   const color = nodeColor(node, view);
@@ -690,7 +690,7 @@ export function KnowledgeGraphCanvas({ repoId, initialData, initialView, initial
 
                   return (
                     <g
-                      key={node.id}
+                      key={`node-${node.id}-${nodeIdx}`}
                       className="kg-node"
                       transform={`translate(${node.x},${node.y})`}
                       style={{ cursor: "pointer" }}

@@ -748,8 +748,8 @@ export function GraphClient({ repoId, initialData }: Props) {
   // Render helpers
   // ---------------------------------------------------------------------------
 
-  function edgeKey(e: GraphEdge) {
-    return `${e.source}--${e.target}`;
+  function edgeKey(e: GraphEdge, idx: number) {
+    return `edge-${e.source}--${e.target}-${idx}`;
   }
 
   function isEdgeHighlighted(e: GraphEdge): boolean {
@@ -926,13 +926,13 @@ export function GraphClient({ repoId, initialData }: Props) {
 
             <g transform={`translate(${pan.x},${pan.y}) scale(${zoom})`}>
               {/* Edges */}
-              {filteredEdges.map((edge) => {
+              {filteredEdges.map((edge, edgeIdx) => {
                 const pts = edgeEndpoints(edge);
                 if (!pts) return null;
                 const highlighted = isEdgeHighlighted(edge);
                 return (
                   <line
-                    key={edgeKey(edge)}
+                    key={edgeKey(edge, edgeIdx)}
                     x1={pts.x1}
                     y1={pts.y1}
                     x2={pts.x2}
@@ -946,7 +946,7 @@ export function GraphClient({ repoId, initialData }: Props) {
               })}
 
               {/* Nodes */}
-              {layoutNodes.map((node) => {
+              {layoutNodes.map((node, nodeIdx) => {
                 const r = nodeRadius(node);
                 const color = nodeColor(node.node_type);
                 const isSelected = selectedNode?.id === node.id;
@@ -957,7 +957,7 @@ export function GraphClient({ repoId, initialData }: Props) {
 
                 return (
                   <g
-                    key={node.id}
+                    key={`node-${node.id}-${nodeIdx}`}
                     data-node="true"
                     transform={`translate(${node.x},${node.y})`}
                     style={{

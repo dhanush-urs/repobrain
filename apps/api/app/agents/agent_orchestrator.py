@@ -18,7 +18,10 @@ from sqlalchemy.orm import Session
 
 from app.agents.architecture_agent import ArchitectureAgent
 from app.agents.coordinator_agent import CoordinatorAgent
+from app.agents.documentation_agent import DocumentationAgent
 from app.agents.flow_agent import FlowAgent
+from app.agents.onboarding_agent import OnboardingAgent
+from app.agents.refactor_agent import RefactorAgent
 from app.agents.risk_agent import RiskAgent
 from app.agents.test_agent import TestAgent
 from app.db.session import SessionLocal
@@ -285,13 +288,16 @@ class AgentOrchestrator:
         base_results: dict[str, dict] = {}
 
         agent_classes = {
-            "architecture": ArchitectureAgent,
-            "flow":         FlowAgent,
-            "risk":         RiskAgent,
-            "test":         TestAgent,
+            "architecture":  ArchitectureAgent,
+            "flow":          FlowAgent,
+            "risk":          RiskAgent,
+            "test":          TestAgent,
+            "documentation": DocumentationAgent,
+            "refactor":      RefactorAgent,
+            "onboarding":    OnboardingAgent,
         }
 
-        with ThreadPoolExecutor(max_workers=4) as executor:
+        with ThreadPoolExecutor(max_workers=7) as executor:
             futures = {
                 executor.submit(_run_agent_isolated, name, cls, repo_id): name
                 for name, cls in agent_classes.items()

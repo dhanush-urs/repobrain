@@ -63,14 +63,14 @@ function normalizeInsights(raw: any): OverviewInsights | null {
 function normalizeAnalysisState(rawStatus: string, insights: OverviewInsights | null): string {
   const s = rawStatus.toLowerCase();
   if (s === "failed" || s === "error" || s.includes("error")) return "ERROR";
-  if (s === "ready") return "READY";
+  // Both ready and embedded mean fully processed — show READY
+  if (s === "ready" || s === "embedded") return "READY";
 
   let stageIndex = 0;
   if (s === "cloning") stageIndex = 1;
   else if (["scanning", "indexed", "indexing"].includes(s)) stageIndex = 2;
   else if (["parsing", "classifying", "ingesting"].includes(s) || s === "parsed") stageIndex = 3;
-  else if (["embedding", "embedded"].includes(s)) stageIndex = 4;
-  else if (["finalizing"].includes(s)) stageIndex = 4;
+  else if (["embedding", "finalizing"].includes(s)) stageIndex = 4;
   else if (s === "running") stageIndex = 1;
 
   const STAGES = ["QUEUED", "CLONING", "SCANNING", "PARSING", "EMBEDDING", "READY"];
