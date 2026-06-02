@@ -4,10 +4,20 @@ import React, { useState, useRef, useEffect } from "react";
 import { SendHorizontal, Bot, User, Loader2 } from "lucide-react";
 import { askRepo } from "@/lib/api";
 
+type Citation = {
+  file_id?: string | null;
+  file_path?: string | null;
+  start_line?: number | null;
+  end_line?: number | null;
+  matched_lines?: number[];
+  chunk_id: string;
+  match_type?: string | null;
+};
+
 type Message = {
   role: "user" | "assistant";
   content: string;
-  citations?: Array<{ file: string; snippet?: string }>;
+  citations?: Citation[];
 };
 
 type Props = {
@@ -145,9 +155,15 @@ export function AskRepoChat({ repoId }: Props) {
                 <div className="mt-3 pt-3 border-t border-border/30 space-y-1.5">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary">Sources</p>
                   {msg.citations.map((c, ci) => (
-                    <div key={ci} className="text-[11px] font-mono text-muted/80 truncate">
-                      {c.file}
-                    </div>
+                    <a
+                      key={`cit-${ci}`}
+                      href={`/repos/${repoId}/files?path=${encodeURIComponent(c.file_path ?? "")}`}
+                      className="block text-[11px] font-mono text-info/70 hover:text-info truncate transition-colors"
+                      target="_blank"
+                      rel="noopener"
+                    >
+                      {c.file_path}
+                    </a>
                   ))}
                 </div>
               )}

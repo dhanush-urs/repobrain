@@ -96,12 +96,18 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
           <Card className="flex items-center justify-between p-8 primary-focus bg-transparent mb-6 shadow-none">
             {healthPct !== null && (
               <>
-                <div className="flex flex-col items-center gap-2">
+              <div className="flex flex-col items-center gap-2">
                   <span className="text-meta font-medium uppercase tracking-widest text-muted">
                     System Health
                   </span>
-                  <span className="text-[32px] font-medium tracking-tighter text-foreground">
+                  <span
+                    className="text-[32px] font-medium tracking-tighter text-foreground cursor-help"
+                    title="Score formula: Architecture 30% · Documentation 20% · Testing 20% · Coupling 15% · Complexity 15%"
+                  >
                     {healthPct}%
+                  </span>
+                  <span className="text-[9px] text-muted/50 text-center max-w-[160px] leading-relaxed">
+                    Architecture · Docs · Testing · Coupling · Complexity
                   </span>
                 </div>
                 <div className="h-16 w-px bg-border hidden sm:block mx-8" />
@@ -173,6 +179,33 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
                 <p className="text-[12px] text-muted">
                   {data?.status === "running" ? "Architecture analysis in progress…" : "No module data yet. Run a full analysis to generate architecture insights."}
                 </p>
+              </div>
+            )}
+
+            {/* Architecture quality score — only shown when data is present */}
+            {data?.architecture_score !== null && data?.architecture_score !== undefined && (
+              <div className="mt-4 pt-4 border-t border-border/20 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-muted">Architecture Quality</span>
+                  <span className={cn(
+                    "text-[12px] font-bold",
+                    data.architecture_score >= 85 ? "text-success" :
+                    data.architecture_score >= 70 ? "text-info" :
+                    data.architecture_score >= 50 ? "text-warning" : "text-critical"
+                  )}>
+                    {data.architecture_score}/100 — {data.architecture_label}
+                  </span>
+                </div>
+                {data.coupling_issues?.length > 0 && (
+                  <ul className="space-y-0.5">
+                    {(data.coupling_issues as string[]).slice(0, 3).map((issue: string, i: number) => (
+                      <li key={`coup-${i}`} className="text-[10px] text-warning/80 flex items-start gap-1">
+                        <span className="shrink-0 mt-0.5">·</span>
+                        <span>{issue}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
           </SectionCard>

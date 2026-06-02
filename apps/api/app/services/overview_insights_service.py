@@ -39,6 +39,14 @@ _INFRA_LANGS: frozenset[str] = frozenset({
     "nix", "powershell", "batch",
 })
 
+# TypeScript/JavaScript backend framework names — these override language-based classification.
+# NestJS, Express etc. are written in TypeScript but are backend services.
+_TS_BACKEND_FRAMEWORKS: frozenset[str] = frozenset({
+    "express", "fastify", "nestjs", "nestjs core", "koa", "hapi",
+    "hono", "elysia", "moleculer", "loopback", "adonis", "sails",
+    "strapi", "directus", "keystone",
+})
+
 # Framework name keywords → stack category (substring match)
 _FW_CATEGORY_KEYWORDS: dict[str, list[str]] = {
     "Backend": [
@@ -443,11 +451,14 @@ class OverviewInsightsService:
                     "evidence": ["Detected during ingestion"],
                 })
 
+        # Build the raw_fw_string from the repo column for architecture override
+        raw_fw_string: str = repo.detected_frameworks or ""
         architecture_mode = self._derive_architecture_mode(
             backend_files=backend_files,
             frontend_files=frontend_files,
             infra_files=infra_files,
             total_categorized=total_categorized,
+            detected_frameworks=raw_fw_string,
         )
 
         # Remove Ecosystem entries with zero confidence — 0% is meaningless noise
@@ -471,34 +482,44 @@ class OverviewInsightsService:
         frontend_files: int,
         infra_files: int,
         total_categorized: int,
+        detected_frameworks: str = "",
     ) -> str:
         """
         Architecture mode derived from actual file count ratios.
-        No hardcoded multipliers — proportions are relative to the repo itself.
+        TypeScript/JS backend frameworks override the language-based classification —
+        NestJS is TypeScript but is definitively a backend service, not a frontend app.
         """
         if total_categorized == 0:
             return "unknown"
 
-        backend_ratio = backend_files / total_categorized
+        backend_ratio  = backend_files  / total_categorized
         frontend_ratio = frontend_files / total_categorized
-        infra_ratio = infra_files / total_categorized
+        infra_ratio    = infra_files    / total_categorized
+
+        # Check if any detected framework is a known TS/JS backend framework.
+        # This overrides the language-based classification.
+        fw_lower = (detected_frameworks or "").lower()
+        has_ts_backend_fw = any(fw in fw_lower for fw in _TS_BACKEND_FRAMEWORKS)
 
         if infra_ratio > max(backend_ratio, frontend_ratio):
             return "infra"
 
-        if backend_ratio > 0 and frontend_ratio == 0:
+        # TS/JS backend framework present and only frontend langs detected → backend_service
+        if has_ts_backend_fw and backend_files == 0 and frontend_files > 0:
             return "backend_service"
 
-        if frontend_ratio > 0 and backend_ratio == 0:
+        if backend_files > 0 and frontend_files == 0:
+            return "backend_service"
+
+        if frontend_files > 0 and backend_files == 0 and not has_ts_backend_fw:
             return "frontend_app"
 
-        # Require a non-trivial frontend share (≥20%) to qualify as fullstack.
-        # Repos that are mostly backend (≥70%) with only incidental JS/HTML are
-        # not fullstack — they are backend services with some scripting.
-        if backend_ratio >= 0.70 and frontend_ratio < 0.20:
-            return "backend_service"
+        if backend_files > 0 and frontend_files > 0:
+            if backend_ratio / frontend_ratio >= 5.0:
+                return "backend_service"
+            return "fullstack"
 
-        return "fullstack"
+        return "unknown"
 
     # ------------------------------------------------------------------
     # Internal: empty response — all zeros, no fake state

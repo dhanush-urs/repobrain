@@ -37,6 +37,9 @@ export function mergeAgentData(raw: any): any {
     health_breakdown: coordinator.health_breakdown ?? arch.health_breakdown ?? null,
     architecture_summary: arch.summary ?? refinedArch.summary ?? null,
     architecture_style: arch.architecture_style ?? refinedArch.architecture_style ?? null,
+    architecture_score: arch.architecture_score ?? refinedArch.architecture_score ?? null,
+    architecture_label: arch.architecture_label ?? refinedArch.architecture_label ?? null,
+    coupling_issues: arch.coupling_issues ?? refinedArch.coupling_issues ?? [],
     // Flow
     flows: flow.flows ?? flow.workflows ?? [],
     // Risk

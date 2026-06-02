@@ -212,35 +212,56 @@ def _deterministic_synthesis(arch: dict, flow: dict, risk: dict, test: dict) -> 
             "these are on critical execution paths, high-risk, and untested."
         )
 
-    # Health score — test coverage 0% must drop score significantly
-    score = 70  # baseline
-    if overall_risk == "high":
-        score -= 20
-    elif overall_risk == "medium":
-        score -= 10
-    if test_ratio < 0.01:
-        # Zero test coverage — significant quality risk, must be reflected
-        score -= 20
-        insights.append("Zero test coverage detected — system reliability cannot be verified.")
-    elif test_ratio < 0.1:
-        score -= 12
-    elif test_ratio < 0.2:
-        score -= 6
-    if connectivity < 0.2:
-        score -= 8
-    elif connectivity < 0.3:
-        score -= 4
-    if len(layer_names) >= 3:
-        score += 8
-    # Flow confidence basis penalty — import-only is not high confidence
-    confidence_basis = flow.get("confidence_basis", "unknown")
+    # Health score — explicit weighted formula for transparency
+    # Weights: architecture 30%, testing 20%, connectivity 20%, risk 15%, flow_confidence 15%
+    HEALTH_WEIGHTS = {
+        "architecture": 0.30,
+        "testing": 0.20,
+        "connectivity": 0.20,
+        "risk": 0.15,
+        "flow_confidence": 0.15,
+    }
+
+    # Raw component scores (0-100)
+    # Architecture: more layers = better structure
+    arch_raw = min(100, len(layer_names) * 20 + 40) if layer_names else 40
+    # Testing: test_ratio converted to 0-100 (cap at 40% ratio = 100)
+    test_raw = min(100, int(test_ratio * 250))
+    # Connectivity: files connected in dep graph (0-100)
+    connect_raw = min(100, int(connectivity * 150))
+    # Risk: inverted (high risk = low score)
+    risk_raw = 30 if overall_risk == "high" else 60 if overall_risk == "medium" else 85
+    # Flow confidence basis penalty
     if confidence_basis in ("import", "inferred", "no_edges"):
-        score -= 8
-        insights.append(
-            f"Execution flow is based on {confidence_basis.replace('_', ' ')} signals only — "
-            "runtime behavior is not verified."
-        )
+        flow_raw = 30
+    elif confidence_basis in ("call_graph", "semantic"):
+        flow_raw = 85
+    else:
+        flow_raw = 55
+
+    # Weighted health score
+    score = int(
+        arch_raw * HEALTH_WEIGHTS["architecture"]
+        + test_raw * HEALTH_WEIGHTS["testing"]
+        + connect_raw * HEALTH_WEIGHTS["connectivity"]
+        + risk_raw * HEALTH_WEIGHTS["risk"]
+        + flow_raw * HEALTH_WEIGHTS["flow_confidence"]
+    )
+
+    # Penalty for zero test coverage — must be visible in score
+    if test_ratio < 0.01:
+        score = max(10, score - 20)
+        insights.append("Zero test coverage detected — system reliability cannot be verified.")
+
     score = max(10, min(100, score))
+
+    health_formula = {
+        "architecture": round(arch_raw * HEALTH_WEIGHTS["architecture"], 1),
+        "testing": round(test_raw * HEALTH_WEIGHTS["testing"], 1),
+        "connectivity": round(connect_raw * HEALTH_WEIGHTS["connectivity"], 1),
+        "risk": round(risk_raw * HEALTH_WEIGHTS["risk"], 1),
+        "flow_confidence": round(flow_raw * HEALTH_WEIGHTS["flow_confidence"], 1),
+    }
 
     if score >= 80:
         health_label = "excellent"
@@ -265,6 +286,7 @@ def _deterministic_synthesis(arch: dict, flow: dict, risk: dict, test: dict) -> 
         "recommendations": recommendations[:5],
         "health_score": score,
         "health_label": health_label,
+        "health_formula": health_formula,
         "llm_used": False,
         "llm_model": None,
     }

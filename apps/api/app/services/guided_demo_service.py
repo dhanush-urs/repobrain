@@ -165,8 +165,33 @@ class GuidedDemoService:
 
         # Real code languages only (filter out CSS, HTML, Dockerfile, etc.)
         all_langs = sorted({r[2] for r in file_rows if r[2]})
-        code_langs = _filter_code_langs(all_langs)
-        # Fallback: if filtering removes everything, use top 3 by file count
+        
+        # Build language list prioritizing source (programming) languages over config/markup/data
+        # This prevents JS from frontend files appearing before Python in a Python-primary project
+        _SOURCE_LANGS = {
+            "python", "java", "javascript", "typescript", "go", "rust",
+            "c", "c++", "ruby", "php", "scala", "kotlin", "swift",
+            "objective-c", "elixir", "haskell", "r", "julia", "dart",
+            "perl", "lua", "groovy", "clojure", "erlang", "f#",
+        }
+        
+        # Count files per language
+        lang_counts: dict[str, int] = {}
+        for r in file_rows:
+            if r[2]:
+                lang_counts[r[2]] = lang_counts.get(r[2], 0) + 1
+        
+        # Separate source languages from markup/config
+        source_counts = {k: v for k, v in lang_counts.items() if k.lower() in _SOURCE_LANGS}
+        other_counts = {k: v for k, v in lang_counts.items() if k.lower() not in _SOURCE_LANGS}
+        
+        # Source languages first (by count desc), then others (by count desc)
+        code_langs = (
+            [k for k, _ in sorted(source_counts.items(), key=lambda x: x[1], reverse=True)]
+            + [k for k, _ in sorted(other_counts.items(), key=lambda x: x[1], reverse=True)]
+        )
+        
+        # Fallback: if filtering removes everything (no language info), use top 3 by file count
         if not code_langs:
             lang_counts = Counter(r[2] for r in file_rows if r[2])
             code_langs = [l for l, _ in lang_counts.most_common(3)]
@@ -226,7 +251,15 @@ class GuidedDemoService:
                     if enhanced.get("summary_what_it_does"):
                         summary["what_it_does"] = enhanced["summary_what_it_does"]
                     if enhanced.get("presentation_script"):
-                        summary["presentation_script"] = enhanced["presentation_script"]
+                        # Hallucination guard: reject script if it contains terms not in verified data
+                        _script = enhanced["presentation_script"]
+                        if self._is_grounded_script(_script, ctx["frameworks"], ctx["languages"]):
+                            summary["presentation_script"] = _script
+                        else:
+                            logger.warning(
+                                "LLM presentation_script rejected — contains unverified technology claims. "
+                                "Using deterministic script."
+                            )
                     if enhanced.get("architecture_style"):
                         summary["architecture_style"] = enhanced["architecture_style"]
                     mode = "llm_enhanced"
@@ -1413,3 +1446,28 @@ Generate 12-14 viva questions specific to THIS repository. Include at least 2 de
             parts.append("high overall risk score")
         return "Central module: " + ", ".join(parts) + "."
 
+    @staticmethod
+    def _is_grounded_script(enhanced: str, verified_frameworks: list[str], verified_langs: list[str]) -> bool:
+        """
+        Return False if the enhanced script contains technology terms that are not
+        present in the verified frameworks or languages from actual repository data.
+        Used to catch LLM hallucinations like 'ML/AI integration', 'Kubernetes',
+        'microservices', 'streaming', etc. being added to non-ML repos.
+        """
+        _HALLUCINATION_TERMS = {
+            "machine learning", "deep learning", "neural network", "neural net",
+            "natural language processing", "nlp", "computer vision",
+            "embedding", "inference", "model training", "model inference",
+            "kubernetes", "k8s", "microservice", "service mesh",
+            "event-driven", "event driven", "distributed system",
+            "real-time processing", "stream processing", "kafka", "rabbitmq",
+            "celery", "redis queue", "message queue", "message broker",
+        }
+        verified_lower = {f.lower() for f in (verified_frameworks + verified_langs)}
+        e_lower = enhanced.lower()
+        for term in _HALLUCINATION_TERMS:
+            if term in e_lower:
+                # Allow term if it's in the verified tech stack
+                if not any(term in v or v in term for v in verified_lower):
+                    return False
+        return True

@@ -15,10 +15,23 @@ def build_system_prompt(intent: str = "") -> str:
         "'probably', 'might', 'could be', or any speculative language.\n"
         "5. Every claim MUST be traceable to a specific file and line in the provided context.\n"
         "6. If multiple snippets are relevant, synthesize them — but only from what is shown.\n"
-        "7. Write in plain prose. No markdown bold, no bullet headers, no section labels.\n"
+        "7. Never invent functions, files, or behaviors not present in the context.\n"
         "8. Do not repeat the question. Start directly with the answer.\n"
         "9. If context is insufficient, say: 'Not found in repository context' — nothing else.\n"
         "10. Never generate explanations based on the programming language or framework in general.\n"
+    )
+
+    # Structured output format suffix — appended to ALL intents
+    _STRUCTURED_SUFFIX = (
+        "\n"
+        "Format your answer with these sections when applicable:\n"
+        "**Summary** — One sentence direct answer.\n"
+        "**Files Involved** — List the relevant files (with paths).\n"
+        "**How It Works** — Step-by-step explanation if the question involves logic or flow.\n"
+        "**Important Notes** — Edge cases, warnings, or caveats.\n"
+        "\n"
+        "Keep answers concise and grounded in the code context provided.\n"
+        "Never invent functions, files, or behaviors not present in the context.\n"
     )
 
     # Intent-specific answer shape — still grounded only
@@ -58,7 +71,9 @@ def build_system_prompt(intent: str = "") -> str:
             "in the provided context. Mention the source file. 2-4 sentences."
         )
 
+    base += _STRUCTURED_SUFFIX
     return base
+
 
 
 def build_user_prompt(question: str, retrieved_chunks: list[dict], intent: str = "general") -> str:
@@ -97,6 +112,13 @@ def _intent_hint_for_prompt(intent: str) -> str:
         return (
             "ANSWER SHAPE: State where the symbol is defined and where it is used. "
             "2-3 sentences. Include the file path and line if available in the evidence.\n\n"
+        )
+    if intent in ("semantic_qa",):
+        return (
+            "ANSWER SHAPE: Explain the concept or behavior in plain English, "
+            "grounded in the specific code shown in context. "
+            "Describe WHAT the code does and HOW, not just where it lives. "
+            "2-4 sentences. Start with a direct answer, then cite the relevant file(s).\n\n"
         )
     return ""
 
