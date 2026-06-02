@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.agents import router as agents_router
+from app.api.v1.blueprint import router as blueprint_router
 from app.api.v1.files import router as files_router
 from app.api.v1.flows import router as flows_router
 from app.api.v1.graph import router as graph_router
@@ -39,3 +40,4 @@ api_router.include_router(self_heal_router)
 api_router.include_router(intelligence_router)
 api_router.include_router(webhooks_router)
 api_router.include_router(refresh_jobs_router)
+api_router.include_router(blueprint_router)
