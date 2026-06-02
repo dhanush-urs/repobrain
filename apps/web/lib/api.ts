@@ -1020,6 +1020,19 @@ export type BlueprintResult = {
   onboarding_guide: BlueprintOnboardingGuide;
   build_plan: BlueprintBuildStep[];
   coding_prompt: string;
+  // New v2 sections
+  api_specification?: any[];
+  data_models?: any[];
+  configuration_map?: any[];
+  dependency_graph?: any;
+  function_call_graph?: any[];
+  database_schema?: any;
+  frontend_backend_map?: any[];
+  architecture_diagrams?: any;
+  rebuild_prompts?: any;
+  confidence_report?: any;
+  repository_risks?: any[];
+  gap_analysis?: any[];
   metadata: {
     total_files: number;
     total_edges: number;
@@ -1027,6 +1040,14 @@ export type BlueprintResult = {
     languages: string[];
     architecture_style: string;
     project_type: string;
+    apis_detected?: number;
+    models_detected?: number;
+    tables_detected?: number;
+    env_vars_detected?: number;
+    risks_detected?: number;
+    gaps_detected?: number;
+    content_coverage_pct?: number;
+    overall_confidence?: number;
   };
 };
 
