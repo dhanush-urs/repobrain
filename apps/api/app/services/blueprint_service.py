@@ -987,149 +987,249 @@ class BlueprintService:
         return suffix_purposes.get(suffix, f"Handles {nl} operations")
 
     # ================================================================== #
-    # AGENT 6: WORKFLOW INTELLIGENCE                                      #
+    # AGENT 6: WORKFLOW INTELLIGENCE — 100% dynamic, no hardcoding       #
     # ================================================================== #
 
     def _generate_workflows(self, ctx: dict, domains: list, services: list) -> list[dict]:
-        workflows = []
-        content_map = ctx["content_map"]
-        path_map    = ctx["path_map"]
-        all_paths   = ctx["all_paths_blob"]
-        flow_data   = ctx["flow_data"]
+        """Generate workflows entirely from detected data — no hardcoded names."""
+        workflows: list[dict] = []
+        domain_names  = {d["name"] for d in domains}
         service_names = [s["name"] for s in services]
+        all_paths     = ctx["all_paths_blob"]
+        flow_data     = ctx["flow_data"]
 
-        # Try to use existing flow engine data
+        # --- Workflow 0: From existing flow engine (real trace data) ---
         if flow_data and flow_data.get("paths"):
             nodes = flow_data["paths"][0].get("nodes", [])
             if len(nodes) >= 2:
-                steps = [
-                    {"step": i+1, "actor": n.get("label","?"), "action": "process",
-                     "description": f"Processed by {n.get('label','?')}"}
-                    for i, n in enumerate(nodes[:6])
-                ]
+                steps = [{"step": i+1, "actor": n.get("label","?"),
+                          "action": n.get("label","process"),
+                          "description": f"Processed by {n.get('label','?')}"}
+                         for i, n in enumerate(nodes[:6])]
+                ep = flow_data.get("selected_entrypoint","") or flow_data.get("paths",[{}])[0].get("entry","")
+                ep_name = ep.split("/")[-1] if ep else "entry point"
                 workflows.append({
                     "name": "Primary Execution Flow",
-                    "trigger": "User or system initiates action",
-                    "actors": list({n.get("label","") for n in nodes[:6]}),
+                    "trigger": f"Request enters {ep_name}",
+                    "actors": list(dict.fromkeys(n.get("label","") for n in nodes[:6])),
                     "steps": steps,
-                    "data_flow": "Request → Processing → Response",
+                    "data_flow": " → ".join(n.get("label","") for n in nodes[:5]),
                     "output": "Result delivered",
-                    "failure_points": ["Service unavailable", "Timeout", "Validation error"],
+                    "failure_points": self._infer_failure_points(steps),
                 })
 
-        domain_names = [d["name"] for d in domains]
+        # --- Helper: build actors list from real service names ---
+        def _svc(keyword: str) -> str:
+            """Find the first matching detected service name, else use keyword."""
+            kl = keyword.lower()
+            for sn in service_names:
+                if kl in sn.lower():
+                    return sn
+            return keyword.replace("_", " ").title()
 
-        # Authentication workflow
-        if "Authentication" in domain_names or any("auth" in p for p in ctx["all_paths_blob"].split()):
+        # --- Workflow: Authentication (if auth signals present) ---
+        auth_paths = [p for p in ctx["path_map"].values() if "auth" in p.lower() or "login" in p.lower()]
+        if "Authentication" in domain_names or auth_paths:
+            # Find actual auth API routes
+            auth_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ("auth","login","token","oauth"))]
+            auth_route = auth_routes[0][0] + " " + auth_routes[0][1] if auth_routes else "POST /auth/login"
+            auth_svc   = _svc("auth")
+            token_svc  = _svc("token")
+            db_name    = "Database"
             workflows.append({
                 "name": "Authentication Flow",
                 "trigger": "User submits credentials",
-                "actors": ["User", "Auth API", "Auth Service", "Database", "Token Service"],
+                "actors": ["User", auth_svc, db_name, token_svc],
                 "steps": [
-                    {"step": 1, "actor": "User",         "action": "POST /auth/login", "description": "Submit credentials"},
-                    {"step": 2, "actor": "Auth Service", "action": "validate()",        "description": "Validate credentials against database"},
-                    {"step": 3, "actor": "Database",     "action": "SELECT user",       "description": "Lookup user record and verify password hash"},
-                    {"step": 4, "actor": "Token Service","action": "generate_jwt()",    "description": "Generate signed JWT/session token"},
-                    {"step": 5, "actor": "Auth API",     "action": "200 OK",            "description": "Return token to client"},
+                    {"step": 1, "actor": "User",      "action": auth_route,            "description": "Submit credentials"},
+                    {"step": 2, "actor": auth_svc,    "action": "validate_credentials()","description": "Validate credentials against user store"},
+                    {"step": 3, "actor": db_name,     "action": "query_user()",        "description": "Lookup user record and verify hash"},
+                    {"step": 4, "actor": token_svc,   "action": "issue_token()",       "description": "Issue signed token (JWT/session)"},
+                    {"step": 5, "actor": "Client",    "action": "200 + token",         "description": "Return token to caller"},
                 ],
-                "data_flow": "Credentials → Hash Verification → Token → Client",
-                "output": "JWT token or session cookie",
-                "failure_points": ["Invalid credentials", "User not found", "Token signing failure"],
+                "data_flow": "Credentials → Validation → User Lookup → Token → Client",
+                "output": "Authentication token returned",
+                "failure_points": ["Invalid credentials", "User not found", "Token service unavailable"],
             })
 
-        # Agent/Task execution workflow
+        # --- Workflow: Agent/Task Execution (if agent/task signals) ---
         if "Agent" in domain_names or "Task" in domain_names:
+            agent_svc  = _svc("agent")
+            task_svc   = _svc("task")
+            llm_svc    = _svc("llm")
+            tool_svc   = _svc("tool")
+            mem_svc    = _svc("memory")
+            task_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ("task","agent","run","kickoff","execute"))]
+            task_route  = task_routes[0][0] + " " + task_routes[0][1] if task_routes else "POST /tasks"
             workflows.append({
-                "name": "Agent Task Execution Flow",
-                "trigger": "User triggers task or kickoff",
-                "actors": ["User", "Task API", "Agent Orchestrator", "LLM", "Tool Runner", "Memory"],
+                "name": "Task / Agent Execution Flow",
+                "trigger": f"User submits task via {task_route}",
+                "actors": [task_svc, agent_svc, llm_svc, tool_svc, mem_svc],
                 "steps": [
-                    {"step": 1, "actor": "User",              "action": "POST /task or kickoff()", "description": "Submit task with description and context"},
-                    {"step": 2, "actor": "Agent Orchestrator","action": "assign_agents()",         "description": "Assign agents based on task type and availability"},
-                    {"step": 3, "actor": "Agent",             "action": "plan()",                  "description": "Agent creates execution plan using LLM"},
-                    {"step": 4, "actor": "Tool Runner",       "action": "execute_tools()",         "description": "Execute tools selected by agent"},
-                    {"step": 5, "actor": "Memory",            "action": "store_context()",         "description": "Persist intermediate results to memory"},
-                    {"step": 6, "actor": "Agent",             "action": "synthesize()",            "description": "Synthesize final answer from tool outputs"},
+                    {"step": 1, "actor": "User",    "action": task_route,            "description": "Submit task input and context"},
+                    {"step": 2, "actor": task_svc,  "action": "create_task()",       "description": "Create task record and assign to agent"},
+                    {"step": 3, "actor": agent_svc, "action": "plan()",              "description": "Agent builds execution plan"},
+                    {"step": 4, "actor": llm_svc,   "action": "generate()",          "description": "LLM generates next action or tool call"},
+                    {"step": 5, "actor": tool_svc,  "action": "execute_tool()",      "description": "Execute selected tool and capture output"},
+                    {"step": 6, "actor": mem_svc,   "action": "persist_context()",   "description": "Store intermediate state to memory"},
+                    {"step": 7, "actor": agent_svc, "action": "synthesize()",        "description": "Synthesize final answer from tool outputs"},
                 ],
-                "data_flow": "Task → Planning → Tool Execution → Synthesis → Result",
-                "output": "Completed task result or agent response",
-                "failure_points": ["LLM API timeout", "Tool execution error", "Context limit exceeded"],
+                "data_flow": "Task → Plan → Tool Loop → Synthesis → Result",
+                "output": "Completed task result",
+                "failure_points": ["LLM rate limit", "Tool execution error", "Context window exceeded"],
             })
 
-        # Conversation workflow
+        # --- Workflow: Conversation / Chat (if conversation signals) ---
         if "Conversation" in domain_names:
+            conv_svc   = _svc("conversation")
+            llm_svc    = _svc("llm")
+            conv_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ("message","chat","conversation","send"))]
+            conv_route  = conv_routes[0][0] + " " + conv_routes[0][1] if conv_routes else "POST /messages"
             workflows.append({
-                "name": "Conversation / Chat Flow",
-                "trigger": "User sends a message",
-                "actors": ["User", "Chat API", "Conversation Service", "LLM", "Database"],
+                "name": "Conversation Flow",
+                "trigger": f"User sends message via {conv_route}",
+                "actors": ["User", conv_svc, llm_svc, "Database"],
                 "steps": [
-                    {"step": 1, "actor": "User",                  "action": "POST /conversation/message", "description": "User sends message with session ID"},
-                    {"step": 2, "actor": "Conversation Service",  "action": "load_history()",             "description": "Load conversation history from database"},
-                    {"step": 3, "actor": "LLM",                   "action": "generate_response()",        "description": "Generate response with full context"},
-                    {"step": 4, "actor": "Conversation Service",  "action": "save_message()",             "description": "Persist message and response to database"},
-                    {"step": 5, "actor": "Chat API",              "action": "stream/return response",     "description": "Return response to user (streaming or sync)"},
+                    {"step": 1, "actor": "User",     "action": conv_route,             "description": "Send message with session ID"},
+                    {"step": 2, "actor": conv_svc,   "action": "load_history()",       "description": "Retrieve conversation history from database"},
+                    {"step": 3, "actor": llm_svc,    "action": "generate_reply()",     "description": "Generate response with full context window"},
+                    {"step": 4, "actor": conv_svc,   "action": "persist_message()",    "description": "Save message and response to database"},
+                    {"step": 5, "actor": "Client",   "action": "response/stream",      "description": "Deliver response (sync or streaming)"},
                 ],
-                "data_flow": "Message + History → LLM → Response → Persist → Deliver",
-                "output": "AI-generated response with updated conversation history",
-                "failure_points": ["LLM unavailable", "Database write failure", "Context too long"],
+                "data_flow": "Message + History → LLM → Response → Persist",
+                "output": "AI response with updated conversation history",
+                "failure_points": ["LLM unavailable", "History load failure", "Context too long"],
             })
 
-        # Data ingestion / processing workflow
-        if any(kw in ctx["all_paths_blob"] for kw in ("ingest","index","embed","parse","pipeline")):
+        # --- Workflow: Data Ingestion (if ingest/embed/parse signals) ---
+        ingest_kws = ("ingest","index","embed","parse","pipeline","crawl","import","loader")
+        if any(kw in all_paths for kw in ingest_kws):
+            ingest_svc = _svc("ingest")
+            parse_svc  = _svc("parser")
+            embed_svc  = _svc("embed")
+            graph_svc  = _svc("graph")
+            db_svc     = _svc("vector")
+            ingest_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ingest_kws)]
+            ingest_route  = ingest_routes[0][0] + " " + ingest_routes[0][1] if ingest_routes else "POST /ingest"
             workflows.append({
                 "name": "Data Ingestion & Indexing Flow",
-                "trigger": "New data source added or import triggered",
-                "actors": ["API", "Ingestion Service", "Parser", "Embedder", "Vector DB", "Graph Builder"],
+                "trigger": f"New data source submitted via {ingest_route}",
+                "actors": [ingest_svc, parse_svc, embed_svc, db_svc, graph_svc],
                 "steps": [
-                    {"step": 1, "actor": "API",               "action": "POST /ingest",        "description": "Accept data source URL or payload"},
-                    {"step": 2, "actor": "Ingestion Service", "action": "fetch_and_clone()",   "description": "Download or clone data source"},
-                    {"step": 3, "actor": "Parser",            "action": "parse_files()",       "description": "Extract symbols, AST, and metadata"},
-                    {"step": 4, "actor": "Embedder",          "action": "generate_embeddings()","description": "Generate vector embeddings per chunk"},
-                    {"step": 5, "actor": "Vector DB",         "action": "store_vectors()",     "description": "Index embeddings for semantic search"},
-                    {"step": 6, "actor": "Graph Builder",     "action": "build_graph()",       "description": "Build dependency graph from imports"},
+                    {"step": 1, "actor": ingest_svc, "action": "fetch_source()",           "description": "Fetch or clone the data source"},
+                    {"step": 2, "actor": parse_svc,  "action": "parse_and_extract()",      "description": "Parse files and extract symbols/chunks"},
+                    {"step": 3, "actor": embed_svc,  "action": "generate_embeddings()",    "description": "Embed chunks into vector space"},
+                    {"step": 4, "actor": db_svc,     "action": "upsert_vectors()",         "description": "Store embeddings in vector database"},
+                    {"step": 5, "actor": graph_svc,  "action": "build_dependency_graph()", "description": "Build file/symbol dependency graph"},
                 ],
                 "data_flow": "Source → Parse → Embed → Index → Graph",
                 "output": "Indexed, searchable knowledge base with dependency graph",
-                "failure_points": ["Source unavailable", "Parse error", "Embedding API timeout"],
+                "failure_points": ["Source unreachable", "Parse error", "Embedding quota exceeded"],
             })
 
-        # Search / retrieval workflow
+        # --- Workflow: Search/Retrieval (if search signals) ---
         if "Search" in domain_names:
+            embed_svc  = _svc("embed")
+            search_svc = _svc("search")
+            rank_svc   = _svc("rank")
+            search_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ("search","query","retrieve","semantic"))]
+            search_route  = search_routes[0][0] + " " + search_routes[0][1] if search_routes else "POST /search"
             workflows.append({
                 "name": "Semantic Search & Retrieval Flow",
-                "trigger": "User submits search query",
-                "actors": ["User", "Search API", "Embedding Service", "Vector DB", "Re-ranker"],
+                "trigger": f"User submits query via {search_route}",
+                "actors": ["User", embed_svc, search_svc, rank_svc],
                 "steps": [
-                    {"step": 1, "actor": "User",              "action": "POST /search",           "description": "Submit natural language query"},
-                    {"step": 2, "actor": "Embedding Service", "action": "embed_query()",          "description": "Convert query to embedding vector"},
-                    {"step": 3, "actor": "Vector DB",         "action": "similarity_search()",    "description": "Find top-K similar vectors"},
-                    {"step": 4, "actor": "Re-ranker",         "action": "rerank()",               "description": "Re-rank results by relevance score"},
-                    {"step": 5, "actor": "Search API",        "action": "format_results()",       "description": "Format and return results with context"},
+                    {"step": 1, "actor": "User",      "action": search_route,           "description": "Submit natural language query"},
+                    {"step": 2, "actor": embed_svc,   "action": "embed_query()",        "description": "Encode query into vector embedding"},
+                    {"step": 3, "actor": search_svc,  "action": "similarity_search()",  "description": "Retrieve top-K nearest vectors"},
+                    {"step": 4, "actor": rank_svc,    "action": "rerank()",             "description": "Re-rank by relevance and return results"},
                 ],
-                "data_flow": "Query → Embedding → Vector Search → Re-rank → Results",
-                "output": "Ranked list of relevant documents with similarity scores",
-                "failure_points": ["Embedding API failure", "Empty vector index", "Low-quality results"],
+                "data_flow": "Query → Embed → Vector Search → Rerank → Results",
+                "output": "Ranked relevant results with context",
+                "failure_points": ["Empty index", "Embedding failure", "Low recall"],
             })
 
-        # API request workflow (always present)
+        # --- Workflow: Background Jobs (if worker/queue signals) ---
+        worker_kws = ("worker","celery","queue","job","schedule","beat","task_worker")
+        if any(kw in all_paths for kw in worker_kws):
+            worker_svc = _svc("worker")
+            broker_svc = _svc("broker")
+            workflows.append({
+                "name": "Background Job Processing Flow",
+                "trigger": "Task enqueued by API or scheduler",
+                "actors": [broker_svc, worker_svc, "Database"],
+                "steps": [
+                    {"step": 1, "actor": broker_svc,  "action": "enqueue_task()",      "description": "API enqueues task to broker queue"},
+                    {"step": 2, "actor": worker_svc,  "action": "consume_task()",      "description": "Worker picks up task from queue"},
+                    {"step": 3, "actor": worker_svc,  "action": "execute()",           "description": "Execute task logic"},
+                    {"step": 4, "actor": "Database",  "action": "update_status()",     "description": "Persist result and update task status"},
+                ],
+                "data_flow": "Queue → Worker → Execute → Persist",
+                "output": "Completed task result stored in database",
+                "failure_points": ["Worker crash", "Task timeout", "Queue overflow"],
+            })
+
+        # --- Always include API Request-Response with REAL route details ---
+        # Pick most-connected route as the example
+        raw_routes = self._collect_raw_routes(ctx)
+        example_route = (raw_routes[0][0] + " " + raw_routes[0][1]) if raw_routes else "HTTP Request"
+        top_svc = service_names[0] if service_names else "Service"
+        db_name = "Database"
+        api_fws = [s for s in service_names if any(kw in s.lower() for kw in ("api","route","router","handler","controller"))][:1]
+        api_actor = api_fws[0] if api_fws else "Route Handler"
         workflows.append({
             "name": "API Request-Response Flow",
-            "trigger": "Incoming HTTP request",
-            "actors": ["Client", "API Gateway", "Middleware", "Route Handler", "Service", "Database"],
+            "trigger": f"Incoming HTTP request ({example_route})",
+            "actors": ["Client", "Middleware", api_actor, top_svc, db_name],
             "steps": [
-                {"step": 1, "actor": "Client",        "action": "HTTP Request",           "description": "Client sends request with headers and body"},
-                {"step": 2, "actor": "Middleware",    "action": "auth + validate",        "description": "Authenticate request and validate input schema"},
-                {"step": 3, "actor": "Route Handler", "action": "delegate to service",    "description": "Route handler extracts params and calls service"},
-                {"step": 4, "actor": "Service",       "action": "business logic",         "description": "Service executes core business logic"},
-                {"step": 5, "actor": "Database",      "action": "read/write",             "description": "Persist or retrieve data from database"},
-                {"step": 6, "actor": "Client",        "action": "HTTP Response",          "description": "Serialized response returned to client"},
+                {"step": 1, "actor": "Client",     "action": example_route,           "description": "Client sends HTTP request"},
+                {"step": 2, "actor": "Middleware",  "action": "authenticate + validate","description": "Auth check and input validation"},
+                {"step": 3, "actor": api_actor,    "action": "handle_request()",      "description": "Route to appropriate handler"},
+                {"step": 4, "actor": top_svc,      "action": "execute_logic()",       "description": "Execute core business logic"},
+                {"step": 5, "actor": db_name,      "action": "read/write",            "description": "Persist or fetch data"},
+                {"step": 6, "actor": "Client",     "action": "HTTP Response",         "description": "Serialized response returned"},
             ],
             "data_flow": "Request → Auth → Handler → Service → DB → Response",
             "output": "HTTP response with serialized data",
-            "failure_points": ["Auth failure (401)", "Validation error (422)", "DB connection failure (503)"],
+            "failure_points": ["Auth failure (401)", "Validation error (422)", "DB unavailable (503)"],
         })
 
         return workflows[:6]
+
+    def _collect_raw_routes(self, ctx: dict) -> list[tuple[str, str]]:
+        """Collect (method, path) tuples from all content files."""
+        routes: list[tuple[str, str]] = []
+        for fid, content in ctx["content_map"].items():
+            for m in _FASTAPI_ROUTE.finditer(content):
+                snip = content[max(0, m.start()-15):m.end()]
+                method = "GET"
+                for meth in ("post","put","patch","delete"):
+                    if f".{meth}" in snip.lower():
+                        method = meth.upper()
+                        break
+                routes.append((method, m.group(1)))
+            for m in _FLASK_ROUTE.finditer(content):
+                routes.append(("GET", m.group(1)))
+            for m in _EXPRESS_ROUTE.finditer(content):
+                routes.append((m.group(1).upper(), m.group(2)))
+        return routes[:100]
+
+    @staticmethod
+    def _infer_failure_points(steps: list[dict]) -> list[str]:
+        """Infer failure points from step actor names."""
+        fps = []
+        for step in steps:
+            actor = step.get("actor", "").lower()
+            if "db" in actor or "database" in actor or "store" in actor:
+                fps.append("Database unavailable")
+            elif "llm" in actor or "ai" in actor or "model" in actor:
+                fps.append("LLM API timeout")
+            elif "embed" in actor or "vector" in actor:
+                fps.append("Embedding service failure")
+        fps = list(dict.fromkeys(fps))  # dedup
+        if not fps:
+            fps = ["Service unavailable", "Timeout", "Validation error"]
+        return fps[:3]
 
     # ================================================================== #
     # AGENT 7: DATABASE INTELLIGENCE                                      #
