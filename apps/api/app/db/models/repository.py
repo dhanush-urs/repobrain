@@ -29,6 +29,7 @@ class Repository(Base):
     framework_state: Mapped[str | None] = mapped_column(Text, nullable=True)
     architecture_class: Mapped[str | None] = mapped_column(String(100), nullable=True)
     repo_tier: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    repo_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     total_files: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_symbols: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

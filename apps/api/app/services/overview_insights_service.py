@@ -143,6 +143,14 @@ class OverviewInsightsService:
             repository_id, repo
         )
 
+        # ── Run repo classifier for type, domain modules, and graph analysis ─
+        try:
+            from app.services.repo_classifier import RepoClassifier
+            classification = RepoClassifier(self.db).classify(repository_id)
+        except Exception as _cls_err:
+            logger.warning("[get_overview_insights] classifier failed: %s", _cls_err)
+            classification = {}
+
         # ── Derive analysis state from actual DB counts, not status string ─
         analysis_state = self._derive_analysis_state(
             repo_status=repo.status or "",
@@ -190,6 +198,15 @@ class OverviewInsightsService:
             "intelligenceCompleteness": intelligence_completeness,
             "repoMode": repo.indexing_mode or None,
             "framework_state": None,
+            # Classification intelligence
+            "repoType": classification.get("repo_type"),
+            "repoTypeConfidence": classification.get("repo_type_confidence"),
+            "domainModules": classification.get("domain_modules", []),
+            "architecturePattern": classification.get("architecture_pattern") or architecture_mode,
+            "architecturePatternConfidence": classification.get("architecture_pattern_confidence"),
+            "architectureEvidence": classification.get("architecture_evidence", []),
+            "circularDeps": classification.get("circular_deps", []),
+            "godModules": classification.get("god_modules", []),
         }
 
     # ------------------------------------------------------------------
@@ -337,25 +354,31 @@ class OverviewInsightsService:
 
         if backend_files > 0:
             for lang, count in sorted(backend_langs, key=lambda x: x[1], reverse=True)[:3]:
+                conf = round(count / denom, 3)
                 stack["Backend"].append({
                     "name": lang,
-                    "confidence": round(count / denom, 3),
+                    "confidence": conf,
+                    "confidence_pct": min(round(conf * 100), 99),
                     "evidence": [f"{count} {lang} files"],
                 })
 
         if frontend_files > 0:
             for lang, count in sorted(frontend_langs, key=lambda x: x[1], reverse=True)[:3]:
+                conf = round(count / denom, 3)
                 stack["Frontend"].append({
                     "name": lang,
-                    "confidence": round(count / denom, 3),
+                    "confidence": conf,
+                    "confidence_pct": min(round(conf * 100), 99),
                     "evidence": [f"{count} {lang} files"],
                 })
 
         if infra_files > 0:
             for lang, count in sorted(infra_langs, key=lambda x: x[1], reverse=True)[:3]:
+                conf = round(count / denom, 3)
                 stack["Infrastructure"].append({
                     "name": lang,
-                    "confidence": round(count / denom, 3),
+                    "confidence": conf,
+                    "confidence_pct": min(round(conf * 100), 99),
                     "evidence": [f"{count} {lang} files"],
                 })
 
@@ -523,4 +546,13 @@ class OverviewInsightsService:
             "intelligenceCompleteness": None,
             "repoMode": None,
             "framework_state": None,
+            # Classification intelligence
+            "repoType": None,
+            "repoTypeConfidence": None,
+            "domainModules": [],
+            "architecturePattern": None,
+            "architecturePatternConfidence": None,
+            "architectureEvidence": [],
+            "circularDeps": [],
+            "godModules": [],
         }

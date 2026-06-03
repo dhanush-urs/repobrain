@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getRepositories } from "@/lib/api";
+import type { Repository } from "@/lib/types";
 import { CreateRepoForm } from "@/components/forms/CreateRepoForm";
 import { Database, GitBranch, Github, ChevronRight } from "lucide-react";
 import { Badge } from "@/components/common/Badge";
@@ -7,7 +8,7 @@ import { Badge } from "@/components/common/Badge";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  let repos = [];
+  let repos: Repository[] = [];
   try {
     repos = await getRepositories();
   } catch (err) {

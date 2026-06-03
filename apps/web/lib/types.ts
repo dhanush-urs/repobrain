@@ -35,13 +35,22 @@ export type OverviewInsights = {
   architectureMode?: string | null;
   analysisConfidence?: "HIGH" | "MEDIUM" | "LOW" | null;
   languages: Array<{ name: string; count: number; scaledCount?: number }>;
-  stack: Record<string, Array<{ name: string; confidence: number; evidence: string[] }>>;
+  stack: Record<string, Array<{ name: string; confidence: number; confidence_pct?: number; evidence: string[] }>>;
   analysisState?: string;
   analysisComplete?: boolean;
   analysisCompletedAt?: string | null;
   repoMode?: string | null;
   intelligenceCompleteness?: string | null;
   framework_state?: any;
+  // NEW: Repository classification
+  repoType?: string | null;
+  repoTypeConfidence?: number | null;
+  domainModules?: Array<{ name: string; confidence: number; signal_strength: number }>;
+  architecturePattern?: string | null;
+  architecturePatternConfidence?: number | null;
+  architectureEvidence?: string[];
+  circularDeps?: Array<{ cycle: string; length: number }>;
+  godModules?: Array<{ file: string; inbound_deps: number; line_count: number; reason: string }>;
 };
 
 export type FileRecord = {

@@ -181,8 +181,8 @@ export function FileFilters({ repoId, files }: Props) {
       if (ALWAYS_KEEP.some(k => p.endsWith(k) || p.endsWith("/" + k))) return true;
       // Exclude junk patterns
       if (JUNK_PATTERNS.some(rx => rx.test(p))) return false;
-      // Also exclude files the backend flagged as generated or vendor
-      if (file.is_generated || file.is_vendor) return false;
+      // Also exclude files the backend flagged as generated or vendor (fields exist at runtime)
+      if ((file as any).is_generated || (file as any).is_vendor) return false;
       return true;
     });
 

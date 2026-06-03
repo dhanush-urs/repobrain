@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { SendHorizontal, Bot, User, Loader2 } from "lucide-react";
 import { askRepo } from "@/lib/api";
+import { CopyButton } from "@/components/common/CopyButton";
 
 type Message = {
   role: "user" | "assistant";
@@ -37,9 +38,13 @@ export function AskRepoChat({ repoId }: Props) {
       setMessages(prev => [
         ...prev,
         {
-          role: "assistant",
+          role: "assistant" as const,
           content: result.answer || "No answer available.",
-          citations: result.citations ?? [],
+          // Map API citation shape (file_path) → internal Message citation shape (file)
+          citations: (result.citations ?? []).map((c: any) => ({
+            file: c.file_path ?? c.file ?? "",
+            snippet: c.snippet ?? undefined,
+          })),
         },
       ]);
     } catch {
@@ -149,6 +154,13 @@ export function AskRepoChat({ repoId }: Props) {
                       {c.file}
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* Copy button for assistant messages */}
+              {msg.role === "assistant" && msg.content !== "Something went wrong. Please try again." && (
+                <div className="mt-2 flex justify-end">
+                  <CopyButton text={msg.content} />
                 </div>
               )}
             </div>

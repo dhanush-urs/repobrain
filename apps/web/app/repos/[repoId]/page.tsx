@@ -75,13 +75,22 @@ export default async function RepoOverviewPage({ params }: Props) {
           raw.stack && typeof raw.stack === "object" && !Array.isArray(raw.stack)
             ? raw.stack
             : {},
-        // Pass through analysis state so OverviewContent doesn't flash skeletons on re-navigation
-        analysisState: typeof raw.analysisState === "string" ? raw.analysisState : null,
+        // analysisState must be string | undefined (not null) per OverviewInsights type
+        analysisState: typeof raw.analysisState === "string" ? raw.analysisState : undefined,
         analysisComplete: typeof raw.analysisComplete === "boolean" ? raw.analysisComplete : false,
-        analysisConfidence: typeof raw.analysisConfidence === "string" ? raw.analysisConfidence : null,
+        analysisConfidence: typeof raw.analysisConfidence === "string" ? raw.analysisConfidence as "HIGH" | "MEDIUM" | "LOW" : null,
         intelligenceCompleteness: typeof raw.intelligenceCompleteness === "string" ? raw.intelligenceCompleteness : null,
         repoMode: typeof raw.repoMode === "string" ? raw.repoMode : null,
         framework_state: raw.framework_state ?? null,
+        // v11 classification fields
+        repoType: raw.repoType ?? null,
+        repoTypeConfidence: raw.repoTypeConfidence ?? null,
+        domainModules: Array.isArray(raw.domainModules) ? raw.domainModules : [],
+        architecturePattern: raw.architecturePattern ?? null,
+        architecturePatternConfidence: raw.architecturePatternConfidence ?? null,
+        architectureEvidence: Array.isArray(raw.architectureEvidence) ? raw.architectureEvidence : [],
+        circularDeps: Array.isArray(raw.circularDeps) ? raw.circularDeps : [],
+        godModules: Array.isArray(raw.godModules) ? raw.godModules : [],
       };
     }
   } catch { /* graceful — client will fetch */ }

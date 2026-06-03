@@ -11,6 +11,7 @@ import { RepoStatusBadge } from "@/components/repo/RepoStatusBadge";
 import { RepoObservabilityDashboard } from "@/components/repo/RepoObservabilityDashboard";
 import { PipelineTimeline } from "@/components/repo/PipelineTimeline";
 import { ContributionHistoryChart } from "@/components/repo/ContributionHistoryChart";
+import { RepoIntelligenceCard } from "@/components/repo/RepoIntelligenceCard";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import type { Repository, OverviewInsights } from "@/lib/types";
 function deepFreeze<T extends object>(obj: T): T {
@@ -57,6 +58,15 @@ function normalizeInsights(raw: any): OverviewInsights | null {
     repoMode: typeof raw.repoMode === "string" ? raw.repoMode : null,
     intelligenceCompleteness: typeof raw.intelligenceCompleteness === "string" ? raw.intelligenceCompleteness : null,
     framework_state: raw.framework_state,
+    // Classification intelligence pass-through
+    repoType: raw.repoType ?? null,
+    repoTypeConfidence: raw.repoTypeConfidence ?? null,
+    domainModules: Array.isArray(raw.domainModules) ? raw.domainModules : [],
+    architecturePattern: raw.architecturePattern ?? null,
+    architecturePatternConfidence: raw.architecturePatternConfidence ?? null,
+    architectureEvidence: Array.isArray(raw.architectureEvidence) ? raw.architectureEvidence : [],
+    circularDeps: Array.isArray(raw.circularDeps) ? raw.circularDeps : [],
+    godModules: Array.isArray(raw.godModules) ? raw.godModules : [],
   };
 }
 
@@ -289,6 +299,15 @@ export function OverviewContent({
       <section>
         <ErrorBoundary fallbackMessage="Summary cards failed to render.">
           <RepoSummaryGrid repo={repo} overviewInsights={insights} isIndexing={isIndexing} />
+        </ErrorBoundary>
+      </section>
+
+      <section>
+        <ErrorBoundary fallbackMessage="Repository intelligence failed to render.">
+          <RepoIntelligenceCard
+            insights={showSkeletons ? null : (insights ?? null)}
+            isLoading={showSkeletons}
+          />
         </ErrorBoundary>
       </section>
 

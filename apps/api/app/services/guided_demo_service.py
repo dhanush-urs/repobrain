@@ -1307,7 +1307,24 @@ class GuidedDemoService:
         repo_name = repository.name or repository.repo_url.split("/")[-1]
         frameworks = ctx["frameworks"]
 
-        module_lines = "\n".join(f"- {m['name']}: {m['description']}" for m in modules[:6])
+        # Filter out generic implementation dirs — only keep business-meaningful modules
+        _SKIP_MODULE_NAMES = {
+            "src", "tests", "test", "components", "atoms", "molecules", "organisms",
+            "utils", "helpers", "common", "shared", "lib", "libs", "types",
+            "hooks", "context", "store", "reducers", "actions", "constants",
+            "interfaces", "static", "assets", "public", "config", "configs",
+        }
+        business_modules = [
+            m for m in modules
+            if m.get("name", "").lower() not in _SKIP_MODULE_NAMES
+            and len(m.get("name", "")) >= 3
+        ]
+        # If too few business modules after filtering, use all with a note
+        if len(business_modules) < 2:
+            business_modules = modules[:6]
+        module_lines = "\n".join(
+            f"- {m['name']}: {m['description']}" for m in business_modules[:6]
+        )
         workflow_lines = "\n".join(f"- {w['name']}: {w['description']}" for w in workflows[:4])
         hotspot_lines = "\n".join(f"- {h['path']} ({h['impact_label']}): {h['reason']}" for h in hotspots[:4])
         start_lines = "\n".join(f"- Step {s['step']}: {s['path']} — {s['reason']}" for s in starting_points[:5])
