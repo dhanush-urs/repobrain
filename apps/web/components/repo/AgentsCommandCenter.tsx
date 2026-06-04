@@ -349,6 +349,33 @@ function AgentCardUI({
 
       {isExpanded && (
         <div className="px-4 pb-4 border-t border-border/20 pt-3 space-y-3">
+          {confidence !== null && (
+            <div className="flex items-center gap-2">
+              <div className="flex-1 h-1 rounded-full bg-white/[0.06] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    confidence >= 80
+                      ? "bg-success"
+                      : confidence >= 55
+                      ? "bg-warning"
+                      : "bg-critical"
+                  }`}
+                  style={{ width: `${confidence}%` }}
+                />
+              </div>
+              <span
+                className={`text-[10px] tabular-nums shrink-0 ${
+                  confidence >= 80
+                    ? "text-success"
+                    : confidence >= 55
+                    ? "text-warning"
+                    : "text-critical"
+                }`}
+              >
+                {confidence}% confidence
+              </span>
+            </div>
+          )}
           {summary && (
             <p className="text-[11px] text-muted leading-relaxed">{summary}</p>
           )}
@@ -369,6 +396,7 @@ function AgentCardUI({
           )}
         </div>
       )}
+
     </div>
   );
 }

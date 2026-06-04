@@ -122,16 +122,21 @@ export type AskRepoResponse = {
   citations: Array<{
     file_id?: string | null;
     file_path?: string | null;
+    file?: string | null;
+    path?: string | null;
     start_line?: number | null;
     end_line?: number | null;
     matched_lines?: number[];
-    chunk_id: string;
+    chunk_id?: string;
     match_type?: string | null;
+    snippet?: string | null;
+    score?: number | null;
   }>;
 
   mode: string;
   llm_model?: string | null;
-  confidence?: string | null;
+  confidence?: string | number | null;
+  confidence_label?: string | null;
   query_type?: string | null;
   resolved_file?: string | null;
   resolved_line_number?: number | null;
@@ -142,6 +147,12 @@ export type AskRepoResponse = {
   answer_mode?: string | null;
   notes?: string[] | null;
   snippet_found?: boolean | null;
+  // Graph+RAG pipeline fields
+  sources?: Array<{ path: string; score: number }>;
+  evidence?: Array<any>;
+  brain_used?: boolean;
+  brain_context_types?: string[];
+  debug?: any;
   // New: answer confidence and evidence breakdown
   answer_confidence?: "high" | "medium" | "low" | null;
   evidence_breakdown?: {

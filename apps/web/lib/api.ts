@@ -278,12 +278,16 @@ export async function askRepo(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const url = `${API_BASE_URL}/repos/${repoId}/ask`;
+    const url = `${API_BASE_URL}/repos/${repoId}/ask-v2`;
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        question: payload.question,
+        top_k: payload.top_k ?? 8,
+        use_graph: true,
+      }),
       signal: controller.signal,
     });
     

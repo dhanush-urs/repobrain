@@ -74,7 +74,8 @@ export function normalizeAskRepoResponse(data: any): AskRepoResponse {
     })),
     mode: data?.mode || "general",
     llm_model: data?.llm_model || null,
-    confidence: data?.confidence || null,
+    confidence: data?.confidence ?? null,
+    confidence_label: data?.confidence_label ?? null,
     notes: Array.isArray(data?.notes) ? data.notes : (Array.isArray(data?.resolution_steps) ? data.resolution_steps : []),
     query_type: data?.query_type || null,
     resolved_file: data?.resolved_file || null,
@@ -85,6 +86,12 @@ export function normalizeAskRepoResponse(data: any): AskRepoResponse {
     rename_analysis: data?.rename_analysis || null,
     answer_mode: data?.answer_mode || null,
     snippet_found: data?.snippet_found || null,
+    // Graph+RAG pipeline fields
+    sources: Array.isArray(data?.sources) ? data.sources : [],
+    evidence: Array.isArray(data?.evidence) ? data.evidence : [],
+    brain_used: data?.brain_used ?? false,
+    brain_context_types: Array.isArray(data?.brain_context_types) ? data.brain_context_types : [],
+    debug: data?.debug ?? null,
   };
 }
 

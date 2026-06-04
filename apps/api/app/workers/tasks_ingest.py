@@ -489,6 +489,16 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
             "total_duration_sec": repository.indexing_duration_sec
         })
         
+        # ── Build Repository Brain summaries (non-fatal) ──────────────────────
+        try:
+            from app.services.repo_brain_service import RepoBrainService
+            brain = RepoBrainService(db)
+            brain.build_brain(repository_id)
+            logger.info("[finalize] Repository brain built for repo=%s", repository_id)
+        except Exception as _brain_err:
+            # Brain build failure must NOT fail the pipeline
+            logger.warning("[finalize] Brain build failed (non-fatal): %s", _brain_err)
+
         prev_result["status"] = "completed"
         prev_result["elapsed_ms"] = prev_result.get("elapsed_ms", 0) + elapsed
         return prev_result

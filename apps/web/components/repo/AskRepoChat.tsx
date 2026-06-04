@@ -1,19 +1,272 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
-import { SendHorizontal, Bot, User, Loader2 } from "lucide-react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
+import {
+  SendHorizontal, Bot, User, Loader2, Brain, Database,
+  GitBranch, Layers, Shield, Workflow, ChevronDown, ChevronUp,
+  ExternalLink, Copy, Check,
+} from "lucide-react";
 import { askRepo } from "@/lib/api";
-import { CopyButton } from "@/components/common/CopyButton";
+import type { AskRepoResponse } from "@/lib/types";
+
+// ─── Types ──────────────────────────────────────────────────────────────────
 
 type Message = {
   role: "user" | "assistant";
   content: string;
-  citations?: Array<{ file: string; snippet?: string }>;
+  mode?: string;
+  confidence_label?: string | null;
+  citations?: Array<{
+    file?: string | null;
+    path?: string | null;
+    file_path?: string | null;
+    snippet?: string | null;
+    score?: number | null;
+  }>;
+  sources?: Array<{ path: string; score: number }>;
+  brain_used?: boolean;
+  brain_context_types?: string[];
+  debug?: any;
 };
 
 type Props = {
   repoId: string;
 };
+
+// ─── Mode → icon mapping ─────────────────────────────────────────────────────
+
+const MODE_META: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
+  hybrid:     { label: "Graph + RAG",      icon: <Brain size={10} />,    color: "text-info" },
+  graph:      { label: "Graph Retrieval",  icon: <GitBranch size={10} />, color: "text-violet-400" },
+  rag:        { label: "Semantic Search",  icon: <Layers size={10} />,   color: "text-amber-400" },
+  api:        { label: "API Analysis",     icon: <Workflow size={10} />, color: "text-blue-400" },
+  flow:       { label: "Flow Tracing",     icon: <Workflow size={10} />, color: "text-orange-400" },
+  dependency: { label: "Dependency Map",   icon: <GitBranch size={10} />, color: "text-cyan-400" },
+  database:   { label: "DB Analysis",     icon: <Database size={10} />,  color: "text-green-400" },
+  security:   { label: "Security Scan",   icon: <Shield size={10} />,    color: "text-red-400" },
+  grounded:   { label: "Grounded RAG",    icon: <Brain size={10} />,    color: "text-info" },
+  general:    { label: "General",         icon: <Bot size={10} />,       color: "text-muted" },
+  not_found:  { label: "Not found",       icon: <Bot size={10} />,       color: "text-muted" },
+};
+
+const CONFIDENCE_META: Record<string, { cls: string; label: string }> = {
+  high:   { cls: "bg-success/10 text-success border-success/20",  label: "High confidence" },
+  medium: { cls: "bg-warning/10 text-warning border-warning/20",  label: "Medium confidence" },
+  low:    { cls: "bg-white/[0.04] text-muted border-border/20",   label: "Low confidence" },
+  none:   { cls: "bg-white/[0.04] text-muted border-border/20",   label: "Unverified" },
+};
+
+// ─── Suggestion chips ─────────────────────────────────────────────────────────
+
+const SUGGESTIONS = [
+  "What does this repository do?",
+  "How does authentication work?",
+  "Which database is used?",
+  "Show all API endpoints",
+  "What happens when a user makes a request?",
+  "Which files have the highest coupling?",
+  "How is this architecturally designed?",
+  "What are the main services?",
+];
+
+// ─── Inline copy button ───────────────────────────────────────────────────────
+
+function InlineCopy({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      onClick={() => {
+        navigator.clipboard.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1800);
+      }}
+      className="inline-flex items-center gap-1 text-[9px] text-muted hover:text-foreground transition-colors"
+    >
+      {copied ? (
+        <><Check size={9} className="text-success" />Copied</>
+      ) : (
+        <><Copy size={9} />Copy</>
+      )}
+    </button>
+  );
+}
+
+// ─── Evidence panel ───────────────────────────────────────────────────────────
+
+function EvidencePanel({ msg, repoId }: { msg: Message; repoId: string }) {
+  const [open, setOpen] = useState(false);
+
+  const allSources: Array<{ path: string; score?: number | null }> = [
+    ...(msg.citations ?? []).map(c => ({
+      path: c.file ?? c.file_path ?? c.path ?? "",
+      score: c.score,
+    })),
+    ...(msg.sources ?? []).filter(
+      s => !msg.citations?.some(c => (c.file ?? c.file_path ?? c.path) === s.path)
+    ),
+  ].filter(s => s.path);
+
+  const hasEvidence = allSources.length > 0 || msg.brain_used || msg.mode;
+  if (!hasEvidence) return null;
+
+  const mode = msg.mode ?? "general";
+  const modeMeta = MODE_META[mode] ?? MODE_META.general;
+  const confKey = msg.confidence_label ?? "none";
+  const confMeta = CONFIDENCE_META[confKey] ?? CONFIDENCE_META.none;
+
+  return (
+    <div className="mt-3 pt-2 border-t border-border/20">
+      {/* Collapsed strip */}
+      <button
+        onClick={() => setOpen(o => !o)}
+        className="flex items-center justify-between w-full text-left gap-2"
+        aria-expanded={open}
+        id={`evidence-toggle-${repoId}`}
+      >
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Mode badge */}
+          <span className={`flex items-center gap-1 text-[9px] font-medium ${modeMeta.color}`}>
+            {modeMeta.icon} {modeMeta.label}
+          </span>
+          {/* Confidence badge */}
+          <span
+            className={`text-[9px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded border ${confMeta.cls}`}
+          >
+            {confMeta.label}
+          </span>
+          {/* Brain badge */}
+          {msg.brain_used && (
+            <span className="flex items-center gap-1 text-[9px] text-violet-400">
+              <Brain size={9} /> Brain
+            </span>
+          )}
+          {/* Source count */}
+          {allSources.length > 0 && (
+            <span className="text-[9px] text-muted">
+              {allSources.length} source{allSources.length > 1 ? "s" : ""}
+            </span>
+          )}
+        </div>
+        {allSources.length > 0 && (
+          open
+            ? <ChevronUp size={11} className="text-muted shrink-0" />
+            : <ChevronDown size={11} className="text-muted shrink-0" />
+        )}
+      </button>
+
+      {/* Expanded sources */}
+      {open && allSources.length > 0 && (
+        <div className="mt-2 space-y-1">
+          <p className="text-[9px] font-bold uppercase tracking-widest text-tertiary mb-1.5">
+            Sources
+          </p>
+          {allSources.slice(0, 8).map((src, i) => (
+            <a
+              key={i}
+              href={`/repos/${repoId}/files?path=${encodeURIComponent(src.path)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between gap-2 py-0.5 group"
+            >
+              <span className="text-[10px] font-mono text-info/70 hover:text-info truncate transition-colors flex items-center gap-1">
+                <ExternalLink size={8} className="shrink-0 opacity-0 group-hover:opacity-100" />
+                {src.path}
+              </span>
+              {src.score != null && (
+                <span className="text-[9px] text-muted tabular-nums shrink-0">
+                  {Math.round((src.score as number) * 100)}%
+                </span>
+              )}
+            </a>
+          ))}
+          {msg.brain_context_types && msg.brain_context_types.length > 0 && (
+            <div className="pt-1.5 flex items-center gap-1.5 flex-wrap">
+              <span className="text-[9px] text-muted">Repository Brain:</span>
+              {msg.brain_context_types.map(t => (
+                <span
+                  key={t}
+                  className="text-[9px] px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-400 border border-violet-500/20"
+                >
+                  {t}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Message body renderer ────────────────────────────────────────────────────
+
+function MessageBody({ content }: { content: string }) {
+  const lines = content.split("\n");
+  const nodes: React.ReactNode[] = [];
+  let codeLines: string[] = [];
+  let inCode = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      if (inCode) {
+        nodes.push(
+          <pre
+            key={i}
+            className="mt-1 mb-1 px-3 py-2.5 rounded-[4px] bg-black/30 border border-border/40 text-[11px] font-mono text-foreground/90 overflow-x-auto whitespace-pre"
+          >
+            {codeLines.join("\n")}
+          </pre>
+        );
+        codeLines = [];
+        inCode = false;
+      } else {
+        inCode = true;
+      }
+    } else if (inCode) {
+      codeLines.push(line);
+    } else {
+      const rendered = line
+        .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px]">$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, '<em class="opacity-80">$1</em>');
+
+      if (line.startsWith("**") && line.endsWith("**") && line.length < 80) {
+        nodes.push(
+          <p
+            key={i}
+            className="text-[12px] font-bold text-foreground mt-2 first:mt-0"
+            dangerouslySetInnerHTML={{ __html: rendered }}
+          />
+        );
+      } else if (/^[-*•]\s/.test(line)) {
+        nodes.push(
+          <div key={i} className="flex gap-2 items-start">
+            <span className="mt-1.5 h-1 w-1 rounded-full bg-muted/50 shrink-0" />
+            <span
+              className="text-[12px] leading-relaxed"
+              dangerouslySetInnerHTML={{ __html: rendered.replace(/^[-*•]\s/, "") }}
+            />
+          </div>
+        );
+      } else if (line.trim() === "") {
+        nodes.push(<div key={i} className="h-1" />);
+      } else {
+        nodes.push(
+          <p
+            key={i}
+            className="text-[12px] leading-relaxed"
+            dangerouslySetInnerHTML={{ __html: rendered }}
+          />
+        );
+      }
+    }
+  }
+
+  return <div className="space-y-1">{nodes}</div>;
+}
+
+// ─── Main component ───────────────────────────────────────────────────────────
 
 export function AskRepoChat({ repoId }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -25,37 +278,42 @@ export function AskRepoChat({ repoId }: Props) {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const submit = async () => {
-    const question = input.trim();
-    if (!question || loading) return;
+  const submit = useCallback(
+    async (question?: string) => {
+      const q = (question ?? input).trim();
+      if (!q || loading) return;
 
-    setInput("");
-    setMessages(prev => [...prev, { role: "user", content: question }]);
-    setLoading(true);
+      setInput("");
+      setMessages(prev => [...prev, { role: "user", content: q }]);
+      setLoading(true);
 
-    try {
-      const result = await askRepo(repoId, { question, top_k: 8 });
-      setMessages(prev => [
-        ...prev,
-        {
-          role: "assistant" as const,
-          content: result.answer || "No answer available.",
-          // Map API citation shape (file_path) → internal Message citation shape (file)
-          citations: (result.citations ?? []).map((c: any) => ({
-            file: c.file_path ?? c.file ?? "",
-            snippet: c.snippet ?? undefined,
-          })),
-        },
-      ]);
-    } catch {
-      setMessages(prev => [
-        ...prev,
-        { role: "assistant", content: "Something went wrong. Please try again." },
-      ]);
-    } finally {
-      setLoading(false);
-    }
-  };
+      try {
+        const result: AskRepoResponse = await askRepo(repoId, { question: q, top_k: 8 });
+        setMessages(prev => [
+          ...prev,
+          {
+            role: "assistant",
+            content: result.answer || "No answer available.",
+            mode: result.mode,
+            confidence_label: result.confidence_label ?? null,
+            citations: result.citations ?? [],
+            sources: result.sources ?? [],
+            brain_used: result.brain_used ?? false,
+            brain_context_types: result.brain_context_types ?? [],
+            debug: result.debug,
+          },
+        ]);
+      } catch {
+        setMessages(prev => [
+          ...prev,
+          { role: "assistant", content: "Something went wrong. Please try again." },
+        ]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [input, loading, repoId]
+  );
 
   const handleKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -66,102 +324,63 @@ export function AskRepoChat({ repoId }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Message thread */}
-      <div className="min-h-[300px] max-h-[520px] overflow-y-auto space-y-4 pr-1">
-        {messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-16 text-center text-muted gap-3">
-            <Bot size={28} className="opacity-30" />
-            <p className="text-[13px] font-medium">Ask anything about this repository.</p>
-            <p className="text-[11px] opacity-60">
-              Try: &quot;What does this repo do?&quot;, &quot;How is auth handled?&quot;, &quot;What are the main modules?&quot;
+      {/* Suggestion chips — only before first message */}
+      {messages.length === 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-col items-center gap-2 py-8 text-center">
+            <Brain size={24} className="text-info/40" />
+            <p className="text-[13px] font-medium text-foreground">Ask the Repository Brain</p>
+            <p className="text-[11px] text-muted/60">
+              Powered by Graph-RAG fusion — intent routing, dependency graph, and AI synthesis
             </p>
           </div>
-        )}
+          <div className="grid grid-cols-2 gap-1.5">
+            {SUGGESTIONS.map((s, i) => (
+              <button
+                key={i}
+                id={`ask-suggestion-${i}`}
+                onClick={() => submit(s)}
+                className="text-left text-[11px] px-3 py-2 rounded border border-border/20 bg-white/[0.01] hover:border-border/40 text-muted hover:text-foreground transition-colors leading-snug"
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
+      {/* Message thread */}
+      <div className="min-h-[200px] max-h-[560px] overflow-y-auto space-y-4 pr-1">
         {messages.map((msg, i) => (
-          <div key={i} className={`flex gap-3 ${msg.role === "user" ? "flex-row-reverse" : "flex-row"}`}>
-            <div className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
-              msg.role === "user" ? "bg-info/20 text-info" : "bg-success/10 text-success"
-            }`}>
-              {msg.role === "user" ? <User size={13} /> : <Bot size={13} />}
+          <div
+            key={i}
+            className={`flex gap-3 ${msg.role === "user" ? "flex-row-reverse" : "flex-row"}`}
+          >
+            <div
+              className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                msg.role === "user"
+                  ? "bg-info/20 text-info"
+                  : "bg-white/[0.05] text-muted"
+              }`}
+            >
+              {msg.role === "user" ? <User size={12} /> : <Bot size={12} />}
             </div>
 
-            <div className={`max-w-[80%] rounded-[6px] px-4 py-3 text-[13px] leading-relaxed ${
-              msg.role === "user"
-                ? "bg-white/[0.04] text-foreground"
-                : "bg-white/[0.02] border border-border/50 text-foreground"
-            }`}>
-              {/* Markdown-aware message body */}
-              <div className="space-y-2">
-                {msg.content.split(/\n/).reduce<{ blocks: React.ReactNode[]; codeLines: string[]; inCode: boolean }>(
-                  (acc, line) => {
-                    if (line.startsWith("```")) {
-                      if (acc.inCode) {
-                        acc.blocks.push(
-                          <pre
-                            key={acc.blocks.length}
-                            className="mt-1 mb-1 px-3 py-2 rounded-[4px] bg-black/30 border border-border/40 text-[11.5px] font-mono text-foreground/90 overflow-x-auto whitespace-pre"
-                          >
-                            {acc.codeLines.join("\n")}
-                          </pre>
-                        );
-                        acc.codeLines = [];
-                        acc.inCode = false;
-                      } else {
-                        acc.inCode = true;
-                      }
-                    } else if (acc.inCode) {
-                      acc.codeLines.push(line);
-                    } else {
-                      const rendered = line
-                        .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px] text-foreground/90">$1</code>')
-                        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-                        .replace(/\*([^*]+)\*/g, '<em class="opacity-80">$1</em>');
-                      if (/^[\-\*•]\s/.test(line)) {
-                        acc.blocks.push(
-                          <div key={acc.blocks.length} className="flex gap-2 items-start">
-                            <span className="mt-1 h-1 w-1 rounded-full bg-muted/60 shrink-0" />
-                            <span
-                              className="text-[13px] leading-relaxed"
-                              dangerouslySetInnerHTML={{ __html: rendered.replace(/^[\-\*•]\s/, "") }}
-                            />
-                          </div>
-                        );
-                      } else if (line.trim() === "") {
-                        acc.blocks.push(<div key={acc.blocks.length} className="h-1" />);
-                      } else {
-                        acc.blocks.push(
-                          <p
-                            key={acc.blocks.length}
-                            className="text-[13px] leading-relaxed"
-                            dangerouslySetInnerHTML={{ __html: rendered }}
-                          />
-                        );
-                      }
-                    }
-                    return acc;
-                  },
-                  { blocks: [], codeLines: [], inCode: false }
-                ).blocks}
-              </div>
-
-              {/* Citations */}
-              {msg.citations && msg.citations.length > 0 && (
-                <div className="mt-3 pt-3 border-t border-border/30 space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary">Sources</p>
-                  {msg.citations.map((c, ci) => (
-                    <div key={ci} className="text-[11px] font-mono text-muted/80 truncate">
-                      {c.file}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Copy button for assistant messages */}
-              {msg.role === "assistant" && msg.content !== "Something went wrong. Please try again." && (
-                <div className="mt-2 flex justify-end">
-                  <CopyButton text={msg.content} />
-                </div>
+            <div
+              className={`max-w-[84%] rounded-[4px] px-4 py-3 ${
+                msg.role === "user"
+                  ? "bg-white/[0.04] text-foreground"
+                  : "bg-white/[0.02] border border-border/40 text-foreground"
+              }`}
+            >
+              <MessageBody content={msg.content} />
+              {msg.role === "assistant" && (
+                <>
+                  <EvidencePanel msg={msg} repoId={repoId} />
+                  <div className="mt-2 flex justify-end">
+                    <InlineCopy text={msg.content} />
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -169,36 +388,42 @@ export function AskRepoChat({ repoId }: Props) {
 
         {loading && (
           <div className="flex gap-3">
-            <div className="h-7 w-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 bg-success/10 text-success">
-              <Bot size={13} />
+            <div className="h-7 w-7 rounded-full bg-white/[0.05] flex items-center justify-center shrink-0 mt-0.5">
+              <Bot size={12} className="text-muted" />
             </div>
-            <div className="rounded-[6px] px-4 py-3 bg-white/[0.02] border border-border/50">
-              <Loader2 size={14} className="animate-spin text-muted" />
+            <div className="rounded-[4px] px-4 py-3 bg-white/[0.02] border border-border/40 flex items-center gap-2">
+              <Loader2 size={13} className="animate-spin text-muted" />
+              <span className="text-[11px] text-muted">Analyzing repository…</span>
             </div>
           </div>
         )}
-
         <div ref={bottomRef} />
       </div>
 
       {/* Input bar */}
-      <div className="flex items-end gap-2 rounded-[6px] border border-border/60 bg-white/[0.02] px-4 py-3 focus-within:border-info/40 transition-colors">
+      <div
+        id="ask-repo-input-bar"
+        className="flex items-end gap-2 rounded-[4px] border border-border/40 bg-white/[0.02] px-4 py-3 focus-within:border-info/30 transition-colors"
+      >
         <textarea
+          id="ask-repo-textarea"
           rows={1}
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={handleKey}
-          placeholder="Ask a question about this codebase…"
+          placeholder="Ask anything about this codebase…"
           disabled={loading}
-          className="flex-1 resize-none bg-transparent text-[13px] text-foreground placeholder:text-muted/50 outline-none leading-relaxed"
+          className="flex-1 resize-none bg-transparent text-[12px] text-foreground placeholder:text-muted/40 outline-none leading-relaxed"
           style={{ maxHeight: "120px" }}
         />
         <button
-          onClick={submit}
+          id="ask-repo-submit"
+          onClick={() => submit()}
           disabled={loading || !input.trim()}
           className="h-7 w-7 rounded flex items-center justify-center text-info hover:bg-info/10 disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0"
+          aria-label="Send question"
         >
-          <SendHorizontal size={15} />
+          <SendHorizontal size={14} />
         </button>
       </div>
     </div>

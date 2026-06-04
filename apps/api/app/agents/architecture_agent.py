@@ -6,8 +6,10 @@ Analyzes repository structure using:
   - Dependency edges (graph clusters)
   - File roles and language distribution
   - Framework detection
+  - ArchetypeService for architecture pattern labels
 
-Returns structured JSON describing modules, layers, and key directories.
+Returns structured JSON describing modules, layers, key directories,
+architecture pattern, and domain modules.
 """
 from __future__ import annotations
 
@@ -319,6 +321,118 @@ class ArchitectureAgent:
         modules.sort(key=lambda m: -(m["file_count"] + m["outgoing_connections"] * 2))
         modules = modules[:12]
 
+        # ── Domain module extraction — routes, service class names, dirs ──────
+        _GENERIC_DIRS = frozenset({
+            "src", "tests", "test", "components", "atoms", "molecules", "organisms",
+            "utils", "helpers", "common", "shared", "lib", "hooks", "context", "store",
+            "types", "interfaces", "constants", "reducers", "actions", "static", "assets",
+            "public", "config", "configs", "generated", "scripts", "bin", "cmd",
+            "dist", "build", "vendor", "node_modules", "migrations", "fixtures",
+            "middleware", "guards", "interceptors", "pipes", "decorators",
+        })
+        domain_signals: Counter = Counter()
+
+        # Read content of route/service/controller files only
+        content_rows = list(db.execute(
+            select(File.path, File.content, File.file_kind)
+            .where(
+                File.repository_id == repo_id,
+                File.is_generated.is_(False),
+                File.is_vendor.is_(False),
+                File.file_kind.in_(["route", "controller", "service", "entrypoint", "source"]),
+                File.content.isnot(None),
+            )
+            .limit(200)
+        ).all())
+
+        _route_re = re.compile(
+            r"""(?:router|app|Blueprint|APIRouter|Router)\s*\.\s*"""
+            r"""(?:get|post|put|delete|patch)\s*\(\s*['\"](/[^'\"]+)['\"]""",
+            re.IGNORECASE,
+        )
+        _class_re = re.compile(
+            r"class\s+([A-Z][a-zA-Z]+?)(?:Service|Manager|Controller|Handler|Repository|UseCase)\b"
+        )
+
+        for fpath, content, _ in content_rows:
+            if not content:
+                continue
+            for m in _route_re.finditer(content):
+                for part in m.group(1).split("/"):
+                    part = part.strip()
+                    if (
+                        part
+                        and not part.startswith("{")
+                        and not part.startswith(":")
+                        and len(part) > 2
+                        and part.lower() not in {"api", "v1", "v2", "v3", "health", "ping", "docs"}
+                    ):
+                        domain_signals[part.title()] += 3
+            for m in _class_re.finditer(content):
+                name = m.group(1)
+                if len(name) >= 3 and name not in {"Base", "Abstract", "Generic", "Default", "Common"}:
+                    domain_signals[name] += 2
+
+        # Non-generic directory names as weak signals
+        for mod in modules:
+            name_lower = mod["name"].lower()
+            if name_lower not in _GENERIC_DIRS and len(name_lower) >= 3:
+                domain_signals[mod["name"].replace("-", " ").replace("_", " ").title()] += 1
+
+        # Build deduplicated domain_modules list, max 10
+        seen_stems: set[str] = set()
+        domain_modules: list[dict] = []
+        for name, score in domain_signals.most_common(20):
+            if score < 2 or len(domain_modules) >= 10:
+                break
+            stem = name.lower().rstrip("s")
+            if stem not in seen_stems:
+                seen_stems.add(stem)
+                domain_modules.append({
+                    "name": name,
+                    "confidence": min(round(score / 10 * 100), 95),
+                })
+
+        # ── Architecture pattern from ArchetypeService ────────────────────────
+        arch_pattern = "Layered Architecture"
+        arch_pattern_confidence = 40
+        arch_pattern_evidence: list[str] = []
+
+        try:
+            from app.services.archetype_service import ArchetypeService
+            archetype_result = ArchetypeService(db).detect_archetypes(repo_id, limit=200)
+            primary = archetype_result.get("primary_archetype")
+            archetypes_list = archetype_result.get("archetypes", [])
+
+            _ARCHETYPE_LABELS: dict[str, str] = {
+                "fullstack_monorepo":   "Monorepo",
+                "infra_platform":       "Infrastructure Platform",
+                "config_infra_repo":    "Infrastructure as Code",
+                "backend_api":          "API Backend",
+                "frontend_app":         "Frontend Application",
+                "fullstack_web":        "Fullstack Web Application",
+                "ml_ai_project":        "Machine Learning Platform",
+                "ai_framework":         "AI Framework",
+                "data_pipeline":        "Data Pipeline",
+                "cli_tool":             "CLI Tooling",
+                "java_desktop_gui":     "Desktop Application",
+                "distributed_system":   "Distributed System",
+                "library_sdk":          "Library / SDK",
+                "generic_codebase":     "Layered Architecture",
+            }
+
+            if primary and primary != "generic_codebase":
+                arch_pattern = _ARCHETYPE_LABELS.get(primary, primary.replace("_", " ").title())
+                # Find the score for the primary archetype
+                primary_entry = next((a for a in archetypes_list if a["name"] == primary), None)
+                if primary_entry:
+                    raw_score = primary_entry.get("score", 0)
+                    max_expected = 10.0
+                    arch_pattern_confidence = min(round(raw_score / max_expected * 100), 95)
+                    arch_pattern_evidence = primary_entry.get("evidence", [])[:3]
+        except Exception as _ae:
+            logger.warning("[ArchitectureAgent] archetype detection failed: %s", _ae)
+
         # ── Key directories ───────────────────────────────────────────────────
         key_dirs = []
         for m in modules[:6]:
@@ -331,14 +445,13 @@ class ArchitectureAgent:
 
         # ── Summary ───────────────────────────────────────────────────────────
         primary_lang = languages[0]["language"] if languages else "unknown"
-        layer_names = [l["name"] for l in layers if l["name"] not in ("test", "other")]
         framework = repo.detected_frameworks or "none"
 
         summary = (
-            f"{repo.name} is a {primary_lang} project with {total_files} files "
-            f"across {len(modules)} modules. "
-            f"Architecture layers: {', '.join(layer_names[:4])}. "
-            f"Detected frameworks: {framework}."
+            f"{repo.name} uses {arch_pattern} architecture ({arch_pattern_confidence}% confidence). "
+            f"Primary language: {primary_lang}. "
+            f"Detected frameworks: {framework}. "
+            f"{total_files} files across {len(modules)} modules."
         )
 
         return {
@@ -353,4 +466,8 @@ class ArchitectureAgent:
             "key_directories": key_dirs,
             "total_edges": len(edge_rows),
             "summary": summary,
+            "architecture_pattern": arch_pattern,
+            "architecture_pattern_confidence": arch_pattern_confidence,
+            "architecture_pattern_evidence": arch_pattern_evidence,
+            "domain_modules": domain_modules,
         }

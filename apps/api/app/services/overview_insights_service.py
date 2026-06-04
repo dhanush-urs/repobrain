@@ -143,13 +143,31 @@ class OverviewInsightsService:
             repository_id, repo
         )
 
-        # ── Run repo classifier for type, domain modules, and graph analysis ─
+        # ── Run repo classifier — cached in repo.summary JSON ──────────────────────────
+        classification: dict = {}
         try:
-            from app.services.repo_classifier import RepoClassifier
-            classification = RepoClassifier(self.db).classify(repository_id)
-        except Exception as _cls_err:
-            logger.warning("[get_overview_insights] classifier failed: %s", _cls_err)
-            classification = {}
+            # Try to load cached classification from repo.summary JSON
+            if repo.summary:
+                import json as _json
+                _cached = _json.loads(repo.summary)
+                if isinstance(_cached, dict) and _cached.get("_classification_version") == 1:
+                    classification = _cached
+        except Exception:
+            pass
+
+        if not classification:
+            try:
+                from app.services.repo_classifier import RepoClassifier
+                classification = RepoClassifier(self.db).classify(repository_id)
+                # Persist to repo.summary for reuse — avoids re-running on every request
+                classification["_classification_version"] = 1
+                import json as _json
+                repo.summary = _json.dumps(classification)
+                self.db.commit()
+            except Exception as _cls_err:
+                logger.warning("[get_overview_insights] classifier failed: %s", _cls_err)
+                classification = {}
+
 
         # ── Derive analysis state from actual DB counts, not status string ─
         analysis_state = self._derive_analysis_state(

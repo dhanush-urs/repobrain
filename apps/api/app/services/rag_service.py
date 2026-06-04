@@ -4270,7 +4270,35 @@ class RAGService:
                 pass  # never fail overview synthesis
 
             overview = "\n\n---\n\n".join(sections)
-            return overview[:4500]  # slightly larger cap for richer context
+
+            # ── Inject cached classification context if available ──────────────────
+            # Reads from repo.summary JSON (written by overview_insights_service caching).
+            # Never raises — classification injection is best-effort only.
+            try:
+                from app.db.models.repository import Repository as _Repo
+                _repo = self.db.get(_Repo, repository_id)
+                if _repo and _repo.summary:
+                    import json as _cls_json
+                    _cls = _cls_json.loads(_repo.summary)
+                    if isinstance(_cls, dict) and _cls.get("_classification_version") == 1:
+                        _cls_lines: list[str] = []
+                        repo_type = _cls.get("repo_type")
+                        repo_type_conf = _cls.get("repo_type_confidence")
+                        arch_pat = _cls.get("architecture_pattern")
+                        domain_mods = [m["name"] for m in _cls.get("domain_modules", [])[:6]]
+                        if repo_type:
+                            _conf_str = f" ({repo_type_conf}% confidence)" if repo_type_conf else ""
+                            _cls_lines.append(f"REPOSITORY TYPE: {repo_type}{_conf_str}")
+                        if arch_pat:
+                            _cls_lines.append(f"ARCHITECTURE PATTERN: {arch_pat}")
+                        if domain_mods:
+                            _cls_lines.append(f"BUSINESS DOMAINS: {', '.join(domain_mods)}")
+                        if _cls_lines:
+                            overview = "CLASSIFICATION:\n" + "\n".join(_cls_lines) + "\n\n---\n\n" + overview
+            except Exception:
+                pass  # never fail overview synthesis
+
+            return overview[:5000]  # larger cap to fit classification header
 
         except Exception as _ov_err:
             logger.debug(f"_synthesize_repo_overview failed (graceful): {_ov_err}")
