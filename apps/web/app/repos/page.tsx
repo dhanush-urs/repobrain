@@ -5,6 +5,8 @@ import { Card } from "@/components/common/Card";
 import { Badge } from "@/components/common/Badge";
 import { Button } from "@/components/common/Button";
 import { Plus, ChevronRight, Github, GitBranch, Database, AlertCircle } from "lucide-react";
+import { RepoLogDetails } from "./RepoLogDetails";
+
 
 export const dynamic = "force-dynamic";
 
@@ -85,14 +87,7 @@ export default async function ReposPage() {
                           {repo.failure_reason || repo.last_error || "Unknown error"}
                         </div>
                         {(repo.traceback_summary || repo.last_error) && (
-                          <details className="mt-1" onClick={(e) => e.preventDefault()}>
-                            <summary className="text-[10px] text-muted-foreground cursor-pointer hover:text-foreground transition-colors select-none">
-                              [View Logs]
-                            </summary>
-                            <div className="mt-2 p-2 bg-black/40 rounded border border-critical/20 text-[10px] text-critical/80 font-mono overflow-x-auto max-h-32 whitespace-pre-wrap">
-                              {repo.traceback_summary || repo.last_error}
-                            </div>
-                          </details>
+                          <RepoLogDetails log={repo.traceback_summary || repo.last_error || ""} />
                         )}
                       </div>
                     ) : (

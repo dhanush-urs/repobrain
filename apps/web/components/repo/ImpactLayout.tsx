@@ -106,7 +106,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
       <div className="w-full max-w-5xl space-y-6">
         <header className="secondary-focus">
           <h1 className="text-title">Impact</h1>
-          <p className="text-body">Change impact and risk prediction</p>
+          <p className="text-body">Structural dependency chain — files and modules affected by changes</p>
         </header>
 
         {/* System signals */}
@@ -225,7 +225,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
             </Card>
 
             {/* IMPACTED COMPONENTS */}
-            {allImpacted.length > 0 && (
+            {allImpacted.length > 0 ? (
               <div className="space-y-4 secondary-focus">
                 <h2 className="text-meta font-medium uppercase tracking-widest text-muted">
                   Impacted Components
@@ -355,6 +355,14 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                     );
                   })}
                 </div>
+              </div>
+            ) : (
+              <div className="space-y-2 secondary-focus">
+                <p className="text-[13px] text-muted">No impacted components found.</p>
+                <p className="text-[11px] text-muted/60">
+                  Impact is traced through static import/dependency chains.
+                  Dynamic calls and runtime-only dependencies are not detected.
+                </p>
               </div>
             )}
 

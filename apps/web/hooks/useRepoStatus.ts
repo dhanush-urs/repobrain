@@ -86,8 +86,22 @@ export function useRepoStatus(repoId: string | null): string | null {
     }
 
     const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+
+    const poll = async () => {
+      await fetchStatus(repoId, controller.signal);
+      
+      // Check the latest cached status (which was just set by fetchStatus)
+      const currentStatus = getCached(repoId)?.toLowerCase() || "";
+      const isTerminal = ["ready", "failed", "error", "embedded"].includes(currentStatus);
+      
+      if (!isTerminal) {
+        timer = setTimeout(poll, TTL_MS);
+      }
+    };
+
     // Small delay so the cached value renders first, then the fetch updates it
-    const timer = setTimeout(() => fetchStatus(repoId, controller.signal), 50);
+    timer = setTimeout(poll, 50);
 
     return () => {
       clearTimeout(timer);

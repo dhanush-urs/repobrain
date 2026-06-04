@@ -9,7 +9,10 @@ Analyzes repository structure using:
   - ArchetypeService for architecture pattern labels
 
 Returns structured JSON describing modules, layers, key directories,
-architecture pattern, and domain modules.
+architecture pattern, domain modules, and architecture quality score.
+
+MERGE NOTE: Combines HEAD (ArchetypeService + domain_modules + confidence)
+            with blueprint (architecture_score + coupling_issues quality scoring).
 """
 from __future__ import annotations
 
@@ -322,6 +325,7 @@ class ArchitectureAgent:
         modules = modules[:12]
 
         # ── Domain module extraction — routes, service class names, dirs ──────
+        # (From HEAD — no equivalent in blueprint)
         _GENERIC_DIRS = frozenset({
             "src", "tests", "test", "components", "atoms", "molecules", "organisms",
             "utils", "helpers", "common", "shared", "lib", "hooks", "context", "store",
@@ -347,7 +351,7 @@ class ArchitectureAgent:
 
         _route_re = re.compile(
             r"""(?:router|app|Blueprint|APIRouter|Router)\s*\.\s*"""
-            r"""(?:get|post|put|delete|patch)\s*\(\s*['\"](/[^'\"]+)['\"]""",
+            r"""(?:get|post|put|delete|patch)\s*\(\s*['"](/[^'"]+)['"]""",
             re.IGNORECASE,
         )
         _class_re = re.compile(
@@ -393,7 +397,7 @@ class ArchitectureAgent:
                     "confidence": min(round(score / 10 * 100), 95),
                 })
 
-        # ── Architecture pattern from ArchetypeService ────────────────────────
+        # ── Architecture pattern from ArchetypeService (HEAD feature) ────────
         arch_pattern = "Layered Architecture"
         arch_pattern_confidence = 40
         arch_pattern_evidence: list[str] = []
@@ -423,7 +427,6 @@ class ArchitectureAgent:
 
             if primary and primary != "generic_codebase":
                 arch_pattern = _ARCHETYPE_LABELS.get(primary, primary.replace("_", " ").title())
-                # Find the score for the primary archetype
                 primary_entry = next((a for a in archetypes_list if a["name"] == primary), None)
                 if primary_entry:
                     raw_score = primary_entry.get("score", 0)
@@ -432,6 +435,71 @@ class ArchitectureAgent:
                     arch_pattern_evidence = primary_entry.get("evidence", [])[:3]
         except Exception as _ae:
             logger.warning("[ArchitectureAgent] archetype detection failed: %s", _ae)
+
+        # ── Architecture quality score (blueprint feature) ────────────────────
+        # Derived from structural signals using DB data already loaded above.
+
+        # Fan-in: files with many inbound dependency edges (tight coupling)
+        fan_in_rows = list(db.execute(
+            select(DependencyEdge.target_ref, func.count(DependencyEdge.id).label("cnt"))
+            .where(
+                DependencyEdge.repository_id == repo_id,
+                DependencyEdge.target_ref.isnot(None),
+            )
+            .group_by(DependencyEdge.target_ref)
+            .order_by(func.count(DependencyEdge.id).desc())
+            .limit(10)
+        ).all())
+
+        # Large files (>500 lines, non-generated, non-vendor source files)
+        large_files_rows = [
+            (path, lc)
+            for _, path, _, kind, lc, _, is_gen, is_vendor in file_rows
+            if lc and lc > 500 and not is_gen and not is_vendor and kind == "source"
+        ]
+
+        # Test ratio
+        test_file_count = sum(1 for row in file_rows if row[5])  # row[5] = is_test
+        non_vendor_total = sum(1 for row in file_rows if not row[6] and not row[7])  # is_gen, is_vendor
+        test_ratio = test_file_count / max(non_vendor_total, 1)
+
+        # Circular dependency count — estimate from bidirectional edge pairs
+        seen_pairs: set[tuple] = set()
+        circular_count = 0
+        for src_fid, tgt_fid in edge_rows:
+            if (tgt_fid, src_fid) in seen_pairs:
+                circular_count += 1
+            seen_pairs.add((src_fid, tgt_fid))
+
+        # Compute coupling score starting at 100, deducting for issues
+        coupling_score = 100
+        coupling_issues: list[str] = []
+
+        if fan_in_rows and fan_in_rows[0][1] > 15:
+            coupling_score -= 20
+            coupling_issues.append("High fan-in detected — some modules are over-coupled")
+
+        oversized = [f for f in large_files_rows if f[1] > 800]
+        if oversized:
+            deduction = 10 * min(len(oversized), 3)
+            coupling_score -= deduction
+            coupling_issues.append(f"{len(oversized)} oversized files (>800 lines)")
+
+        if test_ratio < 0.10:
+            coupling_score -= 15
+            coupling_issues.append(f"Low test coverage ({round(test_ratio * 100)}%)")
+
+        if circular_count > 0:
+            coupling_score -= min(circular_count * 5, 25)
+            coupling_issues.append(f"{circular_count} circular dependency chains")
+
+        architecture_score = max(10, min(100, coupling_score))
+        architecture_label = (
+            "Excellent" if architecture_score >= 85 else
+            "Good"      if architecture_score >= 70 else
+            "Fair"      if architecture_score >= 50 else
+            "Needs Work"
+        )
 
         # ── Key directories ───────────────────────────────────────────────────
         key_dirs = []
@@ -451,7 +519,8 @@ class ArchitectureAgent:
             f"{repo.name} uses {arch_pattern} architecture ({arch_pattern_confidence}% confidence). "
             f"Primary language: {primary_lang}. "
             f"Detected frameworks: {framework}. "
-            f"{total_files} files across {len(modules)} modules."
+            f"{total_files} files across {len(modules)} modules. "
+            f"Architecture quality: {architecture_label} ({architecture_score}/100)."
         )
 
         return {
@@ -466,8 +535,14 @@ class ArchitectureAgent:
             "key_directories": key_dirs,
             "total_edges": len(edge_rows),
             "summary": summary,
+            # From HEAD — ArchetypeService integration
             "architecture_pattern": arch_pattern,
             "architecture_pattern_confidence": arch_pattern_confidence,
             "architecture_pattern_evidence": arch_pattern_evidence,
             "domain_modules": domain_modules,
+            # From blueprint — quality scoring
+            "architecture_score": architecture_score,
+            "architecture_label": architecture_label,
+            "coupling_issues": coupling_issues,
+            "coupling_score": coupling_score,
         }

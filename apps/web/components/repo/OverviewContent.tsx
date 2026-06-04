@@ -257,8 +257,18 @@ export function OverviewContent({
             </span>
           )}
           {insights.analysisConfidence && (
-            <span className="inline-flex items-center rounded border border-success/20 bg-success/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-success">
+            <span
+              className="inline-flex items-center gap-1 rounded border border-success/20 bg-success/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-success cursor-help"
+              title={
+                insights.analysisConfidence === "HIGH"
+                  ? "High Confidence: 70%+ files analyzed, symbols and dependency edges present."
+                  : insights.analysisConfidence === "MEDIUM"
+                  ? "Medium Confidence: Some files analyzed. Full re-index may improve accuracy."
+                  : "Low Confidence: Minimal analysis completed. Re-index for better results."
+              }
+            >
               {insights.analysisConfidence} CONFIDENCE
+              <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="opacity-60"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
             </span>
           )}
           {insights.intelligenceCompleteness === "PARTIAL INDEX" && (insights.analysisState === "READY" || insights.analysisState === "ERROR") && (

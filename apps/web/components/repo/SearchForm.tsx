@@ -219,7 +219,7 @@ export function SearchForm({ repoId, initialQuery = "" }: Props) {
         <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-300">
           <div className="flex items-center justify-between px-1">
             <span className="text-xs text-slate-500">
-              {result.total} result{result.total !== 1 ? "s" : ""} for <span className="text-slate-300 font-mono">"{result.query}"</span>
+              {result.total} result{result.total !== 1 ? "s" : ""} for <span className="text-slate-300 font-mono">&ldquo;{result.query}&rdquo;</span>
             </span>
           </div>
 

@@ -51,13 +51,26 @@ const EDGE_LABELS: Record<string, string> = {
 };
 
 const NODE_COLORS: Record<string, string> = {
-  source:    "#6366f1",
-  test:      "#f59e0b",
-  config:    "#10b981",
-  doc:       "#64748b",
-  generated: "#374151",
-  vendor:    "#374151",
-  default:   "#6366f1",
+  // Semantic roles — distinct colors per architectural layer
+  entrypoint:  "#f97316",  // orange — application entry, most important
+  route:       "#a855f7",  // purple — HTTP route handlers
+  controller:  "#a855f7",  // purple — same as route
+  service:     "#3b82f6",  // blue — business logic layer
+  model:       "#10b981",  // green — data models/schemas
+  schema:      "#10b981",  // green — same as model
+  repository:  "#14b8a6",  // teal — data access layer
+  agent:       "#f59e0b",  // amber — AI agents/workers
+  module:      "#6366f1",  // indigo — generic modules
+  utility:     "#64748b",  // slate — helper/utility files
+  util:        "#64748b",  // slate
+  // Non-semantic
+  source:      "#6366f1",  // indigo — generic source
+  test:        "#f59e0b",  // amber — test files
+  config:      "#10b981",  // green — config files
+  doc:         "#334155",  // dark slate — documentation
+  generated:   "#1e293b",  // very dark — generated/vendor (deemphasized)
+  vendor:      "#1e293b",
+  default:     "#6366f1",
 };
 
 const ALL_EDGE_TYPES = ["import", "from_import", "call", "require", "export"];
@@ -273,6 +286,14 @@ export function RepoGraphCanvas({ repoId, initialData }: Props) {
     const q = searchQuery.toLowerCase();
     return new Set(simNodes.filter(n => n.path.toLowerCase().includes(q)).map(n => n.id));
   }, [simNodes, searchQuery]);
+
+  // ── Hotspot threshold — top 10% by degree are hotspots ────────────────
+  const hotspotThreshold = useMemo(() => {
+    if (simNodes.length === 0) return Infinity;
+    const degrees = simNodes.map(n => n.degree).sort((a, b) => b - a);
+    const topIdx = Math.max(0, Math.floor(degrees.length * 0.1) - 1);
+    return degrees[topIdx] ?? Infinity;
+  }, [simNodes]);
 
   // ── Node visibility ──────────────────────────────────────────────────────
   const isNodeVisible = useCallback((node: SimNode) => {
@@ -612,6 +633,17 @@ export function RepoGraphCanvas({ repoId, initialData }: Props) {
                           strokeOpacity={0.4}
                         />
                       )}
+                      {/* Hotspot pulse ring for high-degree nodes */}
+                      {node.degree >= hotspotThreshold && (
+                        <circle
+                          r={r + 4}
+                          fill="none"
+                          stroke="#f97316"
+                          strokeWidth={1.5}
+                          strokeDasharray="4 3"
+                          opacity={0.6}
+                        />
+                      )}
                       {/* Main circle */}
                       <circle
                         r={r}
@@ -640,13 +672,33 @@ export function RepoGraphCanvas({ repoId, initialData }: Props) {
             </svg>
 
             {/* Legend */}
-            <div className="absolute bottom-3 left-3 flex flex-wrap gap-2">
-              {ALL_EDGE_TYPES.filter(t => activeEdgeTypes.has(t) && (graphData.edge_type_counts[t] || 0) > 0).map(type => (
-                <div key={type} className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                  <div className="h-1.5 w-4 rounded-full" style={{ backgroundColor: EDGE_COLORS[type] }} />
-                  {EDGE_LABELS[type]}
-                </div>
-              ))}
+            <div className="absolute bottom-3 left-3 flex flex-col gap-2">
+              {/* Node role legend */}
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[10px] text-slate-400">
+                {[
+                  { kind: "entrypoint", label: "Entrypoint" },
+                  { kind: "route",      label: "Route" },
+                  { kind: "service",    label: "Service" },
+                  { kind: "model",      label: "Model" },
+                  { kind: "utility",    label: "Utility" },
+                  { kind: "test",       label: "Test" },
+                  { kind: "config",     label: "Config" },
+                ].map(({ kind, label }) => (
+                  <div key={kind} className="flex items-center gap-1.5">
+                    <div className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: NODE_COLORS[kind] }} />
+                    <span>{label}</span>
+                  </div>
+                ))}
+              </div>
+              {/* Edge type legend */}
+              <div className="flex flex-wrap gap-2">
+                {ALL_EDGE_TYPES.filter(t => activeEdgeTypes.has(t) && (graphData.edge_type_counts[t] || 0) > 0).map(type => (
+                  <div key={type} className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                    <div className="h-1.5 w-4 rounded-full" style={{ backgroundColor: EDGE_COLORS[type] }} />
+                    {EDGE_LABELS[type]}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -659,6 +711,7 @@ export function RepoGraphCanvas({ repoId, initialData }: Props) {
               repoId={repoId}
               edges={visibleEdges}
               simNodes={simNodes}
+              hotspotThreshold={hotspotThreshold}
               onClose={() => { setSelectedNode(null); setShowNeighborOnly(false); }}
               onSelectNode={n => { setSelectedNode(n); setShowNeighborOnly(false); }}
             />
@@ -688,7 +741,7 @@ export function RepoGraphCanvas({ repoId, initialData }: Props) {
 // ---------------------------------------------------------------------------
 
 function NodeDetailPanel({
-  node, repoId, edges, simNodes, onClose, onSelectNode,
+  node, repoId, edges, simNodes, onClose, onSelectNode, hotspotThreshold,
 }: {
   node: SimNode;
   repoId: string;
@@ -696,6 +749,7 @@ function NodeDetailPanel({
   simNodes: SimNode[];
   onClose: () => void;
   onSelectNode: (n: SimNode) => void;
+  hotspotThreshold: number;
 }) {
   const outgoing = edges.filter(e => e.source === node.id);
   const incoming = edges.filter(e => e.target === node.id);
@@ -748,6 +802,13 @@ function NodeDetailPanel({
             <div className="text-xs text-slate-300">{node.degree}</div>
           </div>
         </div>
+
+        {/* Hotspot indicator */}
+        {node.degree >= hotspotThreshold && (
+          <div className="text-xs text-orange-400 font-medium flex items-center gap-1">
+            <span>⚡</span> Hotspot — high connectivity
+          </div>
+        )}
 
         {/* Edge counts */}
         <div className="flex gap-4">

@@ -397,7 +397,7 @@ function ModulesSection({ modules }: { modules: GuidedDemoResult["modules"] }) {
               <p className="text-xs text-slate-400 leading-relaxed">{mod.description}</p>
               {(mod as any).what_to_say && (
                 <p className="text-[11px] text-slate-500 italic border-l border-white/10 pl-2">
-                  Say: "{(mod as any).what_to_say}"
+                  Say: &ldquo;{(mod as any).what_to_say}&rdquo;
                 </p>
               )}
               {mod.key_paths.length > 0 && (

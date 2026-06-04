@@ -4820,7 +4820,18 @@ class RAGService:
                     _overlap_ratio = _overlap / max(len(_meaningful_answer), 1)
 
                     # Reject if answer has no overlap with context (hallucination)
-                    _llm_grounded = _is_llm_not_found or _overlap_ratio >= 0.15 or len(_meaningful_answer) < 5
+                    # Strict intents: exact token match expected (impact, symbol queries)
+                    # Relaxed intents: semantic QA naturally paraphrases code terms
+                    _STRICT_INTENT_GUARD = {
+                        "line_impact", "code_snippet_impact", "line_change_impact",
+                        "dependency_impact", "symbol_lookup",
+                    }
+                    if intent in _STRICT_INTENT_GUARD:
+                        _llm_grounded = _is_llm_not_found or _overlap_ratio >= 0.15 or len(_meaningful_answer) < 5
+                    else:
+                        # For semantic_qa, repo_summary, flow_question, architecture_explanation:
+                        # Accept if any meaningful overlap exists — answers naturally paraphrase code
+                        _llm_grounded = _is_llm_not_found or _overlap_ratio >= 0.05 or len(_meaningful_answer) < 8
 
                     if not _llm_grounded:
                         logger.warning(

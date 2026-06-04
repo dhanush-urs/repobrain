@@ -556,6 +556,11 @@ export type ArchitectureAgentResult = {
   collaboration_status?: string;
   collaboration_notes?: string[];
   refinement_signals?: Record<string, number>;
+  // Architecture quality score — derived from structural signals
+  architecture_score?: number | null;
+  architecture_label?: string | null;
+  coupling_issues?: string[];
+  coupling_score?: number | null;
 };
 
 export type FlowAgentResult = {

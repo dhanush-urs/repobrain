@@ -944,3 +944,147 @@ export async function getConfidenceStability(repoId: string): Promise<Confidence
     8000,
   );
 }
+
+// ---------------------------------------------------------------------------
+// Blueprint Generator
+// ---------------------------------------------------------------------------
+
+export type BlueprintProjectOverview = {
+  project_type: string;
+  architecture_style: string;
+  primary_language: string;
+  description: string;
+  repository_url: string;
+  detection_confidence: string;
+};
+
+export type BlueprintTechStack = {
+  frontend?: string[];
+  backend?: string[];
+  database?: string[];
+  ai?: string[];
+  infrastructure?: string[];
+};
+
+export type BlueprintArchitectureOverview = {
+  style: string;
+  explanation: string;
+  layers: Array<{ name: string; responsibility: string; file_count: number }>;
+};
+
+export type BlueprintModule = {
+  name: string;
+  purpose: string;
+  directory: string;
+  file_count: number;
+  key_files: string[];
+  languages: string[];
+  has_tests: boolean;
+};
+
+export type BlueprintWorkflow = {
+  name: string;
+  trigger: string;
+  steps: string[];
+  output: string;
+};
+
+export type BlueprintSystemComponents = {
+  services: Array<{ name: string; purpose: string }>;
+  apis: Array<{ name: string; path: string }>;
+  databases: Array<{ name: string; type: string }>;
+  storage: Array<{ name: string; path: string }>;
+  background_jobs: Array<{ name: string; path: string }>;
+};
+
+export type BlueprintOnboardingGuide = {
+  recommended_reading_order: string[];
+  recommended_modules: string[];
+  high_attention_files: string[];
+  notes: string;
+};
+
+export type BlueprintBuildStep = {
+  step: number;
+  title: string;
+  description: string;
+};
+
+export type BlueprintResult = {
+  repo_id: string;
+  generated_at: string;
+  generation_mode: string;
+  llm_model: string | null;
+  project_overview: BlueprintProjectOverview;
+  technology_stack: BlueprintTechStack;
+  architecture_overview: BlueprintArchitectureOverview;
+  major_modules: BlueprintModule[];
+  core_workflows: BlueprintWorkflow[];
+  system_components: BlueprintSystemComponents;
+  onboarding_guide: BlueprintOnboardingGuide;
+  build_plan: BlueprintBuildStep[];
+  coding_prompt: string;
+  // New v2 sections
+  api_specification?: any[];
+  data_models?: any[];
+  configuration_map?: any[];
+  dependency_graph?: any;
+  function_call_graph?: any[];
+  database_schema?: any;
+  frontend_backend_map?: any[];
+  architecture_diagrams?: any;
+  rebuild_prompts?: any;
+  confidence_report?: any;
+  repository_risks?: any[];
+  gap_analysis?: any[];
+  metadata: {
+    total_files: number;
+    total_edges: number;
+    test_ratio: number;
+    languages: string[];
+    architecture_style: string;
+    project_type: string;
+    apis_detected?: number;
+    models_detected?: number;
+    tables_detected?: number;
+    env_vars_detected?: number;
+    risks_detected?: number;
+    gaps_detected?: number;
+    content_coverage_pct?: number;
+    overall_confidence?: number;
+  };
+};
+
+export async function getBlueprint(repoId: string): Promise<BlueprintResult | null> {
+  try {
+    const url = `${API_BASE_URL}/repos/${repoId}/blueprint`;
+    const res = await fetch(url, { cache: "no-store" });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    console.error("[API] getBlueprint error:", (err as any).message);
+    return null;
+  }
+}
+
+export async function generateBlueprint(repoId: string): Promise<BlueprintResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90000); // 90s for generation
+  try {
+    const url = `${API_BASE_URL}/repos/${repoId}/blueprint/generate`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.detail || `HTTP ${res.status}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}

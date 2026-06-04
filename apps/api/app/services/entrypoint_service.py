@@ -59,7 +59,21 @@ class EntrypointService:
         etype = "generic_entrypoint"
         
         path_lower = path.lower().replace("\\", "/")
-        
+
+        # Hard exclusion: non-executable files can NEVER be entrypoints
+        # SQL/CSS/HTML/config/data files at root should never beat code files in subdirs
+        _NON_ENTRYPOINT_EXTENSIONS = {
+            ".sql", ".css", ".scss", ".sass", ".less",
+            ".html", ".htm", ".xml", ".json", ".yaml", ".yml",
+            ".toml", ".ini", ".cfg", ".conf", ".env",
+            ".md", ".rst", ".txt", ".lock", ".log",
+            ".png", ".jpg", ".jpeg", ".svg", ".ico", ".gif",
+            ".pdf", ".csv", ".tsv", ".parquet",
+        }
+        _ext = ("." + path_lower.rsplit(".", 1)[-1]) if "." in path_lower.split("/")[-1] else ""
+        if _ext in _NON_ENTRYPOINT_EXTENSIONS:
+            return {"score": 0.0, "type": "non_executable", "reasons": ["Non-executable file type"]}
+
         # Penalize deep files
         depth = path_lower.count('/')
         if depth == 0:

@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
   BarChart3, FileCode, Search, GitBranch,
-  Zap, Workflow, Presentation, Bot, MessageSquare,
+  Zap, Workflow, Presentation, Bot, MessageSquare, Map,
 } from "lucide-react";
 
 type Props = {
@@ -24,13 +24,14 @@ const NAV_ITEMS = (repoId: string) => [
   { label: "Files",       href: `/repos/${repoId}/files`,       icon: <FileCode size={14} /> },
   { label: "Search",      href: `/repos/${repoId}/search`,      icon: <Search size={14} /> },
   { label: "Ask Repo",    href: `/repos/${repoId}/ask`,         icon: <MessageSquare size={14} /> },
+  { label: "Blueprint",   href: `/repos/${repoId}/blueprint`,   icon: <Map size={14} /> },
   { label: "Guided Demo", href: `/repos/${repoId}/guided-demo`, icon: <Presentation size={14} /> },
 ];
 
 function getStatusDot(status: string | null | undefined): string {
   if (!status) return "bg-slate-500/40";
   const s = status.toLowerCase();
-  if (s === "ready") return "bg-emerald-400";
+  if (s === "ready" || s === "embedded") return "bg-emerald-400";
   if (s === "failed" || s === "error") return "bg-rose-400";
   if (s === "embedding") return "bg-purple-400 animate-pulse";
   if (["indexing", "parsing", "cloning"].includes(s)) return "bg-blue-400 animate-pulse";
@@ -40,7 +41,7 @@ function getStatusDot(status: string | null | undefined): string {
 function getStatusLabel(status: string | null | undefined): string | null {
   if (!status) return null;
   const s = status.toLowerCase();
-  if (s === "ready") return null; // don't clutter sidebar when ready
+  if (s === "ready" || s === "embedded") return null; // don't clutter sidebar when ready
   return s;
 }
 

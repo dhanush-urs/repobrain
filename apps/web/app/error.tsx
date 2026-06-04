@@ -35,7 +35,7 @@ export default function Error({
       </div>
       <h2 className="mb-2 text-2xl font-bold text-white">Application Error</h2>
       <p className="mb-8 max-w-md text-slate-400">
-        The application encountered an unexpected runtime error. We've logged the
+        The application encountered an unexpected runtime error. We&apos;ve logged the
         incident and are looking into it.
       </p>
       <div className="flex gap-4">

@@ -68,7 +68,7 @@ const NODE_TYPE_LABELS: Record<string, string> = {
 };
 
 const MODE_CONFIG: Record<FlowMode, { label: string; placeholder: string; inputLabel: string }> = {
-  primary:  { label: "Primary Flow",  placeholder: "",                                inputLabel: "Entrypoint hint (optional)" },
+  primary:  { label: "Dependency Flow",  placeholder: "",                                inputLabel: "Entrypoint hint (optional)" },
   route:    { label: "Route Flow",    placeholder: "/login  or  /api/users",         inputLabel: "Route path" },
   file:     { label: "File Flow",     placeholder: "app/services/auth.py",           inputLabel: "File path" },
   function: { label: "Function Flow", placeholder: "authenticate_user",              inputLabel: "Function name" },
@@ -250,7 +250,7 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
             )}
           >
             <Workflow size={14} />
-            Primary Flow
+            Dependency Flow
           </button>
 
           {/* Divider */}
@@ -342,7 +342,7 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
       {loading && (
         <div className="flex items-center gap-2 text-sm text-slate-400 py-4">
           <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-          Inferring execution flow…
+          Inferring dependency & execution flow…
         </div>
       )}
 
@@ -674,11 +674,11 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
       {!flowData && !loading && !error && (
         <div className="rounded-xl border border-white/5 bg-slate-900/30 p-12 text-center">
           <Workflow className="h-10 w-10 text-slate-600 mx-auto mb-4" />
-          <h3 className="text-sm font-semibold text-white mb-2">Execution Flow Map</h3>
+          <h3 className="text-sm font-semibold text-white mb-2">Dependency &amp; Execution Map</h3>
           <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed mb-6">
             {mode === "primary"
               ? "Detecting application entrypoint…"
-              : "Enter a route path, file path, function name, or changed files above to infer the likely execution flow through the repository."}
+              : "Enter a route path, file path, function name, or changed files above to visualize dependency chains and inferred execution paths."}
           </p>
           {mode !== "primary" && (
             <div className="flex flex-wrap justify-center gap-2 text-[11px] text-slate-600">
@@ -814,7 +814,7 @@ function PathSummaryPanel({ path, repoId }: { path: FlowPath; repoId: string }) 
     <div className="rounded-lg border border-border/40 bg-slate-900/40 p-4 space-y-3 shadow-premium">
       <div>
         <div className="text-[11px] font-bold text-slate-200 uppercase tracking-wider mb-1.5">Path Summary</div>
-        <p className="text-[11px] text-slate-500 leading-relaxed italic">"{path.explanation}"</p>
+        <p className="text-[11px] text-slate-500 leading-relaxed italic">&ldquo;{path.explanation}&rdquo;</p>
       </div>
 
       {/* Runtime path breakdown */}
