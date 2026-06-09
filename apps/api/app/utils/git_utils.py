@@ -11,6 +11,7 @@ Design goals:
   actionable message rather than a raw git stderr blob.
 """
 
+import logging
 import os
 import re
 import shutil
@@ -20,6 +21,8 @@ from urllib.parse import urlparse, urlunparse
 from git import GitCommandError, Repo
 
 from app.core.config import get_settings
+
+_git_logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
@@ -82,6 +85,36 @@ def _build_clone_url(repo_url: str) -> str:
 def _safe_url(repo_url: str) -> str:
     """Return a version of the URL safe to log (token redacted)."""
     return re.sub(r"https://[^@]+@", "https://***@", repo_url)
+
+
+def _verify_working_tree(target_path: Path) -> None:
+    """
+    Verify that the clone produced a populated working tree.
+
+    GitHub CDN can return HTTP 408 on blob fetches when --filter=blob:none
+    is used. In that case git reports "Clone succeeded, but checkout failed"
+    and leaves the working tree empty while .git is present.
+
+    This check counts visible files in the root (excluding .git) and raises
+    ValueError if none are found, converting the silent failure into a
+    proper exception that the pipeline can handle.
+    """
+    try:
+        visible = [
+            f for f in target_path.iterdir()
+            if not f.name.startswith(".")
+        ]
+        if not visible:
+            raise ValueError(
+                "Clone succeeded but working tree is empty — checkout failed. "
+                "The repository may be very large or GitHub CDN returned a timeout. "
+                "Retry will attempt a full shallow clone."
+            )
+    except ValueError:
+        raise
+    except Exception as e:
+        # If we can't iterate the directory, treat as empty
+        raise ValueError(f"Could not verify working tree at {target_path}: {e}") from e
 
 
 def _classify_clone_error(exc: GitCommandError, repo_url: str) -> str:
@@ -212,12 +245,21 @@ def clone_repository(
     repo = None
     if not (target_path / ".git").exists():
         try:
+            _git_logger.info(
+                "[git] CLONE_STARTED url=%s branch=%s target=%s",
+                _safe_url(clone_url), branch or "default", target_path,
+            )
+            # NOTE: --filter=blob:none (partial clone) is intentionally NOT used here.
+            # On large repos GitHub CDN returns HTTP 408 on the blob pack fetch, which
+            # creates .git but leaves the working tree empty — a silent failure that
+            # causes 0 files to be scanned downstream. --depth=1 --single-branch gives
+            # reliable shallow clones without the partial-clone CDN timeout risk.
             if branch:
                 try:
                     repo = Repo.clone_from(
-                            clone_url, target_path, branch=branch,
-                            env=env, multi_options=["--template=", "--filter=blob:none", "--depth=1", "--single-branch"]
-                        )
+                        clone_url, target_path, branch=branch,
+                        env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
+                    )
                 except GitCommandError as e:
                     branch_err = str(e).lower()
                     if "not found" in branch_err or "did not match" in branch_err or "invalid" in branch_err:
@@ -225,7 +267,7 @@ def clone_repository(
                         try:
                             repo = Repo.clone_from(
                                 clone_url, target_path,
-                                env=env, multi_options=["--template=", "--filter=blob:none", "--depth=1", "--single-branch"]
+                                env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
                             )
                         except GitCommandError as e2:
                             raise ValueError(_classify_clone_error(e2, repo_url)) from e2
@@ -235,13 +277,25 @@ def clone_repository(
                 try:
                     repo = Repo.clone_from(
                         clone_url, target_path,
-                        env=env, multi_options=["--template=", "--filter=blob:none", "--depth=1", "--single-branch"]
+                        env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
                     )
                 except GitCommandError as e:
                     raise ValueError(_classify_clone_error(e, repo_url)) from e
 
+            # Verify the working tree was actually populated (guards against
+            # silent checkout failures from CDN timeouts or partial clones).
+            _verify_working_tree(target_path)
+            _git_logger.info(
+                "[git] CLONE_COMPLETED url=%s target=%s",
+                _safe_url(clone_url), target_path,
+            )
+
         except ValueError:
             # Clean up partial clone so next retry starts fresh.
+            _git_logger.error(
+                "[git] CLONE_FAILED url=%s target=%s — cleaning up",
+                _safe_url(clone_url), target_path,
+            )
             shutil.rmtree(target_path, ignore_errors=True)
             raise
 

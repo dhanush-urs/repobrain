@@ -134,6 +134,16 @@ def stage_clone_and_scan(self, repository_id: str, job_id: str, **kwargs) -> dic
                 "elapsed_ms": _elapsed()
             }
         except Exception as clone_err:
+            # Immediately surface failure to UI — set status=failed and commit BEFORE
+            # calling the healer, which may introduce a delay (backoff scheduling).
+            # The healer will overwrite status="retrying" if a retry is scheduled,
+            # but this ensures no window where the UI is stuck on "cloning".
+            _log("error", repository_id, "clone_failed", f"Clone failed: {clone_err}", elapsed_ms=_elapsed())
+            repository.status = "failed"
+            if job:
+                job.status = "failed"
+                job.message = f"Clone failed: {str(clone_err)[:500]}"
+            _safe_commit(db, "clone_failed_immediate", repo_id=repository_id, status="failed")
             from app.services.indexing_healer import IndexingHealer
             IndexingHealer(db).handle_failure(repository, job, clone_err, failed_stage="clone")
             orchestrator.mark_stage_failed(run, "clone", str(clone_err))

@@ -239,13 +239,15 @@ def debug_repo_state(db: Session = Depends(get_db)):
         })
 
     zombies = [r for r in result if r["zombie_ready"]]
+    # Terminal/success states: ready, embedded, degraded, failed, connected
+    _DONE_STATUSES = {"ready", "failed", "embedded", "degraded", "connected"}
     return {
         "repos": result,
         "summary": {
             "total": len(result),
-            "ready": sum(1 for r in result if r["status"] == "ready"),
+            "ready": sum(1 for r in result if r["status"] in ("ready", "embedded")),
             "zombie_ready": len(zombies),
-            "stuck_running": sum(1 for r in result if r["status"] not in ("ready", "failed", "connected")),
+            "stuck_running": sum(1 for r in result if r["status"] not in _DONE_STATUSES),
             "mismatched_counts": sum(1 for r in result if r["mismatch"]),
         }
     }

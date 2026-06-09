@@ -43,6 +43,7 @@ FailureType = Literal[
     "auth",
     "not_found",
     "timeout",
+    "clone_error",
     "parser_error",
     "embedding_error",
     "storage_error",
@@ -53,7 +54,7 @@ FailureType = Literal[
 Stage = Literal["clone", "classify", "ingest", "parse", "embed"]
 
 # Recoverable failure types — these are worth retrying automatically
-_RECOVERABLE: frozenset[str] = frozenset({"timeout", "parser_error", "embedding_error", "unknown"})
+_RECOVERABLE: frozenset[str] = frozenset({"timeout", "clone_error", "parser_error", "embedding_error", "unknown"})
 
 # Terminal failure types — retrying won't help without user action
 _TERMINAL: frozenset[str] = frozenset({"auth", "not_found"})
@@ -168,6 +169,20 @@ def classify_failure(error: Exception | str) -> FailureType:
         )):
             return "embedding_error"
 
+        # Clone / working-tree failures (HTTP 408, partial clone CDN timeouts)
+        if any(kw in msg for kw in (
+            "working tree is empty",
+            "checkout failed",
+            "clone succeeded but",
+            "http 408",
+            "408",
+            "packfile",
+            "promisor remote",
+            "rpc failed",
+            "clone failed",
+        )):
+            return "clone_error"
+
         return "unknown"
 
     except Exception:
@@ -190,6 +205,10 @@ def user_facing_message(failure_type: FailureType, raw_error: str) -> str:
         "not_found": (
             "Repository not found. Check that the URL is correct and the repository is public, "
             "or set GITHUB_TOKEN if it is private."
+        ),
+        "clone_error": (
+            "Clone failed — the working tree was empty after checkout (CDN timeout during blob fetch). "
+            "The system will retry with a full shallow clone."
         ),
         "timeout": "Indexing timed out. The system will retry automatically.",
         "parser_error": "A file caused a parse error. The system will retry and skip problematic files.",
@@ -594,7 +613,28 @@ def run_watchdog(db: Session) -> dict:
 
         stuck_repos = []
         for repo in potential_stuck_repos:
-            estimated_timeout = max(300, min(1800, (repo.total_files or 0) * 0.05))
+            # Stage-aware timeout: AST parsing and cloning of large repos can take
+            # 10-20+ minutes legitimately. Use generous per-stage minimums so the
+            # watchdog doesn't interrupt an actively working pipeline.
+            status = repo.status or "pending"
+            files = repo.total_files or 0
+
+            if status == "indexing":
+                # AST parsing: allow 20 minutes base + 1s per 10 files (up to 45 min)
+                estimated_timeout = max(1200, min(2700, 1200 + files // 10))
+            elif status == "cloning":
+                # Git clone: allow 15 minutes for large repos
+                estimated_timeout = max(900, min(1800, 900 + files // 100))
+            elif status == "parsing":
+                # LLM semantic enrichment: allow 20 minutes
+                estimated_timeout = 1200
+            elif status == "embedding":
+                # Embedding generation: allow 30 minutes for large repos
+                estimated_timeout = max(600, min(1800, 600 + files // 5))
+            else:
+                # pending, classifying, retrying: short window
+                estimated_timeout = max(300, min(900, (files or 0) * 0.05))
+
             if repo.updated_at.timestamp() < now.timestamp() - estimated_timeout:
                 stuck_repos.append(repo)
 
