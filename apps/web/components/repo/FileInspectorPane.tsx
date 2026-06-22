@@ -22,10 +22,11 @@ import {
 type Props = {
   repoId: string;
   fileId: string;
+  highlightLines?: number[];
   onClose: () => void;
 };
 
-export function FileInspectorPane({ repoId, fileId, onClose }: Props) {
+export function FileInspectorPane({ repoId, fileId, highlightLines, onClose }: Props) {
   const [file, setFile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -165,7 +166,7 @@ export function FileInspectorPane({ repoId, fileId, onClose }: Props) {
             </div>
           )
         ) : file.content ? (
-          <DataFileViewer content={file.content} path={file.path} />
+          <DataFileViewer content={file.content} path={file.path} highlightLines={highlightLines} />
         ) : (
           <div className="flex flex-col items-center justify-center h-full p-8 text-slate-500 text-center">
             <FileText size={32} className="opacity-20 mb-4" />

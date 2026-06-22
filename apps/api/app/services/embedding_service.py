@@ -40,13 +40,17 @@ class EmbeddingService:
         if not repo_root:
             raise ValueError("No repository snapshot found")
 
-        self.db.execute(
-            delete(EmbeddingChunk).where(EmbeddingChunk.repository_id == repository.id)
+        # Calculate which files need embedding (new or modified)
+        chunk_dates = dict(
+            self.db.execute(
+                select(EmbeddingChunk.file_id, func.max(EmbeddingChunk.created_at))
+                .where(EmbeddingChunk.repository_id == repository.id)
+                .group_by(EmbeddingChunk.file_id)
+            ).all()
         )
-        self.db.commit()
 
         # Embed files that either made it through parse, or are pure extracted content
-        files = list(
+        all_files = list(
             self.db.scalars(
                 select(File).where(
                     File.repository_id == repository.id,
@@ -54,6 +58,35 @@ class EmbeddingService:
                 )
             ).all()
         )
+        
+        import datetime
+        files = []
+        for f in all_files:
+            last_embedded = chunk_dates.get(f.id)
+            if not last_embedded:
+                files.append(f)
+            else:
+                updated_dt = f.updated_at
+                # Handle tzinfo for comparison
+                if updated_dt.tzinfo is None and last_embedded.tzinfo is not None:
+                    updated_dt = updated_dt.replace(tzinfo=datetime.timezone.utc)
+                elif updated_dt.tzinfo is not None and last_embedded.tzinfo is None:
+                    last_embedded = last_embedded.replace(tzinfo=datetime.timezone.utc)
+                if updated_dt > last_embedded:
+                    files.append(f)
+                    
+        # Delete old chunks for files we are re-embedding
+        if files:
+            file_ids = [f.id for f in files]
+            chunk_size = 500
+            for i in range(0, len(file_ids), chunk_size):
+                self.db.execute(
+                    delete(EmbeddingChunk).where(
+                        EmbeddingChunk.repository_id == repository.id,
+                        EmbeddingChunk.file_id.in_(file_ids[i:i+chunk_size])
+                    )
+                )
+            self.db.commit()
 
         def get_priority(f: File) -> int:
             path_str = f.path.lower()
@@ -75,33 +108,27 @@ class EmbeddingService:
         failed_files = 0
         _COMMIT_BATCH = 100  # commit every N chunks to limit transaction size
 
-        for file_record in files:
-            # Embed all text-like file kinds — not just source/config
-            _EMBEDDABLE_KINDS = {
-                "source", "test", "config", "build", "script", "doc",
-                "markup", "style", "data", "unknown",
-            }
-            if file_record.file_kind not in _EMBEDDABLE_KINDS:
-                # Pure binary assets (images, fonts, archives)
-                continue
-
-            if file_record.is_vendor or file_record.is_generated:
-                continue
-
+        import concurrent.futures
+        
+        def _process_file(file_record: File) -> tuple[int, list]:
+            _EMBEDDABLE_KINDS = {"source", "test", "config", "build", "script", "doc", "markup", "style", "data", "unknown"}
+            if file_record.file_kind not in _EMBEDDABLE_KINDS or file_record.is_vendor or file_record.is_generated:
+                return 0, []
+                
             file_path = repo_root / file_record.path
             if not file_path.exists() or not file_path.is_file():
-                continue
-
+                return 0, []
+                
             try:
                 chunks = self.chunker.chunk_file(file_path)
                 if not chunks:
-                    continue
-
+                    return 0, []
+                    
+                rows = []
                 for chunk in chunks:
                     try:
                         vector = self.provider.embed_text(chunk["content"])
-
-                        chunk_row = EmbeddingChunk(
+                        rows.append(EmbeddingChunk(
                             repository_id=repository.id,
                             file_id=file_record.id,
                             chunk_type=chunk["chunk_type"],
@@ -111,24 +138,27 @@ class EmbeddingService:
                             end_line=chunk.get("end_line"),
                             embedding_model=self.provider.model_name,
                             embedding_vector=self.local_engine.serialize(vector),
-                        )
-                        self.db.add(chunk_row)
-                        total_chunks += 1
+                        ))
+                    except Exception as chunk_err:
+                        print(f"[WARN] Chunk embed failed for {file_record.path}: {chunk_err}")
+                return 1, rows
+            except Exception as file_err:
+                print(f"[WARN] embed_repository: skipped file {file_record.path}: {file_err}")
+                return -1, []
 
-                        # Periodic commit to limit rollback surface
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+            future_to_file = {executor.submit(_process_file, f): f for f in files}
+            for future in concurrent.futures.as_completed(future_to_file):
+                status, new_chunks = future.result()
+                if status == 1:
+                    processed_files += 1
+                    if new_chunks:
+                        self.db.add_all(new_chunks)
+                        total_chunks += len(new_chunks)
                         if total_chunks % _COMMIT_BATCH == 0:
                             self.db.commit()
-
-                    except Exception as chunk_err:
-                        # NON-FATAL: skip this chunk, continue with next
-                        print(f"[WARN] Chunk embed failed for {file_record.path}: {chunk_err}")
-
-                processed_files += 1
-
-            except Exception as file_err:
-                # NON-FATAL: skip this file, continue with next
-                failed_files += 1
-                print(f"[WARN] embed_repository: skipped file {file_record.path}: {file_err}")
+                elif status == -1:
+                    failed_files += 1
 
         self.db.commit()
 

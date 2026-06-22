@@ -19,19 +19,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # 1. Create repo_snapshots table
-    op.create_table(
-        'repo_snapshots',
-        sa.Column('id', sa.String(length=36), nullable=False),
-        sa.Column('repository_id', sa.String(length=36), nullable=False),
-        sa.Column('branch_name', sa.String(length=255), nullable=False),
-        sa.Column('commit_sha', sa.String(length=100), nullable=True),
-        sa.Column('local_path', sa.Text(), nullable=False),
-        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.ForeignKeyConstraint(['repository_id'], ['repositories.id'], ondelete='CASCADE'),
-        sa.PrimaryKeyConstraint('id')
-    )
-    op.create_index(op.f('ix_repo_snapshots_repository_id'), 'repo_snapshots', ['repository_id'], unique=False)
+
 
     # 2. Add active_snapshot_id to repositories
     op.add_column('repositories', sa.Column('active_snapshot_id', sa.String(length=36), nullable=True))
@@ -64,13 +52,7 @@ def upgrade() -> None:
     )
     op.create_index(op.f('ix_files_snapshot_id'), 'files', ['snapshot_id'], unique=False)
 
-    # 6. Add snapshot_id to repo_intelligence
-    op.add_column('repo_intelligence', sa.Column('snapshot_id', sa.String(length=36), nullable=True))
-    op.create_foreign_key(
-        'fk_repo_intelligence_snapshot', 'repo_intelligence', 'repo_snapshots',
-        ['snapshot_id'], ['id'], ondelete='CASCADE'
-    )
-    op.create_index(op.f('ix_repo_intelligence_snapshot_id'), 'repo_intelligence', ['snapshot_id'], unique=False)
+
 
     # 7. Add snapshot_id to symbols
     op.add_column('symbols', sa.Column('snapshot_id', sa.String(length=36), nullable=True))
@@ -87,9 +69,7 @@ def downgrade() -> None:
     op.drop_constraint('fk_symbols_snapshot', 'symbols', type_='foreignkey')
     op.drop_column('symbols', 'snapshot_id')
 
-    op.drop_index(op.f('ix_repo_intelligence_snapshot_id'), table_name='repo_intelligence')
-    op.drop_constraint('fk_repo_intelligence_snapshot', 'repo_intelligence', type_='foreignkey')
-    op.drop_column('repo_intelligence', 'snapshot_id')
+
 
     op.drop_index(op.f('ix_files_snapshot_id'), table_name='files')
     op.drop_constraint('fk_files_snapshot', 'files', type_='foreignkey')
@@ -106,5 +86,4 @@ def downgrade() -> None:
     op.drop_constraint('fk_repositories_active_snapshot', 'repositories', type_='foreignkey')
     op.drop_column('repositories', 'active_snapshot_id')
 
-    op.drop_index(op.f('ix_repo_snapshots_repository_id'), table_name='repo_snapshots')
-    op.drop_table('repo_snapshots')
+

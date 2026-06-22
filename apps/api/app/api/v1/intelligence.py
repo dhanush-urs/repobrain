@@ -804,6 +804,45 @@ def get_confidence_stability(repo_id: str, db: Session = Depends(get_db)):
         }
 
     except Exception as e:
-        logger.error(f"confidence_stability failed for {repo_id}: {e}", exc_info=True)
+        logger.error(f"Confidence stability failed for {repo_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Stability check failed: {e}")
 
+
+# ---------------------------------------------------------------------------
+# Part 5 — Symbol & File Intelligence
+# ---------------------------------------------------------------------------
+
+@router.get("/repos/{repo_id}/intelligence/symbols/{symbol_name}")
+def get_symbol_intelligence(
+    repo_id: str,
+    symbol_name: str,
+    db: Session = Depends(get_db),
+):
+    """
+    Get deep, structured intelligence for a specific symbol via LLM generation.
+    """
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+
+    from app.services.symbol_intelligence_service import SymbolIntelligenceService
+    service = SymbolIntelligenceService(db)
+    return service.get_symbol_intelligence(repo_id, symbol_name)
+
+
+@router.get("/repos/{repo_id}/intelligence/files")
+def get_file_intelligence(
+    repo_id: str,
+    path: str,
+    db: Session = Depends(get_db),
+):
+    """
+    Get structured intelligence for a file via LLM generation.
+    """
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+
+    from app.services.symbol_intelligence_service import SymbolIntelligenceService
+    service = SymbolIntelligenceService(db)
+    return service.get_file_intelligence(repo_id, path)

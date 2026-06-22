@@ -200,13 +200,7 @@ def stage_ast_discovery_and_parse(self, prev_result: dict) -> dict:
         semantic_service = SemanticService(db)
         ingestion_service = IngestionService(db)
 
-        # Idempotency: Clear previous parsing state
-        try:
-            semantic_service.db.execute(delete(Symbol).where(Symbol.repository_id == repository_id))
-            semantic_service.db.execute(delete(DependencyEdge).where(DependencyEdge.repository_id == repository_id))
-            semantic_service.db.commit()
-        except Exception:
-            pass
+        # Idempotency: removed blanket delete; SemanticService selectively deletes now.
 
         total_files = 0
         parsed_files = 0
@@ -338,8 +332,21 @@ def stage_semantic_enrichment(self, prev_result: dict) -> dict:
         _safe_commit(db, "stage:parsing", repo_id=repository_id, status="parsing")
         
         from app.services.semantic_service import SemanticService
+        from app.services.repo_intelligence_service import RepoIntelligenceService
+        
         try:
             SemanticService(db).enrich_repository(repository)
+            # FAST PATH: build early architecture and business domains
+            RepoIntelligenceService(db).build_repo_intelligence(repository)
+            
+            # FAST PATH: Set ready immediately before background graph generation
+            repository.status = "ready"
+            if job:
+                job.status = "completed"
+                job.message = "Fast indexing complete. Ask Repo is ready. Graph and Embeddings running in background."
+                job.completed_at = utc_now()
+                
+            _safe_commit(db, "stage:ready", repo_id=repository_id, status="ready")
             orchestrator.mark_stage_completed(run, "semantic", duration_ms=(time.monotonic() - t0) * 1000)
         except Exception as e:
             logger.error("[SEMANTIC][ERROR] enrichment failed: %s", e)
@@ -403,9 +410,6 @@ def stage_graph_generation(self, prev_result: dict) -> dict:
         
         try:
             SemanticService(db).finalize_parsing(repository)
-            RepoIntelligenceService(db).build_repo_intelligence(repository)
-            repository.status = "parsed"
-            _safe_commit(db, "parse_done", repo_id=repository_id, status="parsed")
             orchestrator.mark_stage_completed(run, "graph", duration_ms=(time.monotonic() - t0) * 1000)
         except Exception as e:
             logger.error("[GRAPH][ERROR] graph build failed: %s", e)
@@ -450,26 +454,25 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
         orchestrator.mark_stage_started(run, "finalize", worker_id=self.request.hostname)
         
         if total_files > 50000:
-            repository.status = "ready"
-            job.status = "completed"
-            job.message = (
-                f"SAFE MODE: {total_files} files discovered, {analyzed_files} analyzed. "
-                "Embeddings disabled for large repository."
-            )
+            if job and job.status != "completed":
+                job.status = "completed"
+                job.message = (
+                    f"SAFE MODE: {total_files} files discovered, {analyzed_files} analyzed. "
+                    "Embeddings disabled for large repository."
+                )
         else:
-            repository.status = "ready"
-            job.status = "completed"
-            job.message = (
-                f"Repository indexed: {total_files} files discovered, "
-                f"{analyzed_files} files analyzed. Embeddings backgrounding."
-            )
+            if job and job.message == "Fast indexing complete. Ask Repo is ready. Graph and Embeddings running in background.":
+                job.message = (
+                    f"Repository indexed: {total_files} files discovered, "
+                    f"{analyzed_files} files analyzed. Embeddings backgrounding."
+                )
             try:
                 from app.workers.tasks_embed import embed_repository
                 embed_repository.apply_async(args=[repository_id, job_id], countdown=2)
             except Exception:
                 pass
 
-        if job.status == "completed":
+        if job:
             repository.retry_count = 0
             repository.failure_type = None
             repository.failure_stage = None
@@ -489,7 +492,8 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
         peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / divisor
         repository.memory_peak_mb = peak_mb
 
-        job.completed_at = utc_now()
+        if job and not job.completed_at:
+            job.completed_at = utc_now()
         run.completed_at = utc_now()
         _safe_commit(db, "finalize_pipeline", repo_id=repository_id, status="ready")
         

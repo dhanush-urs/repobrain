@@ -59,7 +59,9 @@ class AskRepoResponse(BaseModel):
     citations: list[AskRepoCitation]
     mode: str
     llm_model: str | None = None
-    confidence: str | None = None
+    confidence: float | str | None = None
+    evidence: dict | None = None
+    follow_ups: list[str] | None = None
     notes: list[str] = []
     query_type: str | None = None
     answer_mode: str | None = None

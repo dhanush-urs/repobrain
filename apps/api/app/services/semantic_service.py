@@ -321,6 +321,8 @@ class SemanticService:
         return items, total
 
     def parse_files_batch(self, repository: Repository, files_to_parse: list[File], repo_root: Path) -> dict:
+        import concurrent.futures
+        
         def get_priority(f: File) -> int:
             path_str = f.path.lower()
             basename = path_str.split("/")[-1]
@@ -337,93 +339,130 @@ class SemanticService:
         total_symbols = 0
         total_dependencies = 0
 
-        for idx, file_record in enumerate(files_to_parse):
+        # Delete old symbols and edges for these specific files before re-parsing
+        from sqlalchemy import delete
+        file_ids = [f.id for f in files_to_parse]
+        if file_ids:
+            chunk_size = 500
+            for i in range(0, len(file_ids), chunk_size):
+                self.db.execute(delete(Symbol).where(Symbol.file_id.in_(file_ids[i:i + chunk_size])))
+                self.db.execute(delete(DependencyEdge).where(DependencyEdge.source_file_id.in_(file_ids[i:i + chunk_size])))
+            self.db.commit()
+
+        def _parse_single_file(file_record: File) -> dict:
             try:
-                # We only want to parse files that are meant to be parsed
                 if file_record.parse_status != "content_extracted" or file_record.file_kind not in {"source", "test", "config", "build", "script"}:
-                    continue
+                    return {"status": "skipped", "reason": "not_parseable"}
 
                 file_path = repo_root / file_record.path
-
                 if not file_path.exists() or not file_path.is_file():
-                    file_record.parse_status = "failed: missing_on_disk"
-                    failed_files += 1
-                    continue
+                    return {"status": "failed", "reason": "missing_on_disk"}
 
                 if is_huge_repo and get_priority(file_record) >= 10:
-                    file_record.parse_status = "skipped_low_priority"
-                    skipped_files += 1
-                    continue
+                    return {"status": "skipped_low_priority"}
 
                 file_size = file_path.stat().st_size if file_path.exists() else 0
                 if file_size > 512 * 1024 or (file_record.line_count and file_record.line_count > 8000):
-                    file_record.parse_status = "skipped_large"
-                    skipped_files += 1
-                    continue
+                    return {"status": "skipped_large"}
 
                 parser = self._get_parser_for_language(file_record.language)
-
                 if not parser:
-                    file_record.parse_status = "parsed"
-                    skipped_files += 1
-                    continue
+                    return {"status": "parsed", "symbols": [], "dependencies": []}
 
                 result = parser.parse(file_path)
-
                 if result.get("error"):
+                    return {"status": "failed", "reason": "parser_error"}
+                    
+                return {"status": "parsed", "result": result}
+            except Exception as e:
+                return {"status": "failed", "error": str(e)}
+
+        all_symbols = []
+        all_edges = []
+        
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+            future_to_file = {executor.submit(_parse_single_file, f): f for f in files_to_parse}
+            
+            for future in concurrent.futures.as_completed(future_to_file):
+                file_record = future_to_file[future]
+                try:
+                    res = future.result()
+                    status = res.get("status")
+                    if status == "skipped":
+                        continue
+                    elif status == "skipped_low_priority":
+                        file_record.parse_status = "skipped_low_priority"
+                        skipped_files += 1
+                    elif status == "skipped_large":
+                        file_record.parse_status = "skipped_large"
+                        skipped_files += 1
+                    elif status == "failed":
+                        file_record.parse_status = "failed: " + res.get("reason", "unknown")
+                        failed_files += 1
+                        if "error" in res:
+                            logger.error(f"[SemanticService] Parser exception for {file_record.path}: {res['error']}")
+                    elif status == "parsed":
+                        file_record.parse_status = "parsed"
+                        if "result" not in res:
+                            skipped_files += 1
+                            continue
+                            
+                        parsed_files += 1
+                        result = res["result"]
+                        
+                        max_items = 2000
+                        extracted_symbols = result.get("symbols", [])[:max_items]
+                        extracted_deps = result.get("dependencies", [])[:max_items]
+
+                        for symbol_data in extracted_symbols:
+                            all_symbols.append(
+                                Symbol(
+                                    repository_id=repository.id,
+                                    file_id=file_record.id,
+                                    name=symbol_data["name"][:255],
+                                    symbol_type=symbol_data["symbol_type"],
+                                    signature=str(symbol_data.get("signature"))[:1000] if symbol_data.get("signature") else None,
+                                    start_line=symbol_data.get("start_line", 0),
+                                    end_line=symbol_data.get("end_line", 0),
+                                    summary=str(symbol_data.get("summary"))[:2000] if symbol_data.get("summary") else None,
+                                )
+                            )
+
+                        for dep_data in extracted_deps:
+                            all_edges.append(
+                                DependencyEdge(
+                                    repository_id=repository.id,
+                                    source_file_id=file_record.id,
+                                    target_file_id=None,
+                                    edge_type=dep_data["edge_type"],
+                                    source_ref=str(dep_data.get("source_ref"))[:255] if dep_data.get("source_ref") else None,
+                                    target_ref=str(dep_data.get("target_ref"))[:255] if dep_data.get("target_ref") else None,
+                                )
+                            )
+
+                        imports_list = result.get("imports_list", "")
+                        if imports_list:
+                            file_record.imports_list = imports_list[:4000]
+
+                except Exception as exc:
+                    logger.error(f"[SemanticService] Parser exception for {file_record.path}: {exc}")
                     file_record.parse_status = "failed"
                     failed_files += 1
-                    continue
-
-                max_items = 2000
-                extracted_symbols = result.get("symbols", [])[:max_items]
-                extracted_deps = result.get("dependencies", [])[:max_items]
-
-                for symbol_data in extracted_symbols:
-                    symbol = Symbol(
-                        repository_id=repository.id,
-                        file_id=file_record.id,
-                        name=symbol_data["name"][:255],
-                        symbol_type=symbol_data["symbol_type"],
-                        signature=str(symbol_data.get("signature"))[:1000] if symbol_data.get("signature") else None,
-                        start_line=symbol_data.get("start_line", 0),
-                        end_line=symbol_data.get("end_line", 0),
-                        summary=str(symbol_data.get("summary"))[:2000] if symbol_data.get("summary") else None,
-                    )
-                    self.db.add(symbol)
-                    total_symbols += 1
-
-                for dep_data in extracted_deps:
-                    edge = DependencyEdge(
-                        repository_id=repository.id,
-                        source_file_id=file_record.id,
-                        target_file_id=None,
-                        edge_type=dep_data["edge_type"],
-                        source_ref=str(dep_data.get("source_ref"))[:255] if dep_data.get("source_ref") else None,
-                        target_ref=str(dep_data.get("target_ref"))[:255] if dep_data.get("target_ref") else None,
-                    )
-                    self.db.add(edge)
-                    total_dependencies += 1
-
-                file_record.parse_status = "parsed"
-                parsed_files += 1
-
-                imports_list = result.get("imports_list", "")
-                if imports_list:
-                    file_record.imports_list = imports_list[:4000]
-
-            except Exception as _file_parse_err:
-                import traceback
-                self.db.rollback()
-                failed_files += 1
-                logger.error(f"[SemanticService] Parser exception for {file_record.path}: {_file_parse_err}")
-                try:
-                    from sqlalchemy import update
-                    self.db.execute(update(File).where(File.id == file_record.id).values(parse_status="failed"))
-                    self.db.commit()
-                except Exception:
-                    self.db.rollback()
-
+                    
+        # Batch insert symbols and edges
+        if all_symbols:
+            # We insert in chunks of 5000 to avoid hitting sqlite/postgres limits
+            chunk_size = 5000
+            for i in range(0, len(all_symbols), chunk_size):
+                self.db.add_all(all_symbols[i:i + chunk_size])
+            total_symbols = len(all_symbols)
+            
+        if all_edges:
+            chunk_size = 5000
+            for i in range(0, len(all_edges), chunk_size):
+                self.db.add_all(all_edges[i:i + chunk_size])
+            total_dependencies = len(all_edges)
+            
         self.db.commit()
         return {
             "parsed_files": parsed_files,

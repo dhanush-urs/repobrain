@@ -580,14 +580,35 @@ class IngestionService:
         _BATCH = 500
         batch: list[File] = []
 
-        self.db.query(File).filter(File.repository_id == repo_id).delete()
-        self.db.commit()
+        # Load existing files to avoid re-processing unchanged files
+        existing_files = {
+            f.path: f for f in self.db.query(File).filter(File.repository_id == repo_id).all()
+        }
+        seen_paths = set()
 
         for path in iter_repo_files(repo_root):
             try:
                 if not path.is_file(): continue
                 relative_path = path.relative_to(repo_root)
                 relative_path_str = str(relative_path)
+                seen_paths.add(relative_path_str)
+                
+                try:
+                    size_bytes = path.stat().st_size
+                except OSError:
+                    size_bytes = 0
+
+                try:
+                    checksum = sha256_file(path)
+                except Exception:
+                    checksum = None
+
+                existing_file = existing_files.get(relative_path_str)
+                if existing_file and existing_file.checksum == checksum and checksum is not None:
+                    # File hasn't changed, skip re-ingestion
+                    total_files += 1
+                    continue
+
                 suffix = path.suffix.lower() or None
                 file_meta = classify_file(relative_path, repo_root=repo_root)
                 is_text = is_probably_text_file(path)
@@ -612,39 +633,49 @@ class IngestionService:
                 else:
                     parse_status = "discovered"
 
-                try:
-                    size_bytes = path.stat().st_size
-                except OSError:
-                    size_bytes = 0
-
-                try:
-                    checksum = sha256_file(path)
-                except Exception:
-                    checksum = None
-
                 ingest_hints = None
                 if file_meta["file_kind"] in {"build", "config"} or path.name in _CONFIG_HINTS:
                     ingest_hints = _ingest_framework_hints(path, text if is_text else None)
 
-                file_obj = File(
-                    repository_id=repo_id,
-                    path=relative_path_str,
-                    content=text or None,
-                    language=language,
-                    extension=suffix,
-                    file_kind=file_meta["file_kind"],
-                    size_bytes=size_bytes,
-                    line_count=line_count,
-                    is_generated=file_meta["is_generated"],
-                    is_test=file_meta["is_test"],
-                    is_config=file_meta["is_config"],
-                    is_doc=file_meta["is_doc"],
-                    is_vendor=file_meta["is_vendor"],
-                    parse_status=parse_status,
-                    checksum=checksum,
-                    framework_hints=ingest_hints,
-                )
-                batch.append(file_obj)
+                if existing_file:
+                    # Update existing
+                    existing_file.content = text or None
+                    existing_file.language = language
+                    existing_file.extension = suffix
+                    existing_file.file_kind = file_meta["file_kind"]
+                    existing_file.size_bytes = size_bytes
+                    existing_file.line_count = line_count
+                    existing_file.is_generated = file_meta["is_generated"]
+                    existing_file.is_test = file_meta["is_test"]
+                    existing_file.is_config = file_meta["is_config"]
+                    existing_file.is_doc = file_meta["is_doc"]
+                    existing_file.is_vendor = file_meta["is_vendor"]
+                    existing_file.parse_status = parse_status
+                    existing_file.checksum = checksum
+                    existing_file.framework_hints = ingest_hints
+                    batch.append(existing_file)
+                else:
+                    # Create new
+                    file_obj = File(
+                        repository_id=repo_id,
+                        path=relative_path_str,
+                        content=text or None,
+                        language=language,
+                        extension=suffix,
+                        file_kind=file_meta["file_kind"],
+                        size_bytes=size_bytes,
+                        line_count=line_count,
+                        is_generated=file_meta["is_generated"],
+                        is_test=file_meta["is_test"],
+                        is_config=file_meta["is_config"],
+                        is_doc=file_meta["is_doc"],
+                        is_vendor=file_meta["is_vendor"],
+                        parse_status=parse_status,
+                        checksum=checksum,
+                        framework_hints=ingest_hints,
+                    )
+                    batch.append(file_obj)
+                    
                 total_files += 1
 
                 if len(batch) >= _BATCH:
@@ -689,7 +720,22 @@ class IngestionService:
                         self.db.rollback()
 
         try:
-            from sqlalchemy import update as _update
+            from sqlalchemy import update as _update, delete as _delete
+            
+            # Delete orphaned files
+            orphans = [p for p in existing_files if p not in seen_paths]
+            if orphans:
+                # Chunk deletions
+                chunk_size = 500
+                for i in range(0, len(orphans), chunk_size):
+                    self.db.execute(
+                        _delete(File).where(
+                            File.repository_id == repo_id,
+                            File.path.in_(orphans[i:i + chunk_size])
+                        )
+                    )
+                self.db.commit()
+
             self.db.execute(_update(Repository).where(Repository.id == repo_id).values(total_files=total_files))
             self.db.commit()
             repository.total_files = total_files

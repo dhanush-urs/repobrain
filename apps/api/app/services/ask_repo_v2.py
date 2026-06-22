@@ -41,37 +41,38 @@ def debug_print(msg: str):
 # Step 1: Query Understanding
 # ---------------------------------------------------------------------------
 
-QueryIntent = Literal["location", "flow", "explanation", "impact", "general"]
+QueryIntent = Literal["architecture", "api", "database", "workflow", "dependency", "security", "general"]
 
 
 def classify_query(question: str) -> QueryIntent:
     """
-    Classify query intent for routing.
-    
-    Types:
-    - location:    "where is X", "find X", "which file has X"
-    - flow:        "how does X work", "execution flow", "call chain"
-    - explanation: "what does X do", "explain X", "purpose of X"
-    - impact:      "what breaks if", "impact of changing", "dependencies"
-    - general:     everything else
+    Classify query intent into architectural categories.
     """
     q = question.lower()
     
-    # Location queries
-    if any(x in q for x in ["where is", "find", "locate", "which file", "defined in", "implemented in"]):
-        return "location"
-    
-    # Flow queries
-    if any(x in q for x in ["how does", "execution flow", "call chain", "flow of", "path from", "startup flow"]):
-        return "flow"
-    
-    # Impact queries
-    if any(x in q for x in ["what breaks", "impact", "what happens if", "dependencies", "who uses", "who calls"]):
-        return "impact"
-    
-    # Explanation queries
-    if any(x in q for x in ["what does", "explain", "purpose", "why", "describe"]):
-        return "explanation"
+    # Architecture queries
+    if any(x in q for x in ["architecture", "pattern", "structure", "design", "how is it built", "system diagram"]):
+        return "architecture"
+        
+    # API queries
+    if any(x in q for x in ["api", "endpoint", "route", "http", "controller", "post", "get", "request"]):
+        return "api"
+        
+    # Database queries
+    if any(x in q for x in ["database", "table", "schema", "model", "query", "sql", "orm", "migrate"]):
+        return "database"
+        
+    # Workflow queries
+    if any(x in q for x in ["workflow", "flow", "execution", "call chain", "how does", "process", "lifecycle"]):
+        return "workflow"
+        
+    # Dependency queries
+    if any(x in q for x in ["dependency", "package", "library", "uses", "requires", "imports"]):
+        return "dependency"
+        
+    # Security queries
+    if any(x in q for x in ["security", "auth", "login", "password", "token", "jwt", "permission", "role"]):
+        return "security"
     
     return "general"
 
@@ -589,6 +590,54 @@ def grounded(results: list[dict], query: str, min_semantic_score: float = 0.45) 
 
 
 
+def _verify_evidence(db: Session, repo_id: str, evidence: dict, brain_context: str, context_str: str) -> tuple[dict, int]:
+    """
+    Verify that claimed evidence actually exists in the DB or context.
+    Returns: (verified_evidence, dropped_claims_count)
+    """
+    verified = {"files": [], "apis": [], "services": [], "tables": []}
+    dropped_count = 0
+    
+    # 1. Verify Files physically exist in DB
+    claimed_files = evidence.get("files", [])
+    if claimed_files:
+        from app.db.models.file import File
+        from sqlalchemy import select
+        # Use exact match or basename match
+        existing_paths = set(db.scalars(
+            select(File.path).where(File.repository_id == repo_id)
+        ).all())
+        
+        for path in claimed_files:
+            # Check exact match or if path is a suffix of any existing path
+            if path in existing_paths or any(ep.endswith("/" + path) for ep in existing_paths):
+                verified["files"].append(path)
+            else:
+                dropped_count += 1
+                
+    combined_context = (brain_context + "\n" + context_str).lower()
+    
+    # 2. Verify APIs, Services, Tables exist in context
+    for key in ["apis", "services", "tables"]:
+        for item in evidence.get(key, []):
+            item_lower = item.lower()
+            # If the item is mentioned in the context, it's valid
+            # Allow some fuzziness for API endpoints (e.g. "POST /api/users" -> check "api/users")
+            words = [w for w in item_lower.replace("/", " ").split() if len(w) > 3]
+            
+            is_valid = item_lower in combined_context
+            if not is_valid and words:
+                # If at least one significant word is in context, we assume it's grounded
+                is_valid = any(w in combined_context for w in words)
+                
+            if is_valid:
+                verified[key].append(item)
+            else:
+                dropped_count += 1
+                
+    return verified, dropped_count
+
+
 # ---------------------------------------------------------------------------
 # Step 6: Answer Generation (Controlled LLM)
 # ---------------------------------------------------------------------------
@@ -597,7 +646,10 @@ def generate_answer(
     question: str,
     grounded_chunks: list[dict],
     intent: QueryIntent,
-) -> tuple[str, float]:
+    repo_intelligence: dict | None = None,
+    db: Session | None = None,
+    repo_id: str | None = None,
+) -> tuple[str, float, dict, list]:
     """
     Generate answer using LLM with STRICT grounding rules.
     
@@ -614,6 +666,24 @@ def generate_answer(
     if not provider:
         # Fallback to deterministic answer if no LLM
         return _build_deterministic_answer(question, grounded_chunks, intent)
+    
+    # Build repository brain context
+    brain_context = ""
+    if repo_intelligence:
+        brain_parts = []
+        if repo_intelligence.get("repo_summary_text"):
+            brain_parts.append(f"Repository Summary:\n{repo_intelligence['repo_summary_text']}")
+        if repo_intelligence.get("architecture_summary_text"):
+            brain_parts.append(f"Architecture Summary:\n{repo_intelligence['architecture_summary_text']}")
+        if repo_intelligence.get("api_routes_summary"):
+            brain_parts.append(f"API Summary:\n{repo_intelligence['api_routes_summary']}")
+        if repo_intelligence.get("db_summary"):
+            brain_parts.append(f"Database Summary:\n{repo_intelligence['db_summary']}")
+        if repo_intelligence.get("workflow_summary_text"):
+            brain_parts.append(f"Workflow Summary:\n{repo_intelligence['workflow_summary_text']}")
+            
+        if brain_parts:
+            brain_context = "=== REPOSITORY BRAIN (GLOBAL CONTEXT) ===\n" + "\n\n".join(brain_parts) + "\n=========================================\n\n"
     
     # Build context from grounded chunks
     context_parts = []
@@ -642,17 +712,54 @@ ANSWER FORMAT:
 For architectural/overview questions, use this structure:
 **Summary:** One clear sentence directly answering the question.
 **Details:** 2-4 sentences with specific evidence from the code.
-**Files/Services:** List the relevant files or services mentioned.
 
 For specific code questions, answer directly with technical details and cite sources.
-Keep answers concise. Do not pad with generic statements."""
+Keep answers concise. Do not pad with generic statements.
+
+IMPORTANT: When you mention any function, class, service, or route by name, format it as a clickable markdown link using the symbol:// protocol. For example: [MyClass](symbol://MyClass) or [my_function](symbol://my_function). 
+When you mention a file by name, format it using the file:// protocol. For example: [main.py](file://main.py).
+
+If the query intent is 'workflow' (e.g., "How does X work?", "What happens when Y?"):
+DO NOT answer with large paragraphs. You MUST output a strictly structured execution flow using '↓' arrows to visually explain the sequence. Integrate the symbol protocol links into the flow so the nodes are clickable.
+For example:
+[POST /login](symbol://login)
+↓
+[AuthController](symbol://AuthController)
+↓
+[AuthService](symbol://AuthService)
+↓
+[UserRepository](symbol://UserRepository)
+↓
+[Users Table](symbol://Users)
+
+Keep the text strictly structural and visual. Only use a tiny sentence if absolutely necessary for context.
+
+At the very end of your response, you MUST output a JSON block containing evidence and follow-ups. Wrap it in ```json ... ```.
+Format:
+```json
+{
+  "evidence": {
+    "files": ["list", "of", "exact", "file", "paths", "used"],
+    "apis": ["list", "of", "apis", "mentioned"],
+    "services": ["list", "of", "services", "used"],
+    "tables": ["list", "of", "database", "tables", "used"]
+  },
+  "follow_ups": [
+    "Contextual follow up question 1",
+    "Contextual follow up question 2",
+    "Contextual follow up question 3",
+    "Contextual follow up question 4"
+  ]
+}
+```
+Only include entities in the JSON that are present in the provided context and used in your answer."""
     
     user_prompt = f"""Question: {question}
 
 Context from repository:
-{context_str}
+{brain_context}{context_str}
 
-Answer the question using ONLY the provided context. Cite sources by number [SOURCE N]."""
+Answer the question using ONLY the provided context. Cite sources by number [SOURCE N]. Ensure the final JSON block is present."""
     
     try:
         answer = provider.answer(system_prompt, user_prompt)
@@ -661,15 +768,48 @@ Answer the question using ONLY the provided context. Cite sources by number [SOU
         if not answer or len(answer.strip()) < 10:
             return _build_deterministic_answer(question, grounded_chunks, intent)
         
+        # Parse JSON block for evidence and follow-ups
+        import json
+        evidence = {"files": [], "apis": [], "services": [], "tables": []}
+        follow_ups = []
+        
+        json_match = re.search(r'```json\s*(.*?)\s*```', answer, re.DOTALL)
+        if json_match:
+            try:
+                json_data = json.loads(json_match.group(1))
+                if "evidence" in json_data:
+                    evidence = json_data["evidence"]
+                if "follow_ups" in json_data:
+                    follow_ups = json_data["follow_ups"]
+                # Remove JSON block from the final answer text
+                answer = answer.replace(json_match.group(0), "").strip()
+            except json.JSONDecodeError:
+                pass
+        
+        # Verify evidence against context and DB
+        dropped_count = 0
+        total_claimed = sum(len(v) for v in evidence.values() if isinstance(v, list))
+        
+        if db and repo_id:
+            evidence, dropped_count = _verify_evidence(db, repo_id, evidence, brain_context, context_str)
+        
         # Check if LLM refused to answer
         if "not found in repository context" in answer.lower():
-            return "Not found in repository context", 0.0
+            return "Not found in repository context", 0.0, {"files": [], "apis": [], "services": [], "tables": []}, []
         
-        # Compute confidence based on source citations
+        # Compute confidence based on source citations and extracted evidence
         citation_count = len(re.findall(r"\[SOURCE \d+\]", answer))
-        confidence = min(0.95, 0.5 + (citation_count * 0.15))
+        evidence_count = sum(len(v) for v in evidence.values() if isinstance(v, list))
+        confidence = min(0.95, 0.5 + (citation_count * 0.10) + (evidence_count * 0.05))
         
-        return answer, confidence
+        # Penalize confidence if hallucination rate is high (> 50%)
+        if total_claimed > 0:
+            hallucination_rate = dropped_count / total_claimed
+            if hallucination_rate > 0.5:
+                confidence = max(0.1, confidence - 0.30)
+                answer += "\n\n> **Note:** Some details mentioned could not be definitively verified in the repository context."
+        
+        return answer, confidence, evidence, follow_ups
         
     except Exception as e:
         logger.error(f"LLM generation failed: {e}")
@@ -680,7 +820,7 @@ def _build_deterministic_answer(
     question: str,
     grounded_chunks: list[dict],
     intent: QueryIntent,
-) -> tuple[str, float]:
+) -> tuple[str, float, dict, list]:
     """
     Build answer deterministically without LLM.
     Used as fallback when LLM is unavailable.
@@ -695,13 +835,13 @@ def _build_deterministic_answer(
     end_line = top.get("end_line", "?")
     score = top.get("score", 0.0)
     
-    # Build answer based on intent
-    if intent == "location":
-        answer = f"Found in `{file_path}` (lines {start_line}-{end_line}):\n\n```\n{snippet[:400]}\n```"
-    elif intent == "flow":
-        answer = f"Execution flow found in `{file_path}` (lines {start_line}-{end_line}):\n\n```\n{snippet[:400]}\n```"
-    elif intent == "explanation":
-        answer = f"From `{file_path}` (lines {start_line}-{end_line}):\n\n```\n{snippet[:400]}\n```"
+    # Build answer deterministically without LLM
+    if intent == "api":
+        answer = f"Found API implementation in `{file_path}` (lines {start_line}-{end_line}):\n\n```\n{snippet[:400]}\n```"
+    elif intent == "workflow":
+        answer = f"Execution workflow found in `{file_path}` (lines {start_line}-{end_line}):\n\n```\n{snippet[:400]}\n```"
+    elif intent == "database":
+        answer = f"Database logic found in `{file_path}` (lines {start_line}-{end_line}):\n\n```\n{snippet[:400]}\n```"
     else:
         answer = f"Most relevant code in `{file_path}` (lines {start_line}-{end_line}):\n\n```\n{snippet[:400]}\n```"
     
@@ -712,7 +852,8 @@ def _build_deterministic_answer(
             answer += f"\n\nAlso relevant: {', '.join(other_files)}"
     
     confidence = min(0.85, score)
-    return answer, confidence
+    evidence = {"files": [file_path], "apis": [], "services": [], "tables": []}
+    return answer, confidence, evidence, []
 
 
 # ---------------------------------------------------------------------------
@@ -801,6 +942,21 @@ class AskRepoV2:
                     }
                 }
         
+        # Step 2.5: Repository Brain Injection
+        from app.db.models.repo_intelligence import RepoIntelligence
+        repo_intelligence = db.scalar(
+            select(RepoIntelligence).where(RepoIntelligence.repository_id == repo_id)
+        )
+        repo_intel_dict = None
+        if repo_intelligence:
+            repo_intel_dict = {
+                "repo_summary_text": repo_intelligence.repo_summary_text,
+                "architecture_summary_text": repo_intelligence.architecture_summary_text,
+                "api_routes_summary": repo_intelligence.api_routes_summary,
+                "db_summary": repo_intelligence.db_summary,
+                "workflow_summary_text": repo_intelligence.workflow_summary_text,
+            }
+        
         # Step 3: STRICT Retrieval
         results = retrieve(db, repo_id, query, top_k=top_k, file_id=file_id)
         debug_print(f"RETRIEVED: {len(results)}")
@@ -875,7 +1031,7 @@ class AskRepoV2:
             )
         
         # Step 6: Answer Generation
-        answer, confidence = generate_answer(query, grounded_chunks, intent)
+        answer, confidence, evidence, follow_ups = generate_answer(query, grounded_chunks, intent, repo_intel_dict, db, repo_id)
         debug_print(f"ANSWER_LENGTH: {len(answer)}")
         debug_print(f"CONFIDENCE: {confidence:.2f}")
         
@@ -926,6 +1082,8 @@ class AskRepoV2:
             "mode": "grounded",
             "query_type": intent,
             "answer_mode": "grounded",
+            "evidence": evidence,
+            "follow_ups": follow_ups,
             "sources": sources,
             "citations": citations,
             "llm_model": "gemini",
@@ -970,6 +1128,8 @@ class AskRepoV2:
             "confidence": 0.0,
             "confidence_label": "none",
             "mode": "not_found",
+            "evidence": {"files": [], "apis": [], "services": [], "tables": []},
+            "follow_ups": [],
             "sources": [],
             "citations": [],
             "query_type": "not_found",

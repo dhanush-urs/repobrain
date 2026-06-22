@@ -626,6 +626,9 @@ def _infer_edges_from_naming(
         stem = basename.rsplit(".", 1)[0] if "." in basename else basename
 
         role, entity_stem = _classify_and_stem(stem)
+        if entity_stem in {"index", "main", "app", "util", "common", "base", "config", "core"}:
+            continue
+            
         if role and entity_stem:
             stem_role_map[entity_stem][role].append((fid, path))
 
@@ -635,6 +638,11 @@ def _infer_edges_from_naming(
             upstream_files = role_files.get(upstream_role, [])
             for downstream_role in downstream_roles:
                 downstream_files = role_files.get(downstream_role, [])
+                if not upstream_files or not downstream_files:
+                    continue
+                # O(N^2) prevention: skip if too many cross-matches
+                if len(upstream_files) * len(downstream_files) > 100:
+                    continue
                 for src_fid, src_path in upstream_files:
                     for tgt_fid, tgt_path in downstream_files:
                         if src_fid == tgt_fid:
@@ -730,24 +738,32 @@ def compute_inferred_edges(
         try:
             # Only scan files that didn't have imports_list
             files_with_imports_list = {r[0] for r in import_rows} if import_rows else set()
-            content_rows = list(db.execute(
-                select(File.id, File.path, File.content).where(
-                    File.repository_id == repository_id,
-                    File.is_generated.is_(False),
-                    File.is_vendor.is_(False),
-                    File.content.isnot(None),
-                )
-            ).all())
-            # Filter to source files not already covered by imports_list
-            content_rows = [
-                r for r in content_rows
-                if r[0] not in files_with_imports_list
-                and any(r[1].lower().endswith(ext) for ext in _SOURCE_EXTS)
-            ]
-            if content_rows:
-                step2 = _infer_edges_from_content(content_rows, path_index, existing)
+            stmt = select(File.id, File.path, File.content).where(
+                File.repository_id == repository_id,
+                File.is_generated.is_(False),
+                File.is_vendor.is_(False),
+                File.content.isnot(None)
+            )
+            # Use chunks so we don't blow up memory with `content`
+            # .yield_per(500) will stream from DB
+            batch = []
+            for row in db.execute(stmt).yield_per(500):
+                if row.id in files_with_imports_list:
+                    continue
+                if any(row.path.lower().endswith(ext) for ext in _SOURCE_EXTS):
+                    batch.append(row)
+                    if len(batch) >= 200:
+                        step2 = _infer_edges_from_content(batch, path_index, existing)
+                        inferred.extend(step2)
+                        existing.update((s, t) for s, t, _ in step2)
+                        batch = []
+                        
+            if batch:
+                step2 = _infer_edges_from_content(batch, path_index, existing)
                 inferred.extend(step2)
-                logger.debug("compute_inferred_edges: step2 (content scan) → %d edges", len(step2))
+                existing.update((s, t) for s, t, _ in step2)
+                
+            logger.debug("compute_inferred_edges: step2 (content scan) finished")
         except Exception as e:
             logger.debug("content scan inference failed: %s", e)
 

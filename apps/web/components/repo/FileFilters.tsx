@@ -93,6 +93,8 @@ export function FileFilters({ repoId, files }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const selectedFileId = searchParams.get("file");
+  const lineParam = searchParams.get("line");
+  const highlightLines = lineParam ? [parseInt(lineParam, 10)].filter(n => !isNaN(n)) : undefined;
 
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("all");
@@ -411,6 +413,7 @@ export function FileFilters({ repoId, files }: Props) {
           <FileInspectorPane 
             repoId={repoId} 
             fileId={selectedFileId} 
+            highlightLines={highlightLines}
             onClose={() => router.push('?', { scroll: false })}
           />
         </div>

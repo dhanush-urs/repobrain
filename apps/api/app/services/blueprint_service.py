@@ -38,25 +38,30 @@ logger = logging.getLogger(__name__)
 # DOMAIN VOCABULARY  — maps business domain → recognition keywords
 # ---------------------------------------------------------------------------
 DOMAIN_VOCABULARY: dict[str, list[str]] = {
+    "Project":         ["project"],
+    "Issue":           ["issue", "ticket", "bug"],
+    "Cycle":           ["cycle", "sprint"],
+    "Roadmap":         ["roadmap", "epic"],
+    "Team":            ["team", "group", "squad"],
+    "Workspace":       ["workspace", "tenant", "org"],
+    "Flow":            ["flow", "pipeline"],
+    "Component":       ["component", "node"],
+    "Execution":       ["execution", "run", "runner"],
+    "Provider":        ["provider", "model_provider"],
+    "Vector Store":    ["vector_store", "vectorstore", "pinecone", "milvus", "qdrant"],
     "Agent":           ["agent","assistant","bot","copilot","llm_agent","autoagent"],
     "Task":            ["task","job","subtask","task_result","kickoff"],
     "Memory":          ["memory","memories","knowledge","knowledge_base","recall"],
-    "Execution":       ["sandbox","container","runtime","executor","execution","runner"],
     "Conversation":    ["conversation","chat","message","thread","session","dialogue"],
     "Authentication":  ["auth","login","logout","token","jwt","session","oauth","permission","credential"],
     "Plugin":          ["plugin","extension","addon","module_loader","registry","dynamic"],
     "Catalog":         ["catalog","service_catalog","scaffolder","scaffold","template"],
     "Search":          ["search","query","retrieval","semantic","vector","embedding"],
-    "Storage":         ["file","upload","storage","blob","bucket","media","asset"],
     "User":            ["user","profile","account","member","owner","subscriber"],
-    "Workflow":        ["workflow","flow","pipeline","dag","step","chain"],
+    "Workflow":        ["workflow","pipeline","dag","step","chain"],
     "Notification":    ["notification","email","webhook","alert","event","broadcast"],
-    "Integration":     ["integration","connector","provider","adapter","bridge","gateway"],
-    "Repository":      ["repository","repo","git","clone","commit","branch","pr"],
+    "Integration":     ["integration","connector","adapter","bridge","gateway"],
     "Billing":         ["billing","payment","subscription","invoice","plan","tier"],
-    "Monitoring":      ["monitor","metric","telemetry","trace","health","log","alert"],
-    "Deployment":      ["deploy","deployment","release","infra","container","helm","k8s"],
-    "Tool":            ["tool","toolkit","utility","helper","cli","command"],
     "Stream":          ["stream","streaming","websocket","realtime","sse","pubsub"],
 }
 
@@ -185,14 +190,17 @@ SERVICE_SUFFIXES = [
 
 ARCH_SIGNALS = {
     "Agent-Oriented":     ["agent","agent_runtime","task_executor","tool_registry","agent_loop","kickoff","crew","lite_agent"],
+    "Flow-Oriented":      ["flow", "node", "edge", "graph", "connection", "component_execution", "visual_builder"],
+    "Workflow-Oriented":  ["workflow", "pipeline", "dag", "step", "runner", "orchestrator"],
     "Plugin-Based":       ["plugin","plugin_registry","plugin_loader","extension","addon","dynamic_load","pluggable"],
     "Event-Driven":       ["event","event_bus","publisher","subscriber","consumer","producer","kafka","rabbitmq","pubsub"],
-    "Microservices":      ["docker-compose","kubernetes","service_mesh","grpc","protobuf","sidecar"],
+    "Microservices":      ["docker-compose","kubernetes","service_mesh","grpc","protobuf","sidecar","microservice"],
     "Clean Architecture": ["use_case","usecase","entity","entities","repository","interface","infrastructure","domain"],
     "Hexagonal":          ["port","adapter","inbound","outbound","driven","driving","hexagonal"],
-    "Domain-Driven":      ["domain","bounded_context","aggregate","value_object","domain_event","domain_service"],
+    "Domain-Driven":      ["domain","bounded_context","aggregate","value_object","domain_event","domain_service","cqrs","event_sourcing"],
     "Monorepo":           ["packages/","apps/","libs/","workspace","turbo","nx","lerna","pnpm-workspace"],
     "Modular Monolith":   ["module","domain/","feature/","bounded","internal/","pkg/"],
+    "Monolith":           ["manage.py", "wsgi.py", "asgi.py", "application.properties", "rails", "laravel", "monolith"],
     "Service-Based":      ["service","services/","service_layer","business_logic"],
     "Layered":            ["controller","route","handler","service","repository","model","schema"],
     "Serverless":         ["lambda","handler","edge","cloudflare","vercel","netlify","function"],
@@ -207,9 +215,11 @@ REPO_TYPE_SIGNALS = {
     "Full Stack Application":     ["frontend","backend","api","database","component","page","route"],
     "Backend Framework":          ["framework","middleware","router","decorator","dependency_injection","module"],
     "Workflow Automation Platform": ["workflow","dag","pipeline","step","task","trigger","schedule","flow"],
+    "AI Workflow Builder":        ["flow","node","edge","llm","prompt","chain","agent","graph","visual"],
     "Infrastructure Platform":    ["infrastructure","deploy","cluster","node","container","orchestrate","helm","terraform"],
     "Developer Tooling":          ["cli","command","build","lint","format","transpile","compile","bundle","watch"],
-    "Collaboration Platform":     ["team","workspace","member","permission","invite","organization","project","board"],
+    "Project Management Platform":["project","issue","epic","sprint","cycle","roadmap","board","ticket","kanban"],
+    "Collaboration Platform":     ["team","workspace","member","permission","invite","organization"],
     "E-Commerce Platform":        ["product","order","cart","payment","checkout","inventory","customer","sku"],
     "Content Management":         ["content","cms","post","media","page","publish","draft","slug","editor"],
     "Monitoring Platform":        ["metric","trace","alert","dashboard","log","monitor","observability","slo"],
@@ -222,6 +232,10 @@ _FASTAPI_ROUTE   = re.compile(r'@(?:router|app)\.(?:get|post|put|patch|delete|op
 _FLASK_ROUTE     = re.compile(r'@(?:app|bp|blueprint)\.route\s*\(\s*["\']([^"\']+)["\']', re.MULTILINE)
 _EXPRESS_ROUTE   = re.compile(r'(?:router|app)\.(get|post|put|patch|delete)\s*\(\s*["\']([^"\']+)["\']', re.MULTILINE)
 _NEXTJS_EXPORT   = re.compile(r'export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)\s*\(', re.MULTILINE)
+_SPRING_ROUTE    = re.compile(r'@(?:Get|Post|Put|Patch|Delete|Request)Mapping\s*\(\s*(?:value\s*=\s*)?(?:["\']([^"\']+)["\']|\{["\']([^"\']+)["\'])', re.MULTILINE)
+_DJANGO_ROUTE    = re.compile(r'(?:path|re_path)\s*\(\s*r?["\']([^"\']+)["\']', re.MULTILINE)
+_RAILS_ROUTE     = re.compile(r'(?:get|post|put|patch|delete)\s+["\']([^"\']+)["\']', re.MULTILINE)
+_GO_ROUTE        = re.compile(r'(?:HandleFunc|GET|POST|PUT|PATCH|DELETE)\s*\(\s*["\']([^"\']+)["\']', re.MULTILINE)
 _SQL_TABLE       = re.compile(r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"\']?(\w+)[`"\']?', re.IGNORECASE)
 _SQLALCHEMY_TN   = re.compile(r'__tablename__\s*=\s*["\'](\w+)["\']')
 _PRISMA_MODEL    = re.compile(r'^model\s+(\w+)\s*\{', re.MULTILINE)
@@ -246,10 +260,12 @@ class BlueprintService:
     def generate(self, repository: Repository) -> dict:
         ctx = self._gather_context(repository)
 
+        domains      = self._extract_domains(ctx)
+        ctx["domains"] = domains
+        
         repo_type    = self._classify_repository(ctx)
         tech_stack   = self._analyze_tech_stack(ctx)
         architecture = self._discover_architecture(ctx)
-        domains      = self._extract_domains(ctx)
         services     = self._extract_services(ctx)
         workflows    = self._generate_workflows(ctx, domains, services)
         database     = self._analyze_database(ctx)
@@ -265,6 +281,9 @@ class BlueprintService:
             database=database, apis=apis, security=security, env_vars=env_vars,
         )
 
+        # Critic pass FIRST so LLM sees only validated truth
+        final_draft, evidence_report = self._critic_validate(draft, ctx)
+
         # LLM narrative enhancement
         llm_sections: dict = {}
         llm_model: str | None = None
@@ -272,14 +291,11 @@ class BlueprintService:
         provider = get_chat_provider()
         if provider:
             try:
-                llm_sections = self._enhance_with_llm(provider, repository, ctx, draft)
+                llm_sections = self._enhance_with_llm(provider, repository, ctx, final_draft)
                 llm_model = provider.model_name
                 generation_mode = "llm_enhanced"
             except Exception as e:
                 logger.warning("LLM enhancement failed: %s", e)
-
-        # Critic pass
-        final_draft, evidence_report = self._critic_validate(draft, ctx)
 
         return self._assemble(
             repository, ctx, final_draft, evidence_report,
@@ -498,7 +514,13 @@ class BlueprintService:
         evidence = evidence_map.get(best_type, [])
         confidence = min(95, int((best_score / max(len(REPO_TYPE_SIGNALS.get(best_type,["x"])), 1)) * 100) + 30)
         if confidence < 35:
-            confidence = 35
+            if ctx.get("domains") and len(ctx["domains"]) > 0:
+                # Infer repository type from primary domain
+                best_type = f"{ctx['domains'][0]['name']} Platform"
+                confidence = 50
+                evidence.append(f"Inferred from primary domain: {ctx['domains'][0]['name']}")
+            else:
+                confidence = 35
 
         # Sanity corrections based on actual tech
         # If repo has very few files and is a simple app, don't claim AI framework
@@ -528,9 +550,11 @@ class BlueprintService:
             "Full Stack Application":      f"A full-stack application with frontend UI, backend API, and database layers.",
             "Backend Framework":           f"A {top_lang}-based backend framework or service providing API, middleware, and data layer.",
             "Workflow Automation Platform": f"A workflow automation platform for building, scheduling, and monitoring multi-step data or task pipelines.",
+            "AI Workflow Builder":         f"A visual builder and execution engine for designing AI workflows, RAG pipelines, and agentic chains.",
             "Infrastructure Platform":     f"An infrastructure management platform for deployment, orchestration, and operational tooling.",
             "Developer Tooling":           f"Developer tooling for building, linting, formatting, or transforming code.",
-            "Collaboration Platform":      f"A collaboration platform with teams, workspaces, permissions, and project management capabilities.",
+            "Project Management Platform": f"A project management and issue tracking platform with features for boards, sprints, and roadmaps.",
+            "Collaboration Platform":      f"A collaboration platform with teams, workspaces, permissions, and shared resources.",
             "CLI Tool":                    f"A command-line tool built in {top_lang}.",
             "Library / SDK":               f"A {top_lang} library or SDK intended for consumption by other projects.",
             "E-Commerce Platform":         f"An e-commerce platform with product catalog, order management, and payment processing.",
@@ -705,6 +729,8 @@ class BlueprintService:
     def _arch_description(self, pattern: str) -> str:
         descs = {
             "Agent-Oriented":     "Architecture centered around autonomous AI agents that execute tasks, use tools, and communicate via message-passing. Core primitives are Agent, Task, and Tool abstractions.",
+            "Flow-Oriented":      "Node-based execution architecture where processing happens through a directed graph of components connected by edges. Often used for visual builders and data pipelines.",
+            "Workflow-Oriented":  "Architecture designed around defining, scheduling, and executing multi-step pipelines or DAGs (Directed Acyclic Graphs).",
             "Plugin-Based":       "Extensible architecture using a plugin registry and dynamic module loading. Core system provides extension points; capabilities are added via plugins without modifying the core.",
             "Event-Driven":       "Asynchronous architecture using an event bus/message queue. Components communicate by publishing and subscribing to events, enabling loose coupling and scalability.",
             "Microservices":      "Distributed architecture with independently deployable services communicating over APIs. Each service owns its domain and data.",
@@ -713,6 +739,7 @@ class BlueprintService:
             "Domain-Driven":      "Design organized around bounded contexts and rich domain models. Business domains are first-class citizens with their own aggregates, entities, and domain services.",
             "Monorepo":           "Multiple packages/applications co-located in a single repository with shared tooling and coordinated versioning.",
             "Modular Monolith":   "Single deployable unit organized into well-defined modules with explicit boundaries, enabling clear domain separation without distributed systems overhead.",
+            "Monolith":           "Single deployable unit containing all presentation, business, and data access logic.",
             "Service-Based":      "Clear service layer encapsulating business logic behind APIs. Services coordinate between controllers/routes and data layer.",
             "Layered":            "Traditional layered architecture: presentation → business logic → data access. Each layer depends only on the layer below it.",
             "Serverless":         "Function-as-a-service or edge-compute architecture. Business logic deployed as stateless functions triggered by HTTP or events.",
@@ -757,75 +784,99 @@ class BlueprintService:
         # Get DB tables
         db_tables = self._get_table_names(ctx)
 
-        # Combined identifier pool
-        all_ids: list[str] = (
-            route_parts + class_names + func_names +
-            [p.split("/")[-1].replace(".py","").replace(".ts","").replace(".js","")
-             for p in file_paths]
-            + [t.lower() for t in db_tables]
-        )
-        all_ids_text = " ".join(all_ids).lower()
+        # Build dynamic domain candidates
+        generic_terms = {
+            "api", "v1", "v2", "v3", "health", "ping", "docs", "openapi",
+            "base", "abstract", "generic", "default", "common", "repository", "tool",
+            "monitoring", "manager", "controller", "handler", "service", "app",
+            "main", "server", "client", "util", "helper", "config", "settings",
+            "module", "component", "index", "core", "test", "mock", "spec",
+            "router", "route", "endpoint", "view", "page", "layout", "store",
+            "state", "action", "reducer", "entity", "model", "schema", "dto", "factory", "provider", "middleware", "interceptor", "guard", "pipe", "decorator",
+            "meta", "migration", "storage", "database", "system", "deployment", "connection"
+        }
 
-        # Score each domain
-        domain_hits: dict[str, list[str]] = {}
+        domain_signals: Counter = Counter()
+
+        # Score routes (high signal)
+        for part in route_parts:
+            pl = part.lower().rstrip("s")
+            if len(pl) > 2 and pl not in generic_terms:
+                domain_signals[pl.title()] += 3
+
+        # Score classes
+        for name in class_names:
+            clean_name = re.sub(r'(Service|Manager|Controller|Handler|Repository|UseCase|Model|Schema|DTO|Entity)$', '', name, flags=re.IGNORECASE)
+            if len(clean_name) > 2 and clean_name.lower() not in generic_terms:
+                domain_signals[clean_name.title()] += 2
+
+        # Score DB tables
+        for table in db_tables:
+            tl = table.lower().rstrip("s")
+            if len(tl) > 2 and tl not in generic_terms:
+                domain_signals[tl.title()] += 3
+        
+        # Merge DOMAIN_VOCABULARY hits as well to not lose known domains
         for domain, keywords in DOMAIN_VOCABULARY.items():
-            hits = []
             for kw in keywords:
-                matching = [id_ for id_ in all_ids if kw in id_]
-                if matching:
-                    hits.extend(matching[:3])
-            if hits:
-                domain_hits[domain] = list(dict.fromkeys(hits))[:8]
+                count = sum(1 for p in route_parts + class_names + db_tables if kw in p.lower())
+                if count > 0:
+                    domain_signals[domain] += count
 
-        if not domain_hits:
-            return []
-
-        # Build domain objects
+        # Build domain objects from top candidates
         domains = []
-        for domain, hit_identifiers in sorted(domain_hits.items(), key=lambda x: -len(x[1])):
-            keywords = DOMAIN_VOCABULARY[domain]
+        seen = set()
+        for domain, score in domain_signals.most_common(20):
+            dl = domain.lower().rstrip("s")
+            if dl in seen or score < 2:
+                continue
+            seen.add(dl)
+            
+            keywords = DOMAIN_VOCABULARY.get(domain, [domain.lower()])
 
             # Find API routes for this domain
             api_routes = [
                 rp for rp in route_parts
-                if any(kw in rp for kw in keywords)
+                if any(kw in rp.lower() for kw in keywords) or domain.lower() in rp.lower()
             ][:6]
 
             # Find service classes
             domain_services = [
                 cn for cn in class_names
-                if any(kw in cn for kw in keywords)
+                if (any(kw in cn.lower() for kw in keywords) or domain.lower() in cn.lower())
                 and any(suf.lower() in cn for suf in [s.lower() for s in SERVICE_SUFFIXES])
             ][:5]
 
             # Find tables
-            domain_tables = [t for t in db_tables if any(kw in t.lower() for kw in keywords)][:4]
+            domain_tables = [
+                t for t in db_tables 
+                if any(kw in t.lower() for kw in keywords) or domain.lower() in t.lower()
+            ][:4]
 
             # Find entry files
             entry_files = [
                 p for p in file_paths
-                if any(kw in p.lower() for kw in keywords)
+                if (any(kw in p.lower() for kw in keywords) or domain.lower() in p.lower())
                 and not any(excl in p.lower() for excl in ("test","spec","mock",".lock","node_modules"))
             ][:4]
 
-            # Key responsibilities — infer from hit identifiers
-            responsibilities = list(dict.fromkeys([
-                self._infer_responsibility(ident, domain)
-                for ident in hit_identifiers[:5]
-            ]))[:4]
+            evidence_count = len(api_routes) + len(domain_services) + len(domain_tables) + len(entry_files)
+            if evidence_count == 0:
+                continue
 
+            responsibilities = [self._infer_responsibility(ident, domain) for ident in (api_routes + domain_services + domain_tables)[:4]]
+            
             domains.append({
                 "name": domain,
                 "description": self._domain_description(domain),
-                "key_responsibilities": responsibilities,
+                "key_responsibilities": list(dict.fromkeys(responsibilities))[:4],
                 "api_routes": api_routes,
                 "services": domain_services,
                 "tables": domain_tables,
                 "entry_files": entry_files,
-                "evidence_count": len(hit_identifiers),
+                "evidence_count": evidence_count + score,
             })
 
-        # Sort by evidence weight
         domains.sort(key=lambda d: -d["evidence_count"])
         return domains[:12]
 
@@ -841,7 +892,7 @@ class BlueprintService:
             "User":           f"Manage {id_clean} user lifecycle and profile",
             "Workflow":       f"Coordinate {id_clean} workflow execution",
         }
-        return resp_map.get(domain, f"Handle {id_clean} operations")
+        return resp_map.get(domain, f"Handle {domain} operations involving {id_clean}")
 
     def _domain_description(self, domain: str) -> str:
         descs = {
@@ -879,6 +930,10 @@ class BlueprintService:
         out_counts = ctx["out_counts"]
 
         services_by_name: dict[str, dict] = {}
+        
+        def _format_name(name: str) -> str:
+            # Convert CamelCase to "Camel Case"
+            return re.sub(r'(?<!^)(?=[A-Z])', ' ', name).strip()
 
         # Method 1: Class names ending with Service suffixes
         for sym in symbols:
@@ -891,11 +946,22 @@ class BlueprintService:
             path = path_map.get(fid, "")
             if any(excl in path.lower() for excl in ("test","spec","mock","__pycache__")):
                 continue
+                
+            # Filter out overly generic technical names
+            generic_exact = {
+                "Service", "Adapter", "Manager", "Controller", "Handler", 
+                "Repository", "Provider", "Factory", "Builder", "Helper", "Util"
+            }
+            if name in generic_exact:
+                continue
+            if name.startswith(("Base", "Abstract", "Default", "Generic", "Helper", "Util")):
+                continue
+                
             domain = self._infer_service_domain(name)
             key = name
             if key not in services_by_name:
                 services_by_name[key] = {
-                    "name": name,
+                    "name": _format_name(name),
                     "purpose": self._infer_service_purpose(name, suffix),
                     "domain": domain,
                     "methods": [],
@@ -905,9 +971,7 @@ class BlueprintService:
                     "outbound_edges": int(out_counts.get(fid, 0)),
                     "risk_level": "low",
                 }
-            # Collect methods
-            if len(services_by_name[key]["methods"]) < 8:
-                services_by_name[key]["methods"].append(name)
+            # Don't append class name to methods
 
         # Method 2: Collect methods for each service (functions in same file)
         file_to_service: dict[str, str] = {}
@@ -934,7 +998,7 @@ class BlueprintService:
                     svc_name = "".join(w.capitalize() for w in fname.split(".")[0].split("_"))
                     if svc_name not in services_by_name:
                         services_by_name[svc_name] = {
-                            "name": svc_name,
+                            "name": _format_name(svc_name),
                             "purpose": self._infer_service_purpose(svc_name, suffix.lstrip("_").capitalize()),
                             "domain": self._infer_service_domain(svc_name),
                             "methods": [],
@@ -1212,6 +1276,14 @@ class BlueprintService:
                 routes.append(("GET", m.group(1)))
             for m in _EXPRESS_ROUTE.finditer(content):
                 routes.append((m.group(1).upper(), m.group(2)))
+            for m in _SPRING_ROUTE.finditer(content):
+                routes.append(("GET", m.group(1) or m.group(2)))
+            for m in _DJANGO_ROUTE.finditer(content):
+                routes.append(("ANY", m.group(1)))
+            for m in _RAILS_ROUTE.finditer(content):
+                routes.append(("GET", m.group(1)))
+            for m in _GO_ROUTE.finditer(content):
+                routes.append(("GET", m.group(1)))
         return routes[:100]
 
     @staticmethod
@@ -1494,6 +1566,94 @@ class BlueprintService:
                             "related_service": "",
                             "related_tables": self._find_related_tables(route_path, table_names),
                         })
+
+            # Spring Boot
+            for m in _SPRING_ROUTE.finditer(content):
+                route_path = m.group(1) or m.group(2)
+                method = "GET"
+                snippet = content[max(0, m.start()-20):m.end()]
+                for meth in ("post","put","patch","delete"):
+                    if meth.capitalize() in snippet:
+                        method = meth.upper()
+                        break
+                after = content[m.end():m.end()+300]
+                fn_m = re.search(r'(?:public|private|protected)\s+[\w<>]+\s+(\w+)\s*\(', after[:200])
+                handler = fn_m.group(1) if fn_m else ""
+                key = (method, route_path)
+                if key not in seen:
+                    seen.add(key)
+                    apis.append({
+                        "method": method, "path": route_path,
+                        "purpose": self._infer_endpoint_purpose(method, route_path, handler),
+                        "handler": handler, "file": path, "framework": "Spring Boot",
+                        "request_model": "", "response_model": "",
+                        "auth_required": "@PreAuthorize" in content[m.start()-100:m.end()+100],
+                        "related_service": self._find_related_service(after, service_map),
+                        "related_tables": self._find_related_tables(route_path, table_names),
+                    })
+
+            # Django
+            for m in _DJANGO_ROUTE.finditer(content):
+                route_path = m.group(1)
+                method = "ANY" 
+                after = content[m.end():m.end()+200]
+                handler = ""
+                key = (method, route_path)
+                if key not in seen:
+                    seen.add(key)
+                    apis.append({
+                        "method": method, "path": route_path,
+                        "purpose": self._infer_endpoint_purpose(method, route_path, handler),
+                        "handler": handler, "file": path, "framework": "Django",
+                        "request_model": "", "response_model": "",
+                        "auth_required": False,
+                        "related_service": self._find_related_service(after, service_map),
+                        "related_tables": self._find_related_tables(route_path, table_names),
+                    })
+
+            # Rails
+            for m in _RAILS_ROUTE.finditer(content):
+                route_path = m.group(1)
+                snippet = content[max(0, m.start()-10):m.end()]
+                method = "GET"
+                for meth in ("post","put","patch","delete"):
+                    if meth in snippet.lower():
+                        method = meth.upper()
+                        break
+                key = (method, route_path)
+                if key not in seen:
+                    seen.add(key)
+                    apis.append({
+                        "method": method, "path": route_path,
+                        "purpose": self._infer_endpoint_purpose(method, route_path, ""),
+                        "handler": "", "file": path, "framework": "Ruby on Rails",
+                        "request_model": "", "response_model": "",
+                        "auth_required": False,
+                        "related_service": "",
+                        "related_tables": self._find_related_tables(route_path, table_names),
+                    })
+
+            # Go
+            for m in _GO_ROUTE.finditer(content):
+                route_path = m.group(1)
+                snippet = content[max(0, m.start()-15):m.end()]
+                method = "GET"
+                for meth in ("post","put","patch","delete"):
+                    if meth.upper() in snippet.upper():
+                        method = meth.upper()
+                        break
+                key = (method, route_path)
+                if key not in seen:
+                    seen.add(key)
+                    apis.append({
+                        "method": method, "path": route_path,
+                        "purpose": self._infer_endpoint_purpose(method, route_path, ""),
+                        "handler": "", "file": path, "framework": "Go",
+                        "request_model": "", "response_model": "",
+                        "auth_required": False,
+                        "related_service": "",
+                        "related_tables": self._find_related_tables(route_path, table_names),
+                    })
 
         return apis[:80]
 
@@ -1784,6 +1944,10 @@ class BlueprintService:
         if len(arch.get("evidence", [])) < 2:
             critic_notes.append(f"Architecture '{arch.get('primary_pattern')}' has weak evidence — confidence reduced")
             arch["confidence"] = max(30, arch.get("confidence", 50) - 20)
+            if arch["confidence"] < 40 and arch.get("primary_pattern") != "Layered":
+                arch["primary_pattern"] = "Layered"
+                arch["description"] = self._arch_description("Layered")
+                critic_notes.append("Architecture downgraded to Layered due to low confidence")
 
         # --- Validate domains (need ≥1 route, service, or table) ---
         domains = draft.get("domains", [])
@@ -1814,6 +1978,44 @@ class BlueprintService:
                 rejected_claims += 1
                 critic_notes.append(f"Service '{s['name']}' removed — not found in symbols or file paths")
         draft["services"] = valid_services
+
+        # --- Validate APIs ---
+        apis = draft.get("apis", [])
+        valid_apis = []
+        seen_routes = set()
+        for api in apis:
+            total_claims += 1
+            method = api.get("method", "").strip()
+            path = api.get("path", "").strip()
+            
+            if not method or not path:
+                rejected_claims += 1
+                critic_notes.append(f"API removed — missing method or path: {api}")
+                continue
+                
+            if path in ("", "/", "None") and method in ("ANY", "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"):
+                # sometimes an empty path or root path might be valid, but if it has no handler and looks invalid, reject
+                if not api.get("handler"):
+                    rejected_claims += 1
+                    critic_notes.append(f"API removed — invalid/empty path without handler: {method} {path}")
+                    continue
+                    
+            if method not in ("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "ANY"):
+                rejected_claims += 1
+                critic_notes.append(f"API removed — invalid HTTP method: {method}")
+                continue
+                
+            route_key = (method, path)
+            if route_key in seen_routes:
+                rejected_claims += 1
+                critic_notes.append(f"API removed — duplicate route: {method} {path}")
+                continue
+                
+            seen_routes.add(route_key)
+            valid_apis.append(api)
+            validated_claims += 1
+            
+        draft["apis"] = valid_apis
 
         evidence_report = {
             "total_claims": total_claims,

@@ -51,6 +51,7 @@ class RepoIntelligence(Base):
     repo_summary_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     architecture_summary_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     module_map_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    workflow_summary_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # ── Stats ─────────────────────────────────────────────────────────────
     total_source_files: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

@@ -209,13 +209,18 @@ class RepoClassifier:
         max_possible = 10.0
         confidence = round(min(best_score / max_possible * 100, 99), 0)
 
-        # Default to generic type if confidence is too low
-        if confidence < 15:
-            best_type = "Software Repository"
-            confidence = 50
-
         # ── Domain module extraction ──────────────────────────────────────────
         domain_modules = self._extract_domain_modules(repository_id, files, best_type)
+
+        # Default to generic type if confidence is too low
+        if confidence < 15:
+            if domain_modules:
+                best_type = f"{domain_modules[0]['name']} Platform"
+            else:
+                best_type = "Software Repository"
+            confidence = 50
+
+
 
         # ── Architecture pattern detection ────────────────────────────────────
         arch_pattern = self._detect_architecture_pattern(
@@ -363,11 +368,25 @@ class RepoClassifier:
         if len(clean_hits) >= 2:
             signals["Clean Architecture"] += len(clean_hits) * 2
             evidence["Clean Architecture"].append(f"Clean arch layers: {', '.join(clean_hits)}")
+            
+        # Domain-Driven Design
+        ddd_dirs = {"domain", "aggregates", "value_objects", "bounded_contexts"}
+        ddd_hits = ddd_dirs & folder_names
+        if len(ddd_hits) >= 2:
+            signals["Domain-Driven Design"] += len(ddd_hits) * 3
+            evidence["Domain-Driven Design"].append(f"DDD directories: {', '.join(ddd_hits)}")
 
         # Modular Monolith: feature-based modules under /modules/ or /features/
         if "modules" in folder_names or "features" in folder_names:
             signals["Modular Monolith"] += 3
             evidence["Modular Monolith"].append("modules/ or features/ directory detected")
+            
+        # Monolith
+        monolith_files = {"manage.py", "wsgi.py", "asgi.py", "application.properties"}
+        monolith_hits = sum(1 for p in all_paths if p.split("/")[-1].lower() in monolith_files)
+        if monolith_hits > 0 and not "Microservices" in signals and not "Monorepo" in signals:
+            signals["Monolith"] += 3
+            evidence["Monolith"].append(f"Typical monolith entrypoints found")
 
         if not signals:
             return {

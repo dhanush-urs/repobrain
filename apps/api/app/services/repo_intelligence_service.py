@@ -83,7 +83,9 @@ class RepoIntelligenceService:
         3. Call Gemini to produce structured intelligence
         4. Persist as RepoIntelligence (upsert)
         """
-        logger.info(f"[IntelligenceService] Building repo intelligence for {repository.full_name}")
+        import time
+        t0 = time.monotonic()
+        logger.info(f"[IntelligenceService] Repo Intelligence Started for {repository.full_name}")
 
         # ── Step 1: Load all source files, excluding noisy paths ──────────────
         all_files = list(
@@ -208,7 +210,7 @@ class RepoIntelligenceService:
                 "Return a JSON object with EXACTLY these keys (no markdown fences, raw JSON only):\n"
                 "frameworks, build_tools, test_frameworks, entrypoints, backend_summary, frontend_summary, "
                 "api_routes_summary, db_summary, auth_summary, deployment_summary, "
-                "repo_summary_text, architecture_summary_text, module_map_text, detected_services, detected_apps.\n\n"
+                "repo_summary_text, architecture_summary_text, module_map_text, workflow_summary_text, detected_services, detected_apps.\n\n"
                 "Rules:\n"
                 "- frameworks: list of framework names (e.g. [\"FastAPI\", \"Next.js\"])\n"
                 "- build_tools: list of tools (e.g. [\"pnpm\", \"Docker\"])\n"
@@ -223,6 +225,7 @@ class RepoIntelligenceService:
                 "- repo_summary_text: 3-4 paragraph executive summary of what this repo does\n"
                 "- architecture_summary_text: technical description of the architecture pattern\n"
                 "- module_map_text: bullet list of major modules and what they do\n"
+                "- workflow_summary_text: describe the 2-3 main execution workflows or user journeys in the system\n"
                 "- detected_services: list of microservices or major logical services\n"
                 "- detected_apps: list of distinct apps (e.g. [\"api\", \"web\"])\n"
                 "Return ONLY valid JSON. No explanation outside the JSON."
@@ -244,6 +247,10 @@ class RepoIntelligenceService:
                     raw = raw.rsplit("```", 1)[0]
                 intel_data = json.loads(raw)
                 logger.info(f"[IntelligenceService] Gemini produced structured intelligence for {repository.full_name}")
+                
+                # Additional timing logs for LLM completion
+                logger.info(f"[IntelligenceService] Architecture Detection Finished for {repository.full_name}")
+                logger.info(f"[IntelligenceService] Repository Type Detection Finished for {repository.full_name}")
             except Exception as e:
                 logger.warning(f"[IntelligenceService] Gemini failed, using fallback: {e}")
                 intel_data = {}
@@ -287,6 +294,7 @@ class RepoIntelligenceService:
             "repo_summary_text":    _str_or_none(intel_data.get("repo_summary_text")),
             "architecture_summary_text": _str_or_none(intel_data.get("architecture_summary_text")),
             "module_map_text":      _str_or_none(intel_data.get("module_map_text")),
+            "workflow_summary_text": _str_or_none(intel_data.get("workflow_summary_text")),
             "total_source_files":   total_source,
             "total_symbols":        sum(sym_counts.values()),
         }
@@ -299,6 +307,7 @@ class RepoIntelligenceService:
             self.db.commit()
             self.db.refresh(existing)
             logger.info(f"[IntelligenceService] Updated RepoIntelligence v{existing.ingestion_version} for {repository.full_name}")
+            logger.info(f"[IntelligenceService] Repo Intelligence Finished for {repository.full_name} in {time.monotonic() - t0:.2f}s")
             return existing
         else:
             new_intel = RepoIntelligence(**record_kwargs)
@@ -306,6 +315,7 @@ class RepoIntelligenceService:
             self.db.commit()
             self.db.refresh(new_intel)
             logger.info(f"[IntelligenceService] Created RepoIntelligence for {repository.full_name}")
+            logger.info(f"[IntelligenceService] Repo Intelligence Finished for {repository.full_name} in {time.monotonic() - t0:.2f}s")
             return new_intel
 
     def build_file_summaries(self, repository: Repository, max_files: int = 50) -> dict:

@@ -292,6 +292,8 @@ Give a clear, direct answer. Mention specific files and functions when relevant.
         snippet_found=result.get("snippet_found", False),
         reason=result.get("reason"),
         debug_trace=result.get("debug_trace"),
+        evidence=result.get("evidence"),
+        follow_ups=result.get("follow_ups"),
         # Line-level resolution fields
         resolved_file=result.get("resolved_file"),
         resolved_line_number=result.get("resolved_line_number"),
