@@ -148,6 +148,13 @@ class GraphRAGFusion:
             result["next_steps"] = []
         if "verification" not in result:
             result["verification"] = {"fully_verified": False, "inferred_edges": 0}
+        if "retrieval_source" not in result:
+            if mode == "graph":
+                result["retrieval_source"] = "graph_search"
+            elif mode == "hybrid":
+                result["retrieval_source"] = "hybrid_search"
+            else:
+                result["retrieval_source"] = "none"
         
         logger.info(
             f"[GRAPH_RAG] Result: mode={result.get('mode')}, "
@@ -769,40 +776,8 @@ class GraphRAGFusion:
         """
         logger.info(f"[GRAPH_RAG] Using RAG retrieval")
 
-        # ── Layer 0: Repository Brain (highest priority context) ──────────────
-        brain_context = ""
-        priority_types: list[str] = []
-        brain_context_types: list[str] = []
-        try:
-            from app.services.repo_brain_service import RepoBrainService
-            brain_svc = RepoBrainService(self.db)
-            summaries = brain_svc.get_brain(repository_id)
-            if summaries:
-                q_lower = query.lower()
-                if any(k in q_lower for k in ["auth", "login", "token", "jwt", "secure", "permission"]):
-                    priority_types = ["security", "api", "services"]
-                elif any(k in q_lower for k in ["api", "endpoint", "route", "rest", "http", "request"]):
-                    priority_types = ["api", "services", "workflow"]
-                elif any(k in q_lower for k in ["database", "table", "model", "db", "schema", "sql"]):
-                    priority_types = ["database", "services"]
-                elif any(k in q_lower for k in ["architecture", "structure", "design", "pattern"]):
-                    priority_types = ["architecture", "repository", "services"]
-                elif any(k in q_lower for k in ["what does", "what is", "purpose", "overview"]):
-                    priority_types = ["repository", "architecture", "services"]
-                elif any(k in q_lower for k in ["service", "class", "module"]):
-                    priority_types = ["services", "architecture"]
-                else:
-                    priority_types = ["repository", "architecture"]
-
-                selected = [summaries[t] for t in priority_types if t in summaries and summaries[t]]
-                brain_context_types = [t for t in priority_types if t in summaries and summaries[t]]
-                if selected:
-                    brain_context = "=== REPOSITORY KNOWLEDGE (from analysis) ===\n\n"
-                    brain_context += "\n\n---\n\n".join(selected[:3])
-        except Exception as _be:
-            logger.warning("[graph_rag] brain injection failed: %s", _be)
-
         # ── Layer 1: Delegate to AskRepoV2 for vector retrieval ──────────────
+        # (Brain injection is now handled natively inside AskRepoV2)
         result = self.ask_repo.ask_repo(
             db=self.db,
             repo_id=repository_id,
@@ -810,17 +785,8 @@ class GraphRAGFusion:
             file_scope=file_scope,
             top_k=8,
         )
-
-        # ── Layer 2: Annotate result with brain metadata ──────────────────────
-        if brain_context:
-            result["brain_used"] = True
-            result["brain_context_types"] = brain_context_types
-            # If RAG found nothing, store brain context for fallback synthesis
-            if not result.get("answer") or "not found" in result.get("answer", "").lower():
-                result["brain_context"] = brain_context
-        else:
-            result["brain_used"] = False
-            result["brain_context_types"] = []
+        
+        result["brain_used"] = bool(result.get("evidence", {}).get("files") or result.get("evidence", {}).get("apis"))
 
         result["mode"] = "rag"
         return result

@@ -20,56 +20,6 @@ from app.db.session import SessionLocal
 logger = logging.getLogger(__name__)
 
 
-def _dispatch_repo_indexing(repo_id: str, job_id: str):
-    """
-    Background task: dispatch the Celery ingest worker for a repository.
-
-    Runs AFTER the HTTP response is sent (FastAPI BackgroundTask).
-    Sets repo.status = "indexing" on success so the frontend poller
-    immediately sees progress past "connected".
-    Sets repo.status = "failed" on any dispatch error so the poller
-    detects a terminal state instead of polling "connected" forever.
-    """
-    db = SessionLocal()
-    try:
-        logger.info("[dispatch] sending ingest task repo=%s job=%s", repo_id, job_id)
-
-        from app.workers.tasks_ingest import index_repository
-        from app.workers.celery_app import dispatch_task
-        task = dispatch_task(index_repository, repo_id, job_id)
-
-        # Advance status to "indexing" immediately so the poller sees progress
-        repo = db.get(Repository, repo_id)
-        if repo and repo.status == "connected":
-            repo.status = "indexing"
-            db.commit()
-
-        job_service = JobService(db)
-        job_service.update_task_id(job_id, task.id)
-
-        logger.info("[dispatch] ingest task dispatched repo=%s task=%s", repo_id, getattr(task, "id", "?"))
-
-    except Exception as e:
-        # CRITICAL: mark as failed so the poller detects a terminal state
-        # instead of polling "connected" forever.
-        logger.error("[dispatch] failed for repo=%s: %s", repo_id, e, exc_info=True)
-        try:
-            repo = db.get(Repository, repo_id)
-            job = db.get(RepoJob, job_id) if job_id else None
-            if repo:
-                repo.status = "failed"
-                # Use repr(e) or explicit error class to expose exact serialization/encoding failures
-                repo.last_error = f"Task dispatch failed ({type(e).__name__}): {str(e)[:500]}"
-                repo.failure_type = "dispatch_error"
-            if job:
-                job.status = "failed"
-                job.message = f"Failed to enqueue indexing task: {str(e)[:500]}"
-            db.commit()
-            logger.info("[dispatch] marked repo=%s as failed due to dispatch error", repo_id)
-        except Exception as mark_err:
-            logger.error("[dispatch] could not mark repo=%s as failed: %s", repo_id, mark_err)
-    finally:
-        db.close()
 
 
 def _get_languages_used(db: Session, repo_id: str) -> list[str]:
@@ -92,8 +42,8 @@ def _get_languages_used(db: Session, repo_id: str) -> list[str]:
 router = APIRouter(prefix="/repos", tags=["repos"])
 
 
-@router.post("", response_model=RepoResponse, status_code=status.HTTP_201_CREATED)
-def create_repo(payload: RepoCreateRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+@router.post("", response_model=RepoResponse, status_code=status.HTTP_202_ACCEPTED)
+def create_repo(payload: RepoCreateRequest, db: Session = Depends(get_db)):
     repository_service = RepositoryService(db)
     job_service = JobService(db)
 
@@ -125,7 +75,7 @@ def create_repo(payload: RepoCreateRequest, background_tasks: BackgroundTasks, d
         logger.exception("Failed to persist repository")
         raise HTTPException(status_code=500, detail={"error_type": "database_error", "message": "Failed to create repository", "error": str(e)})
 
-    # Trigger initial indexing task
+    # Trigger initial indexing task immediately without BackgroundTasks
     try:
         job = job_service.create_job(
             repository_id=repo.id,
@@ -133,10 +83,28 @@ def create_repo(payload: RepoCreateRequest, background_tasks: BackgroundTasks, d
             status="queued",
             message="Repository indexing queued",
         )
-        background_tasks.add_task(_dispatch_repo_indexing, repo.id, job.id)
-        logger.info("[create_repo] queued indexing background task repo=%s job=%s", repo.id, job.id)
+        
+        # Advance status to "indexing" immediately so the poller sees progress
+        if repo.status == "connected":
+            repo.status = "indexing"
+            db.commit()
+
+        from app.workers.tasks_ingest import index_repository
+        from app.workers.celery_app import dispatch_task
+        task = dispatch_task(index_repository, repo.id, job.id)
+        
+        job_service.update_task_id(job.id, task.id)
+        logger.info("[create_repo] ingest task dispatched repo=%s job=%s task=%s", repo.id, job.id, getattr(task, "id", "?"))
     except Exception as e:
         logger.error("[create_repo] could not queue indexing task repo=%s: %s", repo.id, e, exc_info=True)
+        # CRITICAL: mark as failed so the poller detects a terminal state
+        repo.status = "failed"
+        repo.last_error = f"Task dispatch failed ({type(e).__name__}): {str(e)[:500]}"
+        repo.failure_type = "dispatch_error"
+        if 'job' in locals():
+            job.status = "failed"
+            job.message = f"Failed to enqueue indexing task: {str(e)[:500]}"
+        db.commit()
 
     return repo
 
@@ -377,9 +345,14 @@ def get_repos(db: Session = Depends(get_db)):
 
 
 @router.get("/{repo_id}", response_model=RepoResponse)
-def get_repo(repo_id: str, db: Session = Depends(get_db)):
+async def get_repo(repo_id: str, db: Session = Depends(get_db)):
+    import time
+    start_time = time.time()
+    
+    t0 = time.time()
     repository_service = RepositoryService(db)
     repo = repository_service.get_repository(repo_id)
+    database_lookup_ms = (time.time() - t0) * 1000
 
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
@@ -389,9 +362,11 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
     # Always compute from the files table and self-heal if discrepant.
     cached_total = getattr(repo, "total_files", 0) or 0
     from sqlalchemy import func as _func
+    t1 = time.time()
     live_total = db.scalar(
         select(_func.count(File.id)).where(File.repository_id == repo_id)
     ) or 0
+    stats_ms = (time.time() - t1) * 1000
 
     if live_total != cached_total:
         # Silently update the cached value so future reads are accurate
@@ -448,6 +423,14 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
 
     full_name = getattr(repo, "full_name", "") or ""
     owner = full_name.split("/")[0] if "/" in full_name else "unknown"
+    
+    t2 = time.time()
+    languages_used = _get_languages_used(db, repo_id)
+    intelligence_ms = (time.time() - t2) * 1000
+
+    total_ms = (time.time() - start_time) * 1000
+    logger.info("GET /repos/%s database_lookup_ms=%.2f stats_ms=%.2f intelligence_ms=%.2f total_ms=%.2f", repo_id, database_lookup_ms, stats_ms, intelligence_ms, total_ms)
+
     return RepoResponse(
         id=repo.id,
         repo_url=repo.repo_url,
@@ -460,7 +443,7 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
         total_files=total_files,
         primary_language=getattr(repo, "primary_language", None),
         framework=getattr(repo, "detected_frameworks", None),
-        languages_used=_get_languages_used(db, repo_id),
+        languages_used=languages_used,
         created_at=repo.created_at,
         failure_type=None if is_ready else getattr(repo, "failure_type", None),
         last_error=None if is_ready else getattr(repo, "last_error", None),

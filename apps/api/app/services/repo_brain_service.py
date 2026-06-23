@@ -340,9 +340,9 @@ class RepoBrainService:
     def _build_dependency_summary(self, repo_id: str) -> str:
         """Extract top dependency relationships (most-depended-on files)."""
         fan_in = self.db.execute(
-            select(DependencyEdge.target, func.count(DependencyEdge.id).label("cnt"))
+            select(DependencyEdge.target_ref, func.count(DependencyEdge.id).label("cnt"))
             .where(DependencyEdge.repository_id == repo_id)
-            .group_by(DependencyEdge.target)
+            .group_by(DependencyEdge.target_ref)
             .order_by(func.count(DependencyEdge.id).desc())
             .limit(10)
         ).all()

@@ -367,6 +367,7 @@ export function AskRepoChat({ repoId }: Props) {
             </div>
 
             <div
+              data-testid={msg.role === "assistant" ? "ask-repo-response" : undefined}
               className={`max-w-[84%] rounded-[4px] px-4 py-3 ${
                 msg.role === "user"
                   ? "bg-white/[0.04] text-foreground"
@@ -407,6 +408,7 @@ export function AskRepoChat({ repoId }: Props) {
       >
         <textarea
           id="ask-repo-textarea"
+          data-testid="ask-repo-input"
           rows={1}
           value={input}
           onChange={e => setInput(e.target.value)}
@@ -418,6 +420,7 @@ export function AskRepoChat({ repoId }: Props) {
         />
         <button
           id="ask-repo-submit"
+          data-testid="ask-repo-submit"
           onClick={() => submit()}
           disabled={loading || !input.trim()}
           className="h-7 w-7 rounded flex items-center justify-center text-info hover:bg-info/10 disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0"

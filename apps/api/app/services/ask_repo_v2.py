@@ -41,7 +41,7 @@ def debug_print(msg: str):
 # Step 1: Query Understanding
 # ---------------------------------------------------------------------------
 
-QueryIntent = Literal["architecture", "api", "database", "workflow", "dependency", "security", "general"]
+QueryIntent = Literal["repository_summary", "architecture", "api", "database", "workflow", "dependency", "security", "general"]
 
 
 def classify_query(question: str) -> QueryIntent:
@@ -49,6 +49,10 @@ def classify_query(question: str) -> QueryIntent:
     Classify query intent into architectural categories.
     """
     q = question.lower()
+    
+    # Repository Summary queries
+    if any(x in q for x in ["what does this repository do", "what does this repo do", "explain this repository", "what is this repository", "what is this codebase", "repository summary", "business domain", "technologies are used"]):
+        return "repository_summary"
     
     # Architecture queries
     if any(x in q for x in ["architecture", "pattern", "structure", "design", "how is it built", "system diagram"]):
@@ -665,7 +669,7 @@ def generate_answer(
     provider = get_chat_provider()
     if not provider:
         # Fallback to deterministic answer if no LLM
-        return _build_deterministic_answer(question, grounded_chunks, intent)
+        return _build_deterministic_answer(question, grounded_chunks, intent, repo_intelligence)
     
     # Build repository brain context
     brain_context = ""
@@ -766,7 +770,7 @@ Answer the question using ONLY the provided context. Cite sources by number [SOU
         
         # Validate answer is grounded (not a generic response)
         if not answer or len(answer.strip()) < 10:
-            return _build_deterministic_answer(question, grounded_chunks, intent)
+            return _build_deterministic_answer(question, grounded_chunks, intent, repo_intelligence)
         
         # Parse JSON block for evidence and follow-ups
         import json
@@ -813,22 +817,26 @@ Answer the question using ONLY the provided context. Cite sources by number [SOU
         
     except Exception as e:
         logger.error(f"LLM generation failed: {e}")
-        return _build_deterministic_answer(question, grounded_chunks, intent)
+        return _build_deterministic_answer(question, grounded_chunks, intent, repo_intelligence)
 
 
 def _build_deterministic_answer(
     question: str,
     grounded_chunks: list[dict],
     intent: QueryIntent,
+    repo_intelligence: dict | None = None,
 ) -> tuple[str, float, dict, list]:
     """
     Build answer deterministically without LLM.
     Used as fallback when LLM is unavailable.
     """
     if not grounded_chunks:
-        return "Not found in repository context", 0.0
+        if repo_intelligence and (repo_intelligence.get("repo_summary_text") or repo_intelligence.get("architecture_summary_text")):
+            summary = repo_intelligence.get("repo_summary_text") or repo_intelligence.get("architecture_summary_text")
+            return f"**Summary:**\n{summary}\n\n> Note: This is a fallback deterministic response from the Repository Brain because the LLM API is unavailable.", 0.85, {"files": [], "apis": [], "services": [], "tables": []}, []
+        return "Not found in repository context", 0.0, {"files": [], "apis": [], "services": [], "tables": []}, []
     
-    top = grounded_chunks[0]
+    top = grounded_chunks[0] if grounded_chunks else {}
     file_path = top.get("file_path", "unknown")
     snippet = top.get("snippet", "")
     start_line = top.get("start_line", "?")
@@ -921,6 +929,7 @@ class AskRepoV2:
                     "mode": "not_found",
                     "sources": [],
                     "citations": [],
+                    "retrieval_source": "none",
                     "query_type": "not_found",
                     "answer_mode": "not_found",
                     "llm_model": None,
@@ -943,26 +952,31 @@ class AskRepoV2:
                 }
         
         # Step 2.5: Repository Brain Injection
-        from app.db.models.repo_intelligence import RepoIntelligence
-        repo_intelligence = db.scalar(
-            select(RepoIntelligence).where(RepoIntelligence.repository_id == repo_id)
-        )
+        from app.services.repo_brain_service import RepoBrainService
         repo_intel_dict = None
-        if repo_intelligence:
+        brain_svc = RepoBrainService(db)
+        summaries = brain_svc.get_brain(repo_id)
+        if summaries:
             repo_intel_dict = {
-                "repo_summary_text": repo_intelligence.repo_summary_text,
-                "architecture_summary_text": repo_intelligence.architecture_summary_text,
-                "api_routes_summary": repo_intelligence.api_routes_summary,
-                "db_summary": repo_intelligence.db_summary,
-                "workflow_summary_text": repo_intelligence.workflow_summary_text,
+                "repo_summary_text": summaries.get("repository", ""),
+                "architecture_summary_text": summaries.get("architecture", ""),
+                "api_routes_summary": summaries.get("api", ""),
+                "db_summary": summaries.get("database", ""),
+                "workflow_summary_text": summaries.get("workflow", ""),
             }
         
         # Step 3: STRICT Retrieval
-        results = retrieve(db, repo_id, query, top_k=top_k, file_id=file_id)
+        if intent == "repository_summary" and not file_id:
+            debug_print("BYPASSING VECTOR RETRIEVAL FOR REPOSITORY SUMMARY")
+            results = []
+        else:
+            results = retrieve(db, repo_id, query, top_k=top_k, file_id=file_id)
         debug_print(f"RETRIEVED: {len(results)}")
         
-        if not results:
-            debug_print("NO RESULTS FOUND")
+        has_brain = bool(repo_intel_dict and (repo_intel_dict.get("repo_summary_text") or repo_intel_dict.get("architecture_summary_text")))
+        
+        if not results and not has_brain:
+            debug_print("NO RESULTS FOUND AND NO BRAIN")
             return self._not_found_response(
                 query, 
                 "No matching code chunks found",
@@ -995,8 +1009,10 @@ class AskRepoV2:
         debug_print(f"HAS_API_ROUTES: {has_routes}")
         
         # Step 5: Hard Failure Mode
-        if not grounded_chunks:
-            debug_print("NO GROUNDED CHUNKS")
+        # CRITICAL FIX: If we have Repo Brain context, we CAN answer abstract questions even without grounded code chunks.
+        
+        if not grounded_chunks and not has_brain:
+            debug_print("NO GROUNDED CHUNKS AND NO BRAIN")
             return self._not_found_response(
                 query,
                 "Retrieved chunks do not contain relevant context",
@@ -1012,8 +1028,8 @@ class AskRepoV2:
                 normalized_queries=normalize_query(query),
             )
         
-        # Strict grounding check
-        if strict_grounding and grounded_chunks[0].get("final_score", grounded_chunks[0].get("semantic_score", grounded_chunks[0].get("score", 0))) < 0.4:
+        # Strict grounding check (only applies if we are relying on code chunks)
+        if strict_grounding and grounded_chunks and grounded_chunks[0].get("final_score", grounded_chunks[0].get("semantic_score", grounded_chunks[0].get("score", 0))) < 0.4 and not has_brain:
             debug_print(f"STRICT MODE FAILED: top_score={grounded_chunks[0].get('final_score', grounded_chunks[0].get('semantic_score', grounded_chunks[0].get('score')))}")
             return self._not_found_response(
                 query,
@@ -1075,11 +1091,14 @@ class AskRepoV2:
         
         debug_print(f"SUCCESS: {len(sources)} sources")
         
+        retrieval_source = "repository_brain" if intent == "repository_summary" else "vector_search"
+        
         return {
             "answer": answer,
             "confidence": round(confidence, 2),
             "confidence_label": confidence_label,
             "mode": "grounded",
+            "retrieval_source": retrieval_source,
             "query_type": intent,
             "answer_mode": "grounded",
             "evidence": evidence,
@@ -1132,6 +1151,7 @@ class AskRepoV2:
             "follow_ups": [],
             "sources": [],
             "citations": [],
+            "retrieval_source": "none",
             "query_type": "not_found",
             "answer_mode": "not_found",
             "llm_model": None,
