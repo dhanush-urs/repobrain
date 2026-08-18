@@ -24,6 +24,16 @@ from app.agents.onboarding_agent import OnboardingAgent
 from app.agents.refactor_agent import RefactorAgent
 from app.agents.risk_agent import RiskAgent
 from app.agents.test_agent import TestAgent
+from app.agents.v2.repository_intelligence_agent import RepositoryIntelligenceAgent
+from app.agents.v2.architecture_agent import ArchitectureAgentV2
+from app.agents.v2.dependency_agent import DependencyAgentV2
+from app.agents.v2.workflow_agent import WorkflowAgentV2
+from app.agents.v2.reliability_agent import ReliabilityAgent
+from app.agents.v2.security_agent import SecurityAgent
+from app.agents.v2.performance_agent import PerformanceAgent
+from app.agents.v2.quality_agent import QualityAgent
+from app.agents.v2.critic_agent import CriticAgent
+from app.agents.v2.evidence import Finding, filter_actionable
 from app.db.session import SessionLocal
 
 logger = logging.getLogger(__name__)
@@ -297,22 +307,22 @@ class AgentOrchestrator:
             "onboarding":    OnboardingAgent,
         }
 
-        with ThreadPoolExecutor(max_workers=7) as executor:
+        from concurrent.futures import wait
+
+        # Limit concurrency to 3 to prevent overwhelming CPU/Memory (which starves Ollama/Event Loop)
+        v1_executor = ThreadPoolExecutor(max_workers=3)
+        try:
             futures = {
-                executor.submit(_run_agent_isolated, name, cls, repo_id): name
+                v1_executor.submit(_run_agent_isolated, name, cls, repo_id): name
                 for name, cls in agent_classes.items()
             }
-            for future in as_completed(futures, timeout=_AGENT_TIMEOUT + 5):
+            
+            done, not_done = wait(futures.keys(), timeout=_AGENT_TIMEOUT + 5)
+            
+            for future in done:
                 name = futures[future]
                 try:
-                    base_results[name] = future.result(timeout=_AGENT_TIMEOUT)
-                except TimeoutError:
-                    logger.warning(f"Agent '{name}' timed out in pass 1")
-                    base_results[name] = {
-                        "status": "timeout",
-                        "error": f"Agent timed out after {_AGENT_TIMEOUT}s",
-                        "summary": f"{name} analysis timed out.",
-                    }
+                    base_results[name] = future.result()
                 except Exception as e:
                     logger.error(f"Agent '{name}' pass 1 raised: {e}")
                     base_results[name] = {
@@ -320,8 +330,20 @@ class AgentOrchestrator:
                         "error": str(e),
                         "summary": f"{name} analysis failed.",
                     }
+            
+            for future in not_done:
+                name = futures[future]
+                logger.warning(f"Agent '{name}' timed out in pass 1")
+                base_results[name] = {
+                    "status": "timeout",
+                    "error": f"Agent timed out after {_AGENT_TIMEOUT}s",
+                    "summary": f"{name} analysis timed out.",
+                }
+        finally:
+            # wait=False prevents main thread from hanging if agent threads are stuck
+            v1_executor.shutdown(wait=False, cancel_futures=True)
 
-        # Fill any missing results
+        # Fill any missing results (just in case)
         for name in agent_classes:
             if name not in base_results:
                 base_results[name] = {
@@ -401,6 +423,216 @@ class AgentOrchestrator:
         # Track before/after if a previous result exists for this repo
         evolution = _compute_confidence_evolution(repo_id, coordinator_result)
 
+        # ── PASS V2: Run 8 specialized agents in parallel ─────────────────────
+        logger.info(f"[Orchestrator] V2 Pass starting for repo {repo_id}")
+        v2_pass_start = datetime.now(timezone.utc)
+
+        v2_agent_classes = {
+            "repository":   RepositoryIntelligenceAgent,
+            "architecture": ArchitectureAgentV2,
+            "dependency":   DependencyAgentV2,
+            "workflow":     WorkflowAgentV2,
+            "reliability":  ReliabilityAgent,
+            "security":     SecurityAgent,
+            "performance":  PerformanceAgent,
+            "quality":      QualityAgent,
+        }
+
+        v2_results: dict[str, dict] = {}
+        import json
+        import time
+        from app.db.models.agent_result import AgentResult
+
+        v2_results: dict[str, dict] = {}
+        v2_executor = ThreadPoolExecutor(max_workers=8)
+        
+        try:
+            v2_futures = {
+                v2_executor.submit(_run_agent_isolated, name, cls, repo_id): name
+                for name, cls in v2_agent_classes.items()
+            }
+            
+            total_v2 = len(v2_agent_classes)
+            completed_v2 = 0
+            failed_v2 = 0
+            running_agents = list(v2_agent_classes.keys())
+            start_time = time.time()
+            
+            def _update_progress():
+                try:
+                    record = self.db.query(AgentResult).filter(AgentResult.repository_id == repo_id).first()
+                    if record and record.status == "running":
+                        record.result_json = json.dumps({
+                            "progress": {
+                                "total_agents": total_v2,
+                                "completed_agents": completed_v2,
+                                "failed_agents": failed_v2,
+                                "running_agents": running_agents
+                            }
+                        })
+                        self.db.commit()
+                except Exception as e:
+                    logger.debug(f"Failed to update progress: {e}")
+                    self.db.rollback()
+
+            _update_progress()
+
+            pending = set(v2_futures.keys())
+            while pending:
+                elapsed = time.time() - start_time
+                if elapsed > 45:
+                    break
+                
+                done, pending = wait(pending, timeout=1.0)
+                
+                for future in done:
+                    name = v2_futures[future]
+                    running_agents.remove(name)
+                    try:
+                        v2_results[name] = future.result()
+                        completed_v2 += 1
+                    except Exception as e:
+                        logger.error(f"V2 agent '{name}' raised: {e}")
+                        v2_results[name] = {
+                            "status": "error",
+                            "error": str(e),
+                            "findings": [],
+                            "agent": name,
+                        }
+                        failed_v2 += 1
+                
+                if done:
+                    _update_progress()
+            
+            # Handle any remaining futures as timeouts
+            for future in pending:
+                name = v2_futures[future]
+                logger.warning(f"V2 agent '{name}' timed out")
+                v2_results[name] = {
+                    "status": "timeout",
+                    "error": "Agent timed out after 45s",
+                    "findings": [],
+                    "agent": name,
+                }
+                failed_v2 += 1
+                if name in running_agents:
+                    running_agents.remove(name)
+
+            _update_progress()
+
+        finally:
+            v2_executor.shutdown(wait=False, cancel_futures=True)
+
+        # Fill any missing
+        for name in v2_agent_classes:
+            if name not in v2_results:
+                v2_results[name] = {"status": "error", "findings": [], "agent": name}
+
+        v2_pass_ms = int((datetime.now(timezone.utc) - v2_pass_start).total_seconds() * 1000)
+        logger.info(f"[Orchestrator] V2 Pass complete in {v2_pass_ms}ms for repo {repo_id}")
+
+        # ── CRITIC: Verify all V2 findings ────────────────────────────────────
+        critic_start = datetime.now(timezone.utc)
+        critic_result = {"status": "skipped", "verified_count": 0}
+        try:
+            critic = CriticAgent()
+            # Collect all Finding objects from V2 results
+            # V2 agents return serialized dicts — we need to rebuild Finding objects for critic
+            # For now, critic works on the serialized dicts and adds verification metadata
+            critic_db = SessionLocal()
+            try:
+                # Rebuild finding summaries from dicts for critic verification
+                from app.agents.v2.evidence import Evidence as Ev, Finding as Fnd
+                all_findings_for_critic: dict[str, list] = {}
+                for agent_name, result in v2_results.items():
+                    agent_findings_raw = result.get("findings", [])
+                    rebuilt = []
+                    for fd in agent_findings_raw:
+                        if not isinstance(fd, dict):
+                            continue
+                        ev_list = []
+                        for e in fd.get("evidence", []):
+                            ev_list.append(Ev(
+                                file=e.get("file", ""),
+                                start_line=e.get("start_line", 0),
+                                end_line=e.get("end_line", 0),
+                                symbol=e.get("symbol"),
+                                source_excerpt=e.get("source_excerpt"),
+                                reason=e.get("reason", ""),
+                            ))
+                        try:
+                            f_obj = Fnd(
+                                agent=fd.get("agent", agent_name),
+                                finding=fd.get("finding", ""),
+                                severity=fd.get("severity", "low"),
+                                evidence=ev_list,
+                                impact=fd.get("impact", ""),
+                                recommendation=fd.get("recommendation", ""),
+                                tags=fd.get("tags", []),
+                            )
+                            f_obj.id = fd.get("id", f_obj.id)
+                            rebuilt.append(f_obj)
+                        except Exception:
+                            pass
+                    all_findings_for_critic[agent_name] = rebuilt
+
+                critic_result = critic.verify(all_findings_for_critic, critic_db, repo_id)
+
+                # Write verification status back into v2_results findings
+                verified_ids: dict[str, str] = {}
+                downgraded_ids: dict[str, str] = {}
+                rejected_ids: dict[str, str] = {}
+                for agent_name, flist in all_findings_for_critic.items():
+                    for f_obj in flist:
+                        if f_obj.verified == "VERIFIED":
+                            verified_ids[f_obj.id] = f_obj.verification_note
+                        elif f_obj.verified == "DOWNGRADED":
+                            downgraded_ids[f_obj.id] = f_obj.verification_note
+                        elif f_obj.verified == "REJECTED":
+                            rejected_ids[f_obj.id] = f_obj.verification_note
+
+                for agent_name, result in v2_results.items():
+                    updated_findings = []
+                    for fd in result.get("findings", []):
+                        fid = fd.get("id", "")
+                        if fid in verified_ids:
+                            fd["verified"] = "verified"
+                            fd["verification_note"] = verified_ids[fid]
+                        elif fid in downgraded_ids:
+                            fd["verified"] = "downgraded"
+                            fd["verification_note"] = downgraded_ids[fid]
+                            fd["confidence"] = max(10, fd.get("confidence", 50) - 20)
+                        elif fid in rejected_ids:
+                            fd["verified"] = "rejected"
+                            fd["verification_note"] = rejected_ids[fid]
+                        updated_findings.append(fd)
+                    result["findings"] = updated_findings
+            finally:
+                critic_db.close()
+        except Exception as e:
+            logger.error(f"Critic pass failed: {e}", exc_info=True)
+            critic_result = {"status": "error", "error": str(e), "verified_count": 0}
+
+        critic_ms = int((datetime.now(timezone.utc) - critic_start).total_seconds() * 1000)
+
+        # ── Build analysis_status for UI ─────────────────────────────────────
+        def _agent_status(name: str) -> str:
+            r = v2_results.get(name, {})
+            return r.get("status", "error")
+
+        analysis_status = {
+            "repository_scan":      _agent_status("repository"),
+            "dependency_graph":     _agent_status("dependency"),
+            "workflow_analysis":    _agent_status("workflow"),
+            "security_scan":        _agent_status("security"),
+            "performance_scan":     _agent_status("performance"),
+            "reliability_check":    _agent_status("reliability"),
+            "quality_analysis":     _agent_status("quality"),
+            "critic_verification":  critic_result.get("status", "error"),
+            "llm_synthesis":        "completed" if coordinator_result.get("llm_used") else "degraded",
+            "llm_model":            coordinator_result.get("llm_model"),
+        }
+
         # ── Build unified response ────────────────────────────────────────────
         completed_at = datetime.now(timezone.utc)
         total_ms = int((completed_at - started_at).total_seconds() * 1000)
@@ -408,15 +640,23 @@ class AgentOrchestrator:
         return {
             "repo_id": repo_id,
             "status": "completed",
+            # ── Legacy fields (backward-compatible) ──────────────────────────
             "agents": base_results,
             "refined_agents": refined_results,
             "coordinator": coordinator_result,
             "confidence_evolution": evolution,
+            # ── V2 fields ─────────────────────────────────────────────────────
+            "agents_v2": v2_results,
+            "critic": critic_result,
+            "analysis_status": analysis_status,
+            # ── Timing ───────────────────────────────────────────────────────
             "generated_at": completed_at.isoformat(),
             "duration_ms": total_ms,
             "timing": {
                 "pass1_ms": pass1_ms,
                 "pass2_ms": pass2_ms,
-                "coordinator_ms": int((completed_at - pass2_at).total_seconds() * 1000),
+                "coordinator_ms": int((v2_pass_start - pass2_at).total_seconds() * 1000),
+                "v2_agents_ms": v2_pass_ms,
+                "critic_ms": critic_ms,
             },
         }

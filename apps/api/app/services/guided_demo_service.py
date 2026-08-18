@@ -441,19 +441,45 @@ class GuidedDemoService:
         fw_str = ", ".join(frameworks[:3]) if frameworks else ""
 
         # Build concise what_it_does — "This system..." not "This repository appears to be..."
-        if repository.summary and len(repository.summary) > 20:
+        repo_summary = repository.summary or ""
+        
+        is_json_dump = False
+        parsed_summary = {}
+        if repo_summary.strip().startswith("{"):
+            import json
+            try:
+                parsed_summary = json.loads(repo_summary)
+                if "repo_type" in parsed_summary:
+                    is_json_dump = True
+            except json.JSONDecodeError:
+                pass
+        
+        if repo_summary and len(repo_summary) > 20 and not is_json_dump:
             # Rewrite any "This repository" → "This system" in existing summaries
-            what_it_does = repository.summary.replace(
+            what_it_does = repo_summary.replace(
                 "This repository", "This system"
             ).replace("this repository", "this system")
         else:
-            what_it_does = (
-                f"This system is a {purpose_label} built with {lang_str}. "
-                f"It {arch_what}."
-            )
+            if is_json_dump and parsed_summary:
+                repo_type = parsed_summary.get("repo_type", purpose_label)
+                arch_pattern = parsed_summary.get("architecture_pattern", arch_style)
+                domain_modules = [m.get("name", "") for m in parsed_summary.get("domain_modules", []) if isinstance(m, dict)]
+                modules_str = ", ".join(m for m in domain_modules if m) if domain_modules else "various functional areas"
+                what_it_does = (
+                    f"Repository type: {repo_type}. "
+                    f"Primary language: {lang_str}. "
+                    f"Architecture: {arch_pattern}. "
+                    f"The repository contains modules for {modules_str}."
+                )
+            else:
+                what_it_does = (
+                    f"This system is a {purpose_label} built with {lang_str}. "
+                    f"It {arch_what}."
+                )
             real_fw = [f for f in frameworks if f.lower() not in ("none", "unknown", "")]
             if real_fw:
                 what_it_does += f" Key frameworks: {', '.join(real_fw[:3])}."
+            what_it_does += " [DETERMINISTIC FALLBACK]"
 
         # Entrypoint for presentation script
         ep_path = ""
@@ -1115,13 +1141,12 @@ class GuidedDemoService:
         questions.append({
             "question": f"Why did you choose {fw_str if fw_str else lang_str} for this project?",
             "category": "tech_stack",
-            "short_answer": f"{fw_str or lang_str} was chosen for its ecosystem maturity, performance, and suitability for a {purpose}.",
+            "short_answer": f"The repository uses {fw_str or lang_str}, but does not explicitly document the design motivation for this choice.",
             "long_answer": (
-                f"The choice of {fw_str or lang_str} reflects the project requirements: "
-                f"{'strong typing and async support for high-performance API handling, ' if 'python' in lang_str.lower() or 'typescript' in lang_str.lower() else ''}"
-                f"a rich ecosystem of libraries, and strong community adoption. "
-                f"For a {purpose}, these properties enable rapid development while maintaining reliability. "
-                f"The framework's built-in features reduce boilerplate and enforce consistent patterns across the codebase."
+                f"The repository contains evidence of {fw_str or lang_str} in its configuration and imports. "
+                f"However, there is no explicit documentation (such as Architecture Decision Records or README motivations) "
+                f"explaining exactly why this stack was chosen over alternatives. "
+                f"It is a common choice for a {purpose}, but the specific design intent is not documented."
             ),
         })
 
@@ -1130,12 +1155,12 @@ class GuidedDemoService:
             "category": "execution_flow",
             "short_answer": f"Execution starts at {ep_file}{', flows through ' + flow_summary if flow_summary else ''}.",
             "long_answer": (
-                f"The application entry point is {ep_file}. "
+                f"The detected application entry point is {ep_file}. "
                 f"{'When a request arrives, it is routed to the appropriate handler. ' if has_routes else ''}"
-                f"{'The handler delegates to a service class for business logic. ' if has_services else ''}"
-                f"{'The service interacts with data models for persistence. ' if has_models else ''}"
-                f"{'Background tasks are offloaded to workers for async processing. ' if has_workers else ''}"
-                f"{'The response is serialized and returned to the client.' if has_routes else 'The result is returned to the caller.'}"
+                f"{'The handler delegates to a service class. ' if has_services else ''}"
+                f"{'The service interacts with data models. ' if has_models else ''}"
+                f"{'Background tasks are offloaded to workers. ' if has_workers else ''}"
+                f"{'The response is returned to the client.' if has_routes else 'The result is returned to the caller.'}"
                 + (f" Main flow: {flow_summary}." if flow_summary else "")
             ),
         })
@@ -1145,50 +1170,44 @@ class GuidedDemoService:
             "category": "hotspot",
             "short_answer": f"{top_hotspot} — it is a central dependency with {top_hotspot_reason.lower()}.",
             "long_answer": (
-                f"Based on dependency analysis, {top_hotspot} is the highest-risk file in the codebase. "
+                f"Based on static dependency graph analysis, {top_hotspot} is the highest-risk file in the codebase. "
                 f"{'It is imported by ' + str(inbound_count) + ' other modules, ' if inbound_count > 0 else ''}"
                 f"making it a central dependency. "
-                f"Changes to this file can propagate through multiple workflows and require careful regression testing. "
-                f"In a code review, this file deserves the most attention because its correctness affects the entire system."
+                f"Changes to this file can propagate through multiple workflows."
             ),
         })
 
         questions.append({
             "question": f"How does {repo_name} handle errors and edge cases?",
             "category": "reliability",
-            "short_answer": "Error handling is distributed across service layers with graceful degradation patterns.",
+            "short_answer": "The repository does not contain a single centralized error-handling strategy that can be deterministically identified.",
             "long_answer": (
-                f"The codebase uses structured error handling at service boundaries to prevent cascading failures. "
-                f"{'API endpoints return appropriate HTTP status codes for different error conditions. ' if has_routes else ''}"
-                f"Critical paths include fallback logic so the application continues to function even when optional dependencies are unavailable. "
-                f"This is visible in the provider abstraction layers and service error boundaries."
+                f"Without retrieving specific error-handling implementations or middleware patterns, "
+                f"the repository does not provide enough surface-level evidence to confidently summarize a global error handling strategy. "
+                f"You would need to inspect specific service layers or API controllers to understand how edge cases are managed."
             ),
         })
 
         questions.append({
             "question": f"How would you test {repo_name}?",
             "category": "testing",
-            "short_answer": f"{'The project includes automated tests. ' if has_tests else 'Testing would cover '}Unit tests for services, integration tests for API endpoints.",
+            "short_answer": f"{'The project includes test files.' if has_tests else 'The repository does not appear to contain test files.'}",
             "long_answer": (
-                f"{'The repository includes a test suite that validates core functionality. ' if has_tests else 'A comprehensive test strategy would include: '}"
-                f"Unit tests validate individual service methods in isolation. "
-                f"{'Integration tests verify API contracts and end-to-end flows. ' if has_routes else ''}"
-                f"The most important files to test are the hotspot files like {top_hotspot}, "
-                f"since they have the highest impact on the overall system."
+                f"{'The repository includes automated test files that validate its functionality. ' if has_tests else 'There is no obvious test suite (such as a tests/ directory) detected in the repository structure. '}"
+                f"A standard strategy for a {purpose} would involve testing the most critical paths, "
+                f"such as the hotspot file {top_hotspot}, since it has the highest impact on the system."
             ),
         })
 
         questions.append({
             "question": f"How would you scale {repo_name} to handle more load?",
             "category": "scalability",
-            "short_answer": "Horizontal scaling, caching, and async processing are the primary scaling strategies.",
+            "short_answer": "The repository does not contain explicit architectural documentation regarding its scalability strategy.",
             "long_answer": (
-                f"The current architecture supports scaling through: "
-                f"(1) Stateless service design allowing horizontal replication behind a load balancer. "
-                f"{'(2) Background workers for CPU-intensive tasks, preventing API blocking. ' if has_workers else ''}"
-                f"(3) Database connection pooling for concurrent access. "
-                f"(4) Caching frequently-accessed data to reduce computation. "
-                f"The main bottlenecks would be in {'the data processing pipeline' if has_workers else 'the service layer'} and external API calls."
+                f"There is no definitive evidence (such as load balancing configuration, container orchestration manifests, or architectural documents) "
+                f"that explicitly defines how this project scales. "
+                f"If deployed as a stateless {purpose}, horizontal scaling could be considered as an architectural recommendation, "
+                f"but that would be an improvement rather than a confirmed existing feature."
             ),
         })
 
@@ -1340,81 +1359,71 @@ class GuidedDemoService:
         repo_name = repository.name or repository.repo_url.split("/")[-1]
         frameworks = ctx["frameworks"]
 
-        # Filter out generic implementation dirs — only keep business-meaningful modules
-        _SKIP_MODULE_NAMES = {
-            "src", "tests", "test", "components", "atoms", "molecules", "organisms",
-            "utils", "helpers", "common", "shared", "lib", "libs", "types",
-            "hooks", "context", "store", "reducers", "actions", "constants",
-            "interfaces", "static", "assets", "public", "config", "configs",
+        from app.services.rag_service import RagService
+        from app.services.claim_verifier import ClaimVerifier
+        rag_service = RagService(self.db)
+        claim_verifier = ClaimVerifier(self.db)
+        
+        # We start with the deterministic questions which have safe defaults.
+        # But we will use RAG to try to answer the core architecture/tech stack questions 
+        # accurately. We will NOT bulk generate all questions with a generic prompt.
+        viva_questions = self._build_viva_questions(repository, ctx, summary)
+        
+        # We will only enhance a few critical questions with RAG to avoid massive latency,
+        # or we enhance all of them but we do it safely.
+        # For simplicity and accuracy, let's enhance them all using RAG sequentially.
+        enhanced_questions = []
+        for q in viva_questions:
+            # We don't want to RAG 'What problem does X solve?' or 'What is your actual contribution',
+            # because those are project-level metadata or generic defense questions.
+            if q["category"] in ["purpose", "defense", "non_trivial", "hotspot"]:
+                enhanced_questions.append(q)
+                continue
+                
+            try:
+                # 1. Question-Specific Retrieval (RAG)
+                rag_result = rag_service.ask_repo(
+                    repository_id=repository.id,
+                    question=q["question"],
+                    top_k=5
+                )
+                
+                # 2. Extract evidence used by RAG
+                evidence = ""
+                for citation in rag_result.get("citations", []):
+                    evidence += f"File: {citation.get('file_path')}\n{citation.get('snippet', '')}\n\n"
+                    
+                raw_answer = rag_result.get("answer", "")
+                if not raw_answer or raw_answer.startswith("Question cannot"):
+                    enhanced_questions.append(q)
+                    continue
+
+                # 3. Post-Generation Claim Verification
+                verified_data = claim_verifier.verify_and_rewrite(
+                    question=q["question"], 
+                    answer=raw_answer, 
+                    evidence=evidence
+                )
+                
+                verified_ans = verified_data.get("verified_answer", raw_answer)
+                confidence = verified_data.get("confidence", "UNVERIFIED")
+                
+                if "does not provide enough evidence" in verified_ans.lower() or "unsupported" in confidence.lower():
+                    # Fallback to the safe deterministic answer if RAG fails to find evidence
+                    enhanced_questions.append(q)
+                else:
+                    q["long_answer"] = verified_ans
+                    # Use a truncated version for short answer
+                    q["short_answer"] = verified_ans.split('.')[0] + "."
+                    q["confidence"] = confidence
+                    enhanced_questions.append(q)
+            except Exception as e:
+                logger.warning(f"Failed to enhance question {q['question']}: {e}")
+                enhanced_questions.append(q)
+
+        return {
+            "viva_questions": enhanced_questions
         }
-        business_modules = [
-            m for m in modules
-            if m.get("name", "").lower() not in _SKIP_MODULE_NAMES
-            and len(m.get("name", "")) >= 3
-        ]
-        # If too few business modules after filtering, use all with a note
-        if len(business_modules) < 2:
-            business_modules = modules[:6]
-        module_lines = "\n".join(
-            f"- {m['name']}: {m['description']}" for m in business_modules[:6]
-        )
-        workflow_lines = "\n".join(f"- {w['name']}: {w['description']}" for w in workflows[:4])
-        hotspot_lines = "\n".join(f"- {h['path']} ({h['impact_label']}): {h['reason']}" for h in hotspots[:4])
-        start_lines = "\n".join(f"- Step {s['step']}: {s['path']} — {s['reason']}" for s in starting_points[:5])
-
-        system_prompt = (
-            "You are a senior software architect generating a structured repository walkthrough for a student viva. "
-            "Use ONLY the provided repository data. Do NOT invent features, files, or behaviors. "
-            "Be concise, technical, and grounded in the actual evidence provided. "
-            "Write as if helping a student present their project to a teacher."
-        )
-
-        user_prompt = f"""Repository: {repo_name}
-URL: {repository.repo_url}
-Languages: {', '.join(langs[:3]) if langs else 'unknown'}
-Frameworks: {', '.join(frameworks[:3]) if frameworks else 'none detected'}
-Archetype: {archetype}
-Total files: {total_files}
-
-Detected modules:
-{module_lines}
-
-Detected workflows:
-{workflow_lines}
-
-Hotspot files:
-{hotspot_lines}
-
-Recommended starting files:
-{start_lines}
-
-Generate a JSON response with exactly these fields:
-{{
-  "summary_what_it_does": "2-3 sentence description of what this repository does, grounded in the evidence above. Do NOT say 'This repository appears to be'. Start with the repo name.",
-  "presentation_script": "3-4 sentences a student can literally say in a demo. Grounded in actual modules and workflows above.",
-  "architecture_style": "1 sentence describing the architecture pattern, specific to this repo.",
-  "viva_questions": [
-    {{
-      "question": "specific question about THIS repository",
-      "category": "purpose|architecture|tech_stack|execution_flow|hotspot|defense|non_trivial",
-      "short_answer": "1-2 sentence answer grounded in the repo",
-      "long_answer": "4-6 sentence detailed answer grounded in the repository structure above"
-    }}
-  ]
-}}
-
-Generate 12-14 viva questions specific to THIS repository. Include at least 2 defense questions (challenging the project). Ground every answer in the actual modules, workflows, and files listed above. Return ONLY valid JSON, no markdown fences."""
-
-        raw = provider.answer(system_prompt, user_prompt)
-        if not raw:
-            return None
-
-        raw = raw.strip()
-        if raw.startswith("```"):
-            raw = re.sub(r"^```[a-z]*\n?", "", raw)
-            raw = re.sub(r"\n?```$", "", raw)
-
-        return json.loads(raw)
 
     # ------------------------------------------------------------------ #
     # Persistence                                                          #

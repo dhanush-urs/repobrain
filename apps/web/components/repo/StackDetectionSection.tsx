@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useCallback, memo } from "react";
-import { Check, Copy, Bug } from "lucide-react";
+import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { Skeleton } from "@/components/common/Skeleton";
 
 type TechItem = {
@@ -13,14 +13,22 @@ type TechItem = {
 type Props = {
   /**
    * undefined → loading (show skeleton)
-   * null      → failed/unavailable (do not render)
-   * {}        → valid empty repo (do not render)
-   * entries   → render stack categories
+   * null / {}  → no data (do not render)
    */
   stack: Record<string, TechItem[]> | undefined | null;
   analysisConfidence?: "HIGH" | "MEDIUM" | "LOW" | null;
   framework_state?: any;
 };
+
+// ── Confidence label tier ─────────────────────────────────────────────────────
+// Raw confidence is 0.0–1.0 ratio from the backend.
+function confLabel(raw: number): { label: string; cls: string } {
+  const pct = raw > 1 ? raw : raw * 100;
+  if (pct >= 80) return { label: "CONFIRMED",       cls: "text-[#22C55E]" };
+  if (pct >= 50) return { label: "HIGH CONFIDENCE", cls: "text-[#3B82F6]" };
+  if (pct >= 25) return { label: "INFERRED",        cls: "text-[#F59E0B]" };
+  return { label: "LOW SIGNAL", cls: "text-[#71717A]" };
+}
 
 function CategoryBlock({
   category,
@@ -34,7 +42,7 @@ function CategoryBlock({
   const [copied, setCopied] = useState(false);
 
   const handleCopy = useCallback(() => {
-    const text = `${category}:\n${techs.map(t => t.name).join("\n")}`;
+    const text = `${category}:\n${techs.map((t) => t.name).join("\n")}`;
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
@@ -42,126 +50,133 @@ function CategoryBlock({
   }, [category, techs]);
 
   return (
-    <div className="surface-flat p-4 rounded-[4px] relative">
+    <div className="surface-flat p-3.5 rounded-[4px] relative">
       {/* Copy button */}
       <button
         type="button"
         onClick={handleCopy}
         aria-label={`Copy ${category} stack`}
-        className="absolute top-3 right-3 p-1.5 rounded hover:bg-accent/60 transition-minimal focus:outline-none focus:ring-2 focus:ring-info focus:ring-offset-1 focus:ring-offset-transparent"
+        className="absolute top-2.5 right-2.5 p-1 rounded hover:bg-white/[0.05] transition-all duration-120 focus:outline-none"
       >
         {copied ? (
-          <Check size={13} className="text-success" aria-hidden="true" />
+          <Check size={11} className="text-[#22C55E]" />
         ) : (
-          <Copy size={13} className="text-muted" aria-hidden="true" />
+          <Copy size={11} className="text-[#71717A]" />
         )}
-        <span className="sr-only">{copied ? "Copied" : `Copy ${category} stack`}</span>
       </button>
 
       {/* Category label */}
-      <div className="text-[10px] font-bold uppercase tracking-widest text-tertiary mb-3 pr-8">
+      <div className="text-[9px] font-bold uppercase tracking-widest text-[#71717A] mb-3 pr-6">
         {category}
       </div>
 
-      <ul className="space-y-3 mt-1">
-        {techs.map((tech) => (
-          <li key={tech.name} className="flex flex-col">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[13px] text-foreground font-semibold leading-snug">
-                {tech.name}
-              </span>
-              <span className="text-[10px] font-mono font-medium text-tertiary">
-                {tech.confidence >= 0.01
-                  ? `${(tech.confidence * 100).toFixed(0)}%`
-                  : tech.confidence > 0
-                  ? "<1%"
-                  : "—"}
-              </span>
-            </div>
-            {showAudit && tech.evidence && tech.evidence.length > 0 && (
-              <div className="mt-1 pl-2 border-l-2 border-accent/40 space-y-1">
-                {tech.evidence.map((ev, i) => (
-                  <div key={i} className="text-[10px] text-muted/70 leading-tight font-mono break-words">
-                    {ev}
-                  </div>
-                ))}
+      <ul className="space-y-2.5">
+        {techs.map((tech) => {
+          const cl = confLabel(tech.confidence);
+          return (
+            <li key={tech.name} className="flex flex-col gap-0.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[12px] text-[#EDEDED] font-semibold leading-snug truncate">
+                  {tech.name}
+                </span>
+                <span className={`text-[9px] font-bold shrink-0 ${cl.cls}`}>
+                  {cl.label}
+                </span>
               </div>
-            )}
-          </li>
-        ))}
+
+              {/* Evidence — only shown in audit mode */}
+              {showAudit && tech.evidence && tech.evidence.length > 0 && (
+                <div className="mt-0.5 pl-2 border-l border-[#1C1C1F] space-y-0.5">
+                  {tech.evidence.map((ev, i) => (
+                    <div
+                      key={i}
+                      className="text-[9px] text-[#71717A]/70 leading-tight font-mono break-words"
+                    >
+                      ✓ {ev}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
 }
 
-export const StackDetectionSection = memo(function StackDetectionSection({ stack, analysisConfidence, framework_state }: Props) {
+export const StackDetectionSection = memo(function StackDetectionSection({
+  stack,
+  analysisConfidence,
+  framework_state,
+}: Props) {
   const [showAudit, setShowAudit] = useState(false);
 
-  // Loading state
   if (stack === undefined) {
     return (
-      <div className="space-y-4">
-        <div className="text-[10px] font-bold uppercase tracking-widest text-tertiary">
+      <div className="space-y-3">
+        <div className="text-[9px] font-bold uppercase tracking-widest text-[#71717A]">
           Smart Stack Detection
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Skeleton className="h-28 w-full rounded-[4px]" />
-          <Skeleton className="h-28 w-full rounded-[4px]" />
-          <Skeleton className="h-28 w-full rounded-[4px]" />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Skeleton className="h-24 w-full rounded-[4px]" />
+          <Skeleton className="h-24 w-full rounded-[4px]" />
+          <Skeleton className="h-24 w-full rounded-[4px]" />
         </div>
       </div>
     );
   }
 
-  // Empty state
-  if (!stack || Object.keys(stack).length === 0) {
-    return null;
-  }
+  if (!stack || Object.keys(stack).length === 0) return null;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
+      {/* Header row */}
       <div className="flex items-center justify-between">
-        <div className="text-[10px] font-bold uppercase tracking-widest text-tertiary">
+        <div className="text-[9px] font-bold uppercase tracking-widest text-[#71717A]">
           Smart Stack Detection
         </div>
-        {/* Dev-only audit toggle and confidence badge */}
+
         <div className="flex items-center gap-2">
+          {/* Detection state badge */}
           {framework_state && (
-            <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-widest ${
-              framework_state.locked ? "bg-success/10 text-success" : "bg-warning/10 text-warning"
-            }`}>
-              {framework_state.locked ? "Locked Detection" : "Provisional Detection"}
+            <span
+              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-widest ${
+                framework_state.locked
+                  ? "bg-[#22C55E]/10 text-[#22C55E]"
+                  : "bg-[#F59E0B]/10 text-[#F59E0B]"
+              }`}
+            >
+              {framework_state.locked ? "Locked" : "Provisional"}
             </span>
           )}
-          {process.env.NODE_ENV === "development" && (
-            <div className="flex items-center gap-2">
-              {analysisConfidence && showAudit && (
-                <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-widest ${
-                  analysisConfidence === "HIGH" ? "bg-success/10 text-success" :
-                  analysisConfidence === "MEDIUM" ? "bg-warning/10 text-warning" :
-                  "bg-destructive/10 text-destructive"
-                }`}>
-                  {analysisConfidence} CONFIDENCE
-                </span>
-              )}
-              <button
-                onClick={() => setShowAudit(!showAudit)}
-                className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-bold uppercase tracking-widest transition-minimal ${
-                  showAudit ? "bg-info/20 text-info" : "text-tertiary hover:bg-accent/50 hover:text-foreground"
-                }`}
-                title="Toggle Intelligence Audit Log"
-              >
-                <Bug size={12} />
-                Audit
-              </button>
-            </div>
-          )}
+
+          {/* Audit toggle — visible in all environments */}
+          <button
+            onClick={() => setShowAudit(!showAudit)}
+            className={`flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-widest transition-all duration-120 border ${
+              showAudit
+                ? "bg-[#3B82F6]/10 text-[#3B82F6] border-[#3B82F6]/20"
+                : "text-[#71717A] hover:text-[#A1A1AA] border-transparent hover:border-[#1C1C1F]"
+            }`}
+            title="Toggle evidence audit"
+          >
+            {showAudit ? <EyeOff size={10} /> : <Eye size={10} />}
+            Audit
+          </button>
         </div>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
+
+      {/* Category grid */}
+      <div className="grid gap-3 sm:grid-cols-2">
         {Object.entries(stack).map(([category, techs]) =>
           techs.length > 0 ? (
-            <CategoryBlock key={category} category={category} techs={techs} showAudit={showAudit} />
+            <CategoryBlock
+              key={category}
+              category={category}
+              techs={techs}
+              showAudit={showAudit}
+            />
           ) : null
         )}
       </div>

@@ -127,7 +127,7 @@ class RepoClassifier:
         # ── Collect data from DB ──────────────────────────────────────────────
         files = self.db.execute(
             select(File.path, File.language, File.file_kind, File.content, File.line_count,
-                   File.is_generated, File.is_vendor)
+                   File.is_generated, File.is_vendor, File.imports_list)
             .where(File.repository_id == repository_id)
         ).all()
 
@@ -152,14 +152,20 @@ class RepoClassifier:
 
         # Read README content
         readme_content = ""
-        for path, _, _, content, _, _, _ in files:
+        for path, _, _, content, _, _, _, _ in files:
             if path and PurePosixPath(path).name.lower().startswith("readme"):
                 readme_content = (content or "").lower()
                 break
 
         # Read manifest files for package detection
         manifest_packages: set[str] = set()
-        for path, _, _, content, _, _, _ in files:
+        for path, _, _, content, _, _, _, imports_list in files:
+            if imports_list:
+                for imp in imports_list.split(','):
+                    imp = imp.strip().lower()
+                    if imp:
+                        manifest_packages.add(imp)
+
             p_lower = (path or "").lower()
             if not content:
                 continue
@@ -231,6 +237,120 @@ class RepoClassifier:
         circular_deps = self._detect_circular_deps(repository_id)
         god_modules = self._detect_god_modules(repository_id, files)
 
+        # ── Stack Detection ──────────────────────────────────────────────
+        from collections import defaultdict
+        
+        stack_rows = self.db.execute(
+            select(File.path, File.framework_hints, File.imports_list, File.file_kind)
+            .where(
+                File.repository_id == repository_id,
+                File.is_generated.is_(False),
+                File.is_vendor.is_(False)
+            )
+        ).all()
+
+        CANONICAL_NAME_MAP = {
+            "postgresql": "Postgres",
+            "postgres": "Postgres",
+            "next.js": "Next.js",
+            "next": "Next.js",
+            "react.js": "React",
+            "vue.js": "Vue",
+        }
+
+        from app.services.overview_insights_service import _FW_CATEGORY_KEYWORDS
+
+        stack_dict = defaultdict(list)
+        detected_techs = {}
+
+        for path_str, fhints, ilist, fkind in stack_rows:
+            is_test = "test" in path_str.lower() or "example" in path_str.lower() or "docs" in path_str.lower()
+            
+            if fhints:
+                for t in fhints.replace(",", " ").split():
+                    t = t.strip().lower()
+                    if t:
+                        canon = CANONICAL_NAME_MAP.get(t, t.title() if t != "react" else "React")
+                        conf = 0.7 if is_test else 1.0
+                        if canon not in detected_techs:
+                            detected_techs[canon] = {"category": None, "confidence": conf, "path": path_str}
+                        else:
+                            detected_techs[canon]["confidence"] = max(detected_techs[canon]["confidence"], conf)
+            
+            if ilist:
+                for t in ilist.replace(",", " ").split():
+                    t = t.strip().lower()
+                    if t:
+                        canon = CANONICAL_NAME_MAP.get(t, t.title() if t != "react" else "React")
+                        conf = 0.5 if is_test else 0.8
+                        if canon not in detected_techs:
+                            detected_techs[canon] = {"category": None, "confidence": conf, "path": path_str}
+                        else:
+                            detected_techs[canon]["confidence"] = max(detected_techs[canon]["confidence"], conf)
+
+            if path_str.endswith("Dockerfile"):
+                canon = "Docker"
+                if canon not in detected_techs:
+                    detected_techs[canon] = {"category": None, "confidence": 1.0, "path": path_str}
+                else:
+                    detected_techs[canon]["confidence"] = 1.0
+
+            if path_str.endswith("next.config.js"):
+                canon = "Next.js"
+                if canon not in detected_techs:
+                    detected_techs[canon] = {"category": None, "confidence": 1.0, "path": path_str}
+                else:
+                    detected_techs[canon]["confidence"] = 1.0
+
+        for canon, info in detected_techs.items():
+            category = "Ecosystem"
+            if canon == "Postgres": category = "Database"
+            elif canon == "Docker": category = "Infra"
+            else:
+                for cat, keywords in _FW_CATEGORY_KEYWORDS.items():
+                    if any(kw in canon.lower() for kw in keywords):
+                        category = cat
+                        break
+            
+            if category == "Ecosystem":
+                if canon in ["Fastapi", "FastAPI", "Django", "Flask", "Spring"]: category = "Backend"
+                elif canon in ["React", "Next.js", "Vue"]: category = "Frontend"
+                elif canon in ["Celery"]: category = "Queue"
+                elif canon in ["Tensorflow", "TensorFlow", "Pytorch"]: category = "AI"
+
+            if canon == "Fastapi": canon = "FastAPI"
+            elif canon == "Tensorflow": canon = "TensorFlow"
+            
+            info["category"] = category
+            
+            # Hack: update key in detected_techs (handled below)
+
+        primary_fw = None
+        best_conf = 0.0
+        for name, info in detected_techs.items():
+            if name == "Fastapi": name = "FastAPI"
+            if name == "Tensorflow": name = "TensorFlow"
+            
+            if info["confidence"] < 0.55:
+                continue
+            cat = info["category"]
+            stack_dict[cat].append({
+                "name": name,
+                "confidence": info["confidence"],
+                "status": "CONFIRMED",
+                "evidence": ["Detected in source files"],
+                "paths": [info["path"]],
+                "method": "Source code analysis"
+            })
+            if cat in ["Backend", "Frontend"] and info["confidence"] > best_conf:
+                best_conf = info["confidence"]
+                primary_fw = name
+                
+        # Sort each category alphabetically by name
+        sorted_stack = {}
+        for cat, items in stack_dict.items():
+            sorted_stack[cat] = sorted(items, key=lambda x: x["name"])
+
         return {
             "repo_type": best_type,
             "repo_type_confidence": int(confidence),
@@ -240,6 +360,8 @@ class RepoClassifier:
             "architecture_evidence": arch_pattern["evidence"],
             "circular_deps": circular_deps[:5],
             "god_modules": god_modules[:5],
+            "stack": sorted_stack,
+            "primary_framework": primary_fw,
         }
 
     def _extract_domain_modules(self, repository_id: str, files: list, repo_type: str) -> list[dict]:
@@ -256,7 +378,7 @@ class RepoClassifier:
             r"""(?:router|app|Blueprint|APIRouter|Router)\s*\.\s*(?:get|post|put|delete|patch|route)\s*\(\s*['"/]([^'"]+)['"]""",
             re.IGNORECASE
         )
-        for path, _, file_kind, content, _, is_gen, is_vendor in files:
+        for path, lang, file_kind, content, _, is_gen, is_vendor, _ in files:
             if is_gen or is_vendor or not content:
                 continue
             if file_kind not in ("route", "controller", "service", "entrypoint", "source"):
@@ -274,7 +396,7 @@ class RepoClassifier:
         class_pattern = re.compile(
             r"class\s+([A-Z][a-zA-Z]+?)(?:Service|Manager|Controller|Handler|Repository|UseCase)\b"
         )
-        for path, _, file_kind, content, _, is_gen, is_vendor in files:
+        for path, _, file_kind, content, _, is_gen, is_vendor, _ in files:
             if is_gen or is_vendor or not content:
                 continue
             for m in class_pattern.finditer(content):
@@ -283,9 +405,10 @@ class RepoClassifier:
                     domain_signals[name] += 2
 
         # Signal 3: Meaningful folder names (not generic)
-        for path, _, _, _, _, is_gen, is_vendor in files:
-            if is_gen or is_vendor:
+        for path, lang, kind, content, line_count, is_gen, is_vend, imports_list in files:
+            if is_gen or is_vend:
                 continue
+
             p = PurePosixPath(path or "")
             for part in p.parts[:-1]:
                 if part.lower() not in _GENERIC_DIRS and len(part) >= 3 and part[0].islower():

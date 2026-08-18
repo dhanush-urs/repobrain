@@ -12,7 +12,7 @@ router = APIRouter(tags=["flows"])
 @router.get("/repos/{repo_id}/flows")
 def get_execution_flow(
     repo_id: str,
-    mode: str = Query(default="primary", regex="^(route|file|function|impact|primary)$"),
+    mode: str = Query(default="primary", pattern="^(route|file|function|impact|primary)$"),
     query: Optional[str] = Query(default=""),
     changed: Optional[str] = Query(default=""),
     depth: int = Query(default=4, ge=1, le=6),

@@ -100,7 +100,7 @@ class EmbeddingService:
 
         MAX_EMBED = 5000
         if len(files) > MAX_EMBED:
-            print(f"[WARN] Capping embedded files from {len(files)} to {MAX_EMBED}")
+            logger.warning(f"Capping embedded files from {len(files)} to {MAX_EMBED}")
             files = files[:MAX_EMBED]
 
         total_chunks = 0
@@ -125,9 +125,14 @@ class EmbeddingService:
                     return 0, []
                     
                 rows = []
-                for chunk in chunks:
-                    try:
-                        vector = self.provider.embed_text(chunk["content"])
+                try:
+                    contents = [chunk["content"] for chunk in chunks]
+                    if hasattr(self.provider, "embed_batch"):
+                        vectors = self.provider.embed_batch(contents)
+                    else:
+                        vectors = [self.provider.embed_text(c) for c in contents]
+                    
+                    for chunk, vector in zip(chunks, vectors):
                         rows.append(EmbeddingChunk(
                             repository_id=repository.id,
                             file_id=file_record.id,
@@ -139,11 +144,13 @@ class EmbeddingService:
                             embedding_model=self.provider.model_name,
                             embedding_vector=self.local_engine.serialize(vector),
                         ))
-                    except Exception as chunk_err:
-                        print(f"[WARN] Chunk embed failed for {file_record.path}: {chunk_err}")
+                except Exception as batch_err:
+                    logger.warning(f"Batch embed failed for {file_record.path}: {batch_err}")
+                    return -1, []
+                
                 return 1, rows
             except Exception as file_err:
-                print(f"[WARN] embed_repository: skipped file {file_record.path}: {file_err}")
+                logger.warning(f"embed_repository: skipped file {file_record.path}: {file_err}")
                 return -1, []
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
@@ -340,9 +347,9 @@ class EmbeddingService:
         is_lexical_only = mode == "lexical_only"
         
         # --- 1. Query Mode Detection ---
-        code_keywords = {"import", "from", "class", "async", "await", "return", "public", "private", "export", "def", "function", "var", "let", "const"}
-        is_code_query = any(c in query for c in {".", "/", "_", "(", ")", ":", "{", "}", "`", "=", ">", "<"}) or \
-                        any(word[0].islower() and any(c.isupper() for c in word[1:]) for word in query.split()) or \
+        # Don't penalize natural language queries just because they contain the word "class"
+        code_keywords = {"import", "from", "async", "await", "export", "def", "function", "var", "let", "const"}
+        is_code_query = any(c in query for c in {".", "/", "_", "(", ")", "{", "}", "`", "=", ">", "<"}) or \
                         any(k in query.split() for k in code_keywords)
         
         # --- 2. Noise Filtering Patterns ---
@@ -414,7 +421,7 @@ class EmbeddingService:
                     filtered_semantic.append(r)
                 semantic = filtered_semantic
             except Exception as e:
-                print(f"semantic_search failed in hybrid_search: {e}")
+                logger.error(f"semantic_search failed in hybrid_search: {e}")
 
         # --- 5. Path matches (skip if file_id scoped) ---
         path_rows = []
@@ -462,13 +469,15 @@ class EmbeddingService:
             if cid in seen_chunk or loc in seen_loc:
                 continue
             
-            # Strict Filtering for Semantic Fallback in code mode
+            # Filtering for Semantic Fallback in code mode
             if r.get("match_type") == "semantic" and exact_results and is_code_query:
                 snippet_lower = r.get("snippet", "").lower()
                 path_lower = r.get("file_path", "").lower()
                 has_overlap = any(t in snippet_lower or t in path_lower for t in identity_tokens)
-                if not has_overlap and len(identity_tokens) > 0:
-                    continue # Drop irrelevant semantic hallucination
+                if not has_overlap and len(identity_tokens) > 2:
+                    # Only drop if the query has at least 3 identity tokens and ZERO overlap, 
+                    # otherwise semantic might actually be useful (e.g. synonyms)
+                    continue
 
             seen_chunk.add(cid)
             seen_loc.add(loc)
@@ -602,7 +611,7 @@ class EmbeddingService:
                     answer = synthesis
                     mode = "gemini_synthesis"
             except Exception as e:
-                print(f"[WARN] Gemini synthesis failed, falling back to grounded template: {e}")
+                logger.warning(f"Gemini synthesis failed, falling back to grounded template: {e}")
 
         if not answer:
             answer = self._build_grounded_answer(question, results)

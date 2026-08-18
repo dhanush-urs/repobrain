@@ -1,6 +1,6 @@
 from typing import Any
 
-import requests
+import httpx
 
 from app.core.config import get_settings
 
@@ -26,33 +26,33 @@ class GitHubAPIService:
         files = []
         page = 1
 
-        while True:
-            url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{pr_number}/files"
-            response = requests.get(
-                url,
-                headers=self._headers(),
-                params={"per_page": 100, "page": page},
-                timeout=20,
-            )
-
-            if response.status_code >= 400:
-                raise ValueError(
-                    f"GitHub API error while fetching PR files: {response.status_code} {response.text}"
+        with httpx.Client(timeout=20) as client:
+            while True:
+                url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{pr_number}/files"
+                response = client.get(
+                    url,
+                    headers=self._headers(),
+                    params={"per_page": 100, "page": page},
                 )
 
-            data = response.json()
-            if not data:
-                break
+                if response.status_code >= 400:
+                    raise ValueError(
+                        f"GitHub API error while fetching PR files: {response.status_code} {response.text}"
+                    )
 
-            for item in data:
-                filename = item.get("filename")
-                if filename:
-                    files.append(filename)
+                data = response.json()
+                if not data:
+                    break
 
-            if len(data) < 100:
-                break
+                for item in data:
+                    filename = item.get("filename")
+                    if filename:
+                        files.append(filename)
 
-            page += 1
+                if len(data) < 100:
+                    break
+
+                page += 1
 
         return sorted(set(files))
 

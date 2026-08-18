@@ -1,10 +1,11 @@
+"""
+Logging configuration for RepoBrain API.
+"""
 import logging
 import sys
 
+from app.core.logging_config import setup_structured_logging
 
 def configure_logging() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-        handlers=[logging.StreamHandler(sys.stdout)],
-    )
+    """Configure application logging."""
+    setup_structured_logging()

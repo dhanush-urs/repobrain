@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models.repository import Repository
 from app.schemas.repository import RepoCreateRequest, RepoResponse
+from app.core.url_validator import validate_git_url, sanitize_url_for_display
 
 
 # In-memory fallback store for Module 1 / degraded mode
@@ -33,6 +34,11 @@ def _parse_github_repo_url(repo_url: str) -> tuple[str, str, str]:
     Raises ValueError for any URL that is not a valid GitHub URL.
     Returns: owner, name, canonical_url
     """
+    # Validate URL for SSRF prevention
+    is_valid, error = validate_git_url(repo_url)
+    if not is_valid:
+        raise ValueError(f"Invalid repository URL: {error}")
+    
     cleaned = repo_url.strip()
     
     if cleaned.startswith("git@github.com:"):
@@ -164,6 +170,84 @@ class RepositoryService:
 
         return []
 
+    def get_manifest(self, repo_id: str) -> dict:
+        """
+        Returns the canonical manifest for a repository, serving as the single
+        source of truth for file counts and statuses.
+        """
+        if not self.db:
+            return {"live_total": 0, "status": "unknown"}
+
+        try:
+            repo = self.db.get(Repository, repo_id)
+            if not repo:
+                return {"live_total": 0, "status": "unknown"}
+
+            from sqlalchemy import func
+            from app.db.models.file import File
+            live_total = self.db.scalar(
+                select(func.count(File.id)).where(File.repository_id == repo_id)
+            ) or 0
+
+            # Self-heal repo if count is disparate
+            if getattr(repo, "total_files", 0) != live_total:
+                repo.total_files = live_total
+                self.db.commit()
+
+            return {
+                "id": repo.id,
+                "name": repo.name,
+                "status": repo.status,
+                "live_total": live_total,
+                "primary_language": getattr(repo, "primary_language", None),
+                "frameworks": getattr(repo, "detected_frameworks", None)
+            }
+        except Exception:
+            self.db.rollback()
+            return {"live_total": 0, "status": "error"}
+
+    def get_manifests(self, repo_ids: list[str]) -> dict[str, dict]:
+        """
+        Returns a dictionary of canonical manifests for a list of repository IDs.
+        """
+        if not self.db or not repo_ids:
+            return {}
+        
+        try:
+            from sqlalchemy import func
+            from app.db.models.file import File
+            
+            rows = self.db.execute(
+                select(File.repository_id, func.count(File.id))
+                .where(File.repository_id.in_(repo_ids))
+                .group_by(File.repository_id)
+            ).all()
+            
+            live_totals = {r[0]: r[1] for r in rows}
+            
+            repos = self.db.execute(
+                select(Repository).where(Repository.id.in_(repo_ids))
+            ).scalars().all()
+            
+            manifests = {}
+            for repo in repos:
+                live_total = live_totals.get(repo.id, 0)
+                if getattr(repo, "total_files", 0) != live_total:
+                    repo.total_files = live_total
+                
+                manifests[repo.id] = {
+                    "id": repo.id,
+                    "name": repo.name,
+                    "status": repo.status,
+                    "live_total": live_total,
+                    "primary_language": getattr(repo, "primary_language", None),
+                    "frameworks": getattr(repo, "detected_frameworks", None)
+                }
+            self.db.commit()
+            return manifests
+        except Exception:
+            self.db.rollback()
+            return {}
 
 # Module-level exports for backward compatibility
 def create_repository(payload: RepoCreateRequest, db: Session | None = None) -> RepoResponse:

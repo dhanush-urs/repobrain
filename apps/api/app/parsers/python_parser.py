@@ -9,7 +9,7 @@ class PythonParser:
     def supports(self, file_path: Path) -> bool:
         return file_path.suffix.lower() == ".py"
 
-    def parse(self, file_path: Path) -> dict:
+    def parse(self, file_path: Path, rel_path: str = None) -> dict:
         try:
             source = file_path.read_text(encoding="utf-8", errors="ignore")
         except Exception as exc:
@@ -30,10 +30,17 @@ class PythonParser:
 
         symbols = []
         dependencies = []
-        # Track imports for call resolution (module alias → module name)
         import_aliases: dict[str, str] = {}
-        # Track which names are imported (for call deduplication)
         imported_names: set[str] = set()
+
+        current_module_parts = []
+        if rel_path:
+            rel_parts = rel_path.split("/")
+            if rel_parts[-1].endswith(".py"):
+                rel_parts[-1] = rel_parts[-1][:-3]
+            if rel_parts[-1] == "__init__":
+                rel_parts.pop()
+            current_module_parts = rel_parts
 
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef):
@@ -79,21 +86,22 @@ class PythonParser:
                     imported_names.add(asname)
                     dependencies.append(
                         {
-                            "edge_type": "import",
-                            # source_ref = None for bare imports
+                            "edge_type": "AST_IMPORT",
                             "source_ref": None,
-                            # target_ref = the module name (e.g. "os", "app.utils")
                             "target_ref": module,
                         }
                     )
 
             elif isinstance(node, ast.ImportFrom):
                 module_name = node.module or ""
-                level = node.level  # 0 = absolute, 1 = relative (.), 2 = (..)
-                # Encode relative level in source_ref so resolver can handle it
-                # e.g. level=1, module="utils" → source_ref=".utils"
-                # e.g. level=2, module="core" → source_ref="..core"
-                if level > 0:
+                level = node.level
+                
+                if level > 0 and current_module_parts:
+                    # Absolute resolution
+                    parent_parts = current_module_parts[:-(level)] if level <= len(current_module_parts) else []
+                    resolved_module = ".".join(parent_parts + ([module_name] if module_name else []))
+                    effective_module = resolved_module
+                elif level > 0:
                     relative_prefix = "." * level
                     effective_module = f"{relative_prefix}{module_name}" if module_name else relative_prefix
                 else:
@@ -103,10 +111,8 @@ class PythonParser:
                     imported_names.add(alias.asname or alias.name)
                     dependencies.append(
                         {
-                            "edge_type": "from_import",
-                            # source_ref = the module being imported FROM (most useful for resolution)
+                            "edge_type": "AST_IMPORT",
                             "source_ref": effective_module or None,
-                            # target_ref = module.symbol (for symbol-level resolution)
                             "target_ref": f"{effective_module}.{alias.name}" if effective_module else alias.name,
                         }
                     )
@@ -121,7 +127,7 @@ class PythonParser:
                     if name in imported_names or (name and name[0].isupper()):
                         dependencies.append(
                             {
-                                "edge_type": "call",
+                                "edge_type": "AST_CALL",
                                 "source_ref": None,
                                 "target_ref": name,
                                 "graph_layer": "runtime",
@@ -130,21 +136,10 @@ class PythonParser:
                 elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
                     obj = node.func.value.id
                     method = node.func.attr
-                    # Track calls on imported module aliases (e.g. db.session.query)
-                    if obj in import_aliases:
+                    if obj in import_aliases or (obj and obj[0].isupper() and obj in imported_names):
                         dependencies.append(
                             {
-                                "edge_type": "call",
-                                "source_ref": obj,
-                                "target_ref": method,
-                                "graph_layer": "runtime",
-                            }
-                        )
-                    # Also track calls on PascalCase objects (likely imported class instances)
-                    elif obj and obj[0].isupper() and obj in imported_names:
-                        dependencies.append(
-                            {
-                                "edge_type": "call",
+                                "edge_type": "AST_CALL",
                                 "source_ref": obj,
                                 "target_ref": method,
                                 "graph_layer": "runtime",
@@ -156,7 +151,7 @@ class PythonParser:
         import_targets = list(dict.fromkeys(
             dep["source_ref"] or dep["target_ref"]
             for dep in dependencies
-            if dep["edge_type"] in ("import", "from_import")
+            if dep["edge_type"] == "AST_IMPORT"
             and (dep["source_ref"] or dep["target_ref"])
         ))
 

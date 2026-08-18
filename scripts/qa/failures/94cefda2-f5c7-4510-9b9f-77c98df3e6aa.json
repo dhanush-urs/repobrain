@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "answer": "This project is a reusable library/SDK for data processing and ETL, primarily developed using TypeScript within a Nest.js environment. It provides services like BillingPortalService and CrmService to facilitate various operations. The core of the application resides in entrypoints such as `packages/app-store/giphy/lib/index.ts` and `apps/api/v2/README.md`, which detail its functionality and integration with other components.\n\nFiles Involved:\n*   `packages/app-store/giphy/lib/index.ts`: Exports the GiphyManager module.\n*   `apps/api/v2/README.md`: Describes the Nest.js project for API v2 development.\n\nHow It Works:\nThe provided context does not detail Redis configuration or how it is handled if Redis is absent. The README highlights the self-hosted nature of Cal.diy and emphasizes the need for advanced server administration knowledge, but doesn't specify any default Redis configurations.",
+    "citations": [
+      {
+        "file_id": "585da1c8-97aa-4400-8a0b-a50631bc15ce",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "776c533d-8bf1-4348-a1ef-b41b4c3465bb",
+        "file_path": "apps/api/v2/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/api/v2/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "91fc49d0-a139-44ed-b098-af17bfc87d13",
+        "file_path": "packages/app-store/giphy/lib/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/app-store/giphy/lib/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "ff825235-83be-4fb1-8ef0-f8f526dc1a3e",
+        "file_path": "packages/ui/components/avatar/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/ui/components/avatar/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "5fd2dc7e-7977-4f8e-91df-990f70838b5c",
+        "file_path": "packages/app-store/fathom/api/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/app-store/fathom/api/index.ts:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "mode": "gemini_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "repo_summary",
+      "overlap_ratio": 0.185
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "94cefda2-f5c7-4510-9b9f-77c98df3e6aa",
+    "timestamp": "2026-08-13T14:41:49.395210",
+    "repo": "calcom/cal.com",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got gemini_synthesized",
+    "actual_answer": "This project is a reusable library/SDK for data processing and ETL, primarily developed using TypeScript within a Nest.js environment. It provides services like BillingPortalService and CrmService to facilitate various operations. The core of the application resides in entrypoints such as `packages/app-store/giphy/lib/index.ts` and `apps/api/v2/README.md`, which detail its functionality and integration with other components.\n\nFiles Involved:\n*   `packages/app-store/giphy/lib/index.ts`: Exports the GiphyManager module.\n*   `apps/api/v2/README.md`: Describes the Nest.js project for API v2 development.\n\nHow It Works:\nThe provided context does not detail Redis configuration or how it is handled if Redis is absent. The README highlights the self-hosted nature of Cal.diy and emphasizes the need for advanced server administration knowledge, but doesn't specify any default Redis configurations.",
+    "intent": "repo_summary",
+    "retrieval_path": "gemini_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "585da1c8-97aa-4400-8a0b-a50631bc15ce",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "776c533d-8bf1-4348-a1ef-b41b4c3465bb",
+        "file_path": "apps/api/v2/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/api/v2/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "91fc49d0-a139-44ed-b098-af17bfc87d13",
+        "file_path": "packages/app-store/giphy/lib/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/app-store/giphy/lib/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "ff825235-83be-4fb1-8ef0-f8f526dc1a3e",
+        "file_path": "packages/ui/components/avatar/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/ui/components/avatar/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "5fd2dc7e-7977-4f8e-91df-990f70838b5c",
+        "file_path": "packages/app-store/fathom/api/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/app-store/fathom/api/index.ts:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "latency_ms": 33213.84,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

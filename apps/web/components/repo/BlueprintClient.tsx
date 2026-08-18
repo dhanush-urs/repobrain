@@ -604,6 +604,16 @@ export function BlueprintClient({ repoId }: Props) {
   const [fetching,  setFetching]  = useState(true);
   const [error,     setError]     = useState<string | null>(null);
   const [search,    setSearch]    = useState("");
+  const [loadingTime, setLoadingTime] = useState(0);
+
+  React.useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (loading) {
+      setLoadingTime(0);
+      interval = setInterval(() => setLoadingTime(t => t + 1), 1000);
+    }
+    return () => clearInterval(interval);
+  }, [loading]);
 
   React.useEffect(() => {
     getBlueprint(repoId).then(b => { if (b) setBlueprint(b as any); }).catch(() => {}).finally(() => setFetching(false));
@@ -667,6 +677,9 @@ export function BlueprintClient({ repoId }: Props) {
     </div>
   );
 
+  const isPartial = b?.generation_mode === "partial";
+  const llmStatus = b?.llm_status;
+
   return (
     <div className="max-w-4xl mx-auto space-y-5">
       {/* Header */}
@@ -680,7 +693,6 @@ export function BlueprintClient({ repoId }: Props) {
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {blueprint && <>
-            <CopyBtn text={JSON.stringify(blueprint, null, 2)} label="JSON" />
             <button onClick={downloadMD} className="flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.08] text-muted-foreground hover:text-foreground transition-colors"><Download size={12} /> .md</button>
             <button onClick={downloadJSON} className="flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.08] text-muted-foreground hover:text-foreground transition-colors"><Download size={12} /> .json</button>
             <button onClick={handleGenerate} disabled={loading} className="flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.08] text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50">
@@ -707,7 +719,13 @@ export function BlueprintClient({ repoId }: Props) {
       {loading && !blueprint && (
         <div className="flex flex-col items-center py-20 gap-4">
           <div className="relative"><Map size={40} className="text-muted-foreground/30" /><RefreshCw size={18} className="absolute -top-1 -right-1 text-muted-foreground animate-spin" /></div>
-          <div className="text-center"><p className="text-sm font-semibold">Analyzing repository…</p><p className="text-xs text-muted-foreground mt-1">Running 10-agent pipeline: classifier → tech stack → architecture → domains → services → workflows → DB → APIs → security → critic</p></div>
+          <div className="text-center">
+            <p className="text-sm font-semibold">Analyzing repository…</p>
+            <p className="text-xs text-muted-foreground mt-1">Running 10-agent pipeline: classifier → tech stack → architecture → domains → services → workflows → DB → APIs → security → critic</p>
+            {loadingTime > 15 && (
+              <p className="text-[11px] text-amber-500/80 mt-3 animate-pulse">LLM synthesis is taking longer than expected... ({loadingTime}s)</p>
+            )}
+          </div>
         </div>
       )}
 
@@ -721,6 +739,21 @@ export function BlueprintClient({ repoId }: Props) {
 
       {/* Blueprint */}
       {blueprint && <>
+        {/* Partial State Warning */}
+        {isPartial && (
+          <div className="flex items-start gap-3 p-4 rounded-xl border border-amber-500/20 bg-amber-500/5 text-amber-400">
+            <AlertCircle size={16} className="shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold">Partial Blueprint Generated</p>
+              <p className="text-xs mt-0.5 text-amber-400/70">
+                {llmStatus?.status === "timeout" 
+                  ? `LLM synthesis timed out after ${llmStatus.duration_ms / 1000}s. The blueprint contains deterministic structural data, but AI narratives are missing. You can try regenerating later.`
+                  : "LLM synthesis failed. Structural data was preserved, but AI narrative generation was skipped."}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Meta bar */}
         <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground items-center">
           {meta && <>

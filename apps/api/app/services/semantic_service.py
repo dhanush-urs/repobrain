@@ -135,7 +135,7 @@ class SemanticService:
                     skipped_files += 1
                     continue
 
-                result = parser.parse(file_path)
+                result = parser.parse(file_path, rel_path=file_record.path)
 
                 if result.get("error"):
                     file_record.parse_status = "failed"

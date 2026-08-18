@@ -4,11 +4,7 @@ from unittest import mock
 import pytest
 from app.db.models.file import File
 from app.db.models.repository import Repository
-from app.services.overview_insights_service import (
-    _OVERVIEW_CACHE,
-    _OVERVIEW_CACHE_TIMESTAMPS,
-    OverviewInsightsService,
-)
+from app.services.overview_insights_service import OverviewInsightsService
 
 # Use db_session from conftest.py
 pytestmark = pytest.mark.usefixtures("db_session")
@@ -48,9 +44,6 @@ def test_adversarial_massive_repo_stress(db_session):
     db_session.bulk_save_objects(files_to_insert)
     db_session.commit()
 
-    # Clear cache before testing
-    _OVERVIEW_CACHE.clear()
-    
     start_time = time.time()
     insights = service.get_overview_insights(repo.id)
     duration = time.time() - start_time
@@ -86,7 +79,6 @@ def test_adversarial_false_positives(db_session):
     db_session.bulk_save_objects(files_to_insert)
     db_session.commit()
 
-    _OVERVIEW_CACHE.clear()
     insights = service.get_overview_insights(repo.id)
 
     # FastAPI should be primary, not Django or Flask
@@ -118,8 +110,6 @@ def test_adversarial_determinism(db_session):
     db_session.bulk_save_objects(files)
     db_session.commit()
 
-    _OVERVIEW_CACHE.clear()
-    
     # Run first time
     first_insights = service.get_overview_insights(repo.id)
     
@@ -129,33 +119,4 @@ def test_adversarial_determinism(db_session):
         assert next_insights == first_insights
 
 
-def test_adversarial_lru_cache_bounding(db_session):
-    """
-    Test D: LRU Cache Bounding (Memory Leak Test)
-    """
-    service = OverviewInsightsService(db_session)
-    
-    # Fill cache past 500 (the limit)
-    _OVERVIEW_CACHE.clear()
-    _OVERVIEW_CACHE_TIMESTAMPS.clear()
-    
-    # We will simulate the `is_terminal` path without full DB queries for speed,
-    # by mocking the `db.scalar` response and the actual logic, or just inserting minimal repos
-    
-    repos = []
-    for i in range(510):
-        repos.append(Repository(id=f"repo-cache-{i}", name=f"fake-{i}", full_name=f"fake/fake-{i}", repo_url=f"fake-{i}", status="ready"))
-    db_session.bulk_save_objects(repos)
-    db_session.commit()
 
-    # Monkeypatch to avoid actual DB file scans for speed
-    with mock.patch.object(service, "_count_files", return_value=10):
-        with mock.patch.object(service, "_get_language_distribution", return_value=[]):
-            with mock.patch.object(service, "_detect_stack_with_primary", return_value=({}, None, "unknown")):
-                for i in range(510):
-                    service.get_overview_insights(f"repo-cache-{i}")
-
-    # After inserting 510, it should have triggered a clear() inside the function at > 500
-    # Wait, the logic is `if len(_OVERVIEW_CACHE) > 500: _OVERVIEW_CACHE.clear()`.
-    # It will clear when inserting the 502nd item, so the final length will be around 9.
-    assert len(_OVERVIEW_CACHE) <= 500

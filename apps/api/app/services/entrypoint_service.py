@@ -2,9 +2,9 @@
 import logging
 import re
 from typing import Any
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
-from app.db.models import File
+from app.db.models import File, DependencyEdge
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +28,30 @@ class EntrypointService:
             if not file_rows:
                 return self._empty_result()
 
+            in_degrees = dict(self.db.execute(
+                select(DependencyEdge.target_file_id, func.count(DependencyEdge.id))
+                .where(
+                    DependencyEdge.repository_id == repository_id,
+                    DependencyEdge.edge_type.in_(["AST_IMPORT", "import", "require"]),
+                    DependencyEdge.target_file_id.isnot(None)
+                )
+                .group_by(DependencyEdge.target_file_id)
+            ).all())
+
+            out_degrees = dict(self.db.execute(
+                select(DependencyEdge.source_file_id, func.count(DependencyEdge.id))
+                .where(
+                    DependencyEdge.repository_id == repository_id,
+                    DependencyEdge.edge_type.in_(["AST_IMPORT", "import", "require"])
+                )
+                .group_by(DependencyEdge.source_file_id)
+            ).all())
+
             candidates = []
             for fid, path, lang, content, line_count, is_test in file_rows:
-                score_data = self._score_probabilistically(path, lang, content, line_count)
+                in_deg = in_degrees.get(fid, 0)
+                out_deg = out_degrees.get(fid, 0)
+                score_data = self._score_probabilistically(path, lang, content, line_count, in_deg, out_deg)
                 if score_data["score"] > 0:
                     candidates.append({
                         "file_id": fid,
@@ -53,7 +74,7 @@ class EntrypointService:
             logger.error(f"Entrypoint detection failed for repo {repository_id}: {e}")
             return self._empty_result()
 
-    def _score_probabilistically(self, path: str, language: str, content: str | None, line_count: int) -> dict[str, Any]:
+    def _score_probabilistically(self, path: str, language: str, content: str | None, line_count: int, in_degree: int, out_degree: int) -> dict[str, Any]:
         score = 0.0
         reasons = []
         etype = "generic_entrypoint"
@@ -97,11 +118,13 @@ class EntrypointService:
                 reasons.append("Main entry signature detected")
                 etype = "primary_executable"
                 
-            # Compute fan-out proxy: number of imports
-            imports = len(re.findall(r'^(?:import|require|from|include|use)', content, re.MULTILINE))
-            if imports > 10:
-                score += 2.0
-                reasons.append(f"High Fan-Out ({imports} imports)")
+        # Use graph in-degree and out-degree instead of regex fan-out
+        if out_degree > 0 and in_degree == 0:
+            score += 5.0
+            reasons.append(f"Graph Root Node (Out: {out_degree}, In: 0)")
+        elif out_degree > 5:
+            score += 2.0
+            reasons.append(f"High Graph Fan-Out ({out_degree} dependencies)")
 
         # Filename heuristics (not hardcoded frameworks, just structural)
         if any(w in path_lower for w in ["main", "index", "app", "server", "cmd"]):

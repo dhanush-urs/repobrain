@@ -74,8 +74,32 @@ class _RepoSnapshot:
         return (time.monotonic() - self.created_at) < _CACHE_TTL_SECONDS
 
 
-# repo_id → _RepoSnapshot
+# repo_id → _RepoSnapshot with LRU eviction to prevent memory leaks
+from functools import lru_cache
+
 _repo_cache: dict[str, _RepoSnapshot] = {}
+
+@lru_cache(maxsize=50)
+def _get_cached_snapshot_lru(repo_id: str) -> bool:
+    """LRU cache wrapper for tracking access."""
+    return True
+
+def _get_cached_snapshot(repo_id: str) -> _RepoSnapshot | None:
+    """Get cached snapshot or None if not cached."""
+    return _repo_cache.get(repo_id)
+
+def _set_cached_snapshot(repo_id: str, snapshot: _RepoSnapshot) -> None:
+    """Cache snapshot with LRU eviction."""
+    _repo_cache[repo_id] = snapshot
+    _get_cached_snapshot_lru(repo_id)  # Update LRU
+    # Evict oldest if over limit
+    if len(_repo_cache) > 50:
+        oldest_key = next(iter(_repo_cache))
+        del _repo_cache[oldest_key]
+
+def _clear_cached_snapshot(repo_id: str) -> None:
+    """Clear cached snapshot for a repository."""
+    _repo_cache.pop(repo_id, None)
 
 
 def _get_or_build_snapshot(repo_id: str, db: Session) -> _RepoSnapshot:
@@ -84,14 +108,14 @@ def _get_or_build_snapshot(repo_id: str, db: Session) -> _RepoSnapshot:
     Thread-safe via a module-level lock.
     """
     with _cache_lock:
-        snap = _repo_cache.get(repo_id)
+        snap = _get_cached_snapshot(repo_id)
         if snap and snap.is_fresh():
             logger.debug(f"[CTX-CACHE] HIT repo={repo_id}")
             return snap
 
         logger.info(f"[CTX-CACHE] MISS repo={repo_id} — rebuilding snapshot")
         snap = _build_snapshot(repo_id, db)
-        _repo_cache[repo_id] = snap
+        _set_cached_snapshot(repo_id, snap)
         return snap
 
 

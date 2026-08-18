@@ -1,4 +1,4 @@
-import { getKnowledgeGraph, getExecutionFlow } from "@/lib/api";
+import { getKnowledgeGraph, getExecutionFlow, getRepository } from "@/lib/api";
 import { ImpactLayout } from "@/components/repo/ImpactLayout";
 
 import type { SystemSignal } from "@/components/repo/SystemSignals";
@@ -32,17 +32,21 @@ export default async function RepoImpactPage({ params, searchParams }: Props) {
 
   let graphData: any = null;
   let flowData: any = null;
+  let repoInfo: any = null;
   try { graphData = await getKnowledgeGraph(repoId, { view: "clusters", max_nodes: 20 }); } catch { /* graceful */ }
   try { flowData = await getExecutionFlow(repoId, { mode: "primary", depth: 3 }); } catch { /* graceful */ }
+  try { repoInfo = await getRepository(repoId); } catch { /* graceful */ }
 
   const isSparse           = graphData?.graph_stats?.sparse ?? (graphData?.total_resolved_edges ?? 0) < 5;
   const nodeCount          = Array.isArray(graphData?.nodes) ? graphData.nodes.length : 0;
   const selectedEntrypoint = flowData?.selected_entrypoint ?? null;
   const flowNodes          = flowData?.paths?.[0]?.nodes ?? [];
+  const repoStatus         = repoInfo?.status ?? "unknown";
+  const repoStage          = repoInfo?.current_stage ?? "";
 
   const signals: SystemSignal[] = [
     { label: "Graph coverage", value: nodeCount > 0 ? (isSparse ? "Sparse" : `${nodeCount} nodes`) : "Indexing…", tone: nodeCount === 0 ? "critical" : isSparse ? "warning" : "success" },
-    ...(selectedEntrypoint ? [{ label: "Entrypoint", value: selectedEntrypoint.split("/").pop() ?? selectedEntrypoint, tone: "normal" as const, href: `/repos/${repoId}/flows?source=impact` }] : []),
+    ...(selectedEntrypoint ? [{ label: "Entrypoint", value: typeof selectedEntrypoint === 'string' ? selectedEntrypoint.split("/").pop() ?? selectedEntrypoint : selectedEntrypoint, tone: "normal" as const, href: `/repos/${repoId}/flows?source=impact` }] : []),
     ...(flowNodes.length > 0 ? [{ label: "Flow depth", value: `${flowNodes.length} nodes`, tone: "normal" as const, href: `/repos/${repoId}/flows?source=impact` }] : []),
   ];
 
@@ -71,6 +75,8 @@ export default async function RepoImpactPage({ params, searchParams }: Props) {
         signals={signals}
         signalHint={signalHint}
         signalHintHref={signalHintHref}
+        repoStatus={repoStatus}
+        repoStage={repoStage}
       />
     </>
   );

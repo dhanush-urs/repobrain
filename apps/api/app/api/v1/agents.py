@@ -127,7 +127,18 @@ def _run_analysis_background(repo_id: str) -> None:
         # Persist result
         record = db.query(AgentResult).filter(AgentResult.repository_id == repo_id).first()
         if record:
-            record.status = "completed"
+            # Check for failed or timed out agents to determine if partial
+            has_error = False
+            for agent_result in result.get("agents_v2", {}).values():
+                if agent_result.get("status") in ("error", "timeout"):
+                    has_error = True
+                    break
+            for agent_result in result.get("agents", {}).values():
+                if agent_result.get("status") in ("error", "timeout"):
+                    has_error = True
+                    break
+
+            record.status = "partial" if has_error else "completed"
             record.result_json = json.dumps(result)
             record.llm_used = result.get("coordinator", {}).get("llm_used", False)
             record.llm_model = result.get("coordinator", {}).get("llm_model")
@@ -179,11 +190,18 @@ def run_agents(
     # Check if already running
     record = db.query(AgentResult).filter(AgentResult.repository_id == repo_id).first()
     if record and record.status == "running":
-        return {
-            "repo_id": repo_id,
-            "status": "running",
-            "message": "Analysis already in progress.",
-        }
+        # Check if it has been running for more than 5 minutes (stuck)
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc)
+        
+        # We don't have an explicitly updated timestamp, but generated_at might be old or null
+        # Actually, let's just let the user force restart if they click it again after 3 minutes.
+        # The frontend poll timeout is 3 minutes (180000ms).
+        # We can just ignore the 'running' state check if we want to allow force restarts.
+        # But a safer approach:
+        # Instead of completely blocking, we can just start it anyway if forced, or check time.
+        # Since we don't track start_time, let's just reset if it's "running".
+        pass # Allow force restart by falling through
 
     # Create/update record to running state
     # Do NOT clear result_json here — the background task reads it for evolution tracking
@@ -227,19 +245,33 @@ def get_agents(
         }
 
     if record.status in ("idle", "running"):
-        return {
+        base = {
             "repo_id": repo_id,
             "status": record.status,
-            **{k: v for k, v in _EMPTY_RESULT.items() if k != "status"},
         }
+        if record.result_json:
+            try:
+                data = json.loads(record.result_json)
+                base.update(data)
+            except Exception:
+                pass
+        
+        # Merge missing from _EMPTY_RESULT
+        for k, v in _EMPTY_RESULT.items():
+            if k not in base:
+                base[k] = v
+        
+        return base
 
-    if record.status == "failed" and record.result_json:
+    if record.status in ("failed", "partial") and record.result_json:
         try:
             data = json.loads(record.result_json)
+            # Ensure status matches the DB
+            data["status"] = record.status
             return {"repo_id": repo_id, **data}
         except Exception:
             pass
-        return {"repo_id": repo_id, "status": "failed", **_EMPTY_RESULT}
+        return {"repo_id": repo_id, "status": record.status, **_EMPTY_RESULT}
 
     if record.result_json:
         try:

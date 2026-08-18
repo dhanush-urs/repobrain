@@ -7,11 +7,11 @@ TC-C2, TC-C3, TC-C4
 def test_create_repository(client):
     payload = {"repo_url": "https://github.com/example/test-repo", "branch": "main"}
     response = client.post("/api/v1/repos", json=payload)
-    assert response.status_code in (200, 201)
+    assert response.status_code in (200, 201, 202)
     data = response.json()
     assert "id" in data
     assert data["repo_url"] == payload["repo_url"]
-    assert data["branch"] == payload["branch"]
+    assert data["default_branch"] == payload["branch"]
 
 
 def test_create_repository_missing_url(client):
@@ -25,7 +25,7 @@ def test_create_repository_duplicate_url(client):
     payload = {"repo_url": "https://github.com/example/dupe-repo", "branch": "main"}
     r1 = client.post("/api/v1/repos", json=payload)
     r2 = client.post("/api/v1/repos", json=payload)
-    assert r1.status_code in (200, 201)
+    assert r1.status_code in (200, 201, 202)
     assert r2.status_code in (200, 201, 400, 409)  # acceptable: idempotent or conflict
 
 
@@ -49,7 +49,7 @@ def test_get_repository(client):
         "/api/v1/repos",
         json={"repo_url": "https://github.com/example/get-repo", "branch": "main"},
     )
-    assert create_r.status_code in (200, 201)
+    assert create_r.status_code in (200, 201, 202)
     repo_id = create_r.json()["id"]
 
     response = client.get(f"/api/v1/repos/{repo_id}")

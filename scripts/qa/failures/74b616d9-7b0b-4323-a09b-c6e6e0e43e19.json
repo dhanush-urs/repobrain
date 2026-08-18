@@ -1,0 +1,57 @@
+{
+  "payload": {
+    "question": "Where are the tests?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "Where are the tests?",
+    "answer": "Not found: No relevant context for 'Where are the tests?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+    "citations": [],
+    "mode": "not_found",
+    "llm_model": null,
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": null,
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "74b616d9-7b0b-4323-a09b-c6e6e0e43e19",
+    "timestamp": "2026-08-12T16:58:27.354323",
+    "repo": "tiangolo/fastapi",
+    "category": "B. STRUCTURAL QUESTIONS",
+    "question": "Where are the tests?",
+    "expected_mode": [
+      "gemini_synthesized",
+      "llm_synthesized",
+      "not_found"
+    ],
+    "expect_not_found": false,
+    "status": "FAIL",
+    "failure_reason": "Missing citations for an evidence-backed answer",
+    "actual_answer": "Not found: No relevant context for 'Where are the tests?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+    "intent": null,
+    "retrieval_path": "not_found",
+    "confidence": null,
+    "citations": [],
+    "latency_ms": 4027.45,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

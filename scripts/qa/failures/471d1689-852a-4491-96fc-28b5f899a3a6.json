@@ -1,0 +1,56 @@
+{
+  "payload": {
+    "question": "What problem does it solve?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What problem does it solve?",
+    "answer": "Not found: No relevant context for 'What problem does it solve?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+    "citations": [],
+    "mode": "not_found",
+    "llm_model": null,
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": null,
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "471d1689-852a-4491-96fc-28b5f899a3a6",
+    "timestamp": "2026-08-12T17:05:43.132146",
+    "repo": "pallets/flask",
+    "category": "A. REPOSITORY UNDERSTANDING",
+    "question": "What problem does it solve?",
+    "expected_mode": [
+      "gemini_synthesized",
+      "llm_synthesized"
+    ],
+    "expect_not_found": false,
+    "status": "FAIL",
+    "failure_reason": "Expected mode ['gemini_synthesized', 'llm_synthesized'], got not_found",
+    "actual_answer": "Not found: No relevant context for 'What problem does it solve?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+    "intent": null,
+    "retrieval_path": "not_found",
+    "confidence": null,
+    "citations": [],
+    "latency_ms": 885.14,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

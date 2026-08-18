@@ -343,7 +343,7 @@ class ArchitectureAgent:
                 File.repository_id == repo_id,
                 File.is_generated.is_(False),
                 File.is_vendor.is_(False),
-                File.file_kind.in_(["route", "controller", "service", "entrypoint", "source"]),
+                File.file_kind.in_(["source"]),
                 File.content.isnot(None),
             )
             .limit(200)

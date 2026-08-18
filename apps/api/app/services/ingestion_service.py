@@ -222,6 +222,48 @@ class IngestionService:
     def __init__(self, db: Session):
         self.db = db
 
+    def is_repository_ready(self, repository_id: str) -> bool:
+        """
+        Authoritative single source of truth for repository readiness.
+        Verifies all ingestion artifacts are present.
+        """
+        from sqlalchemy import select, func
+        from app.db.models.repository import Repository
+        from app.db.models.file import File
+        from app.db.models.symbol import Symbol
+        from app.db.models.embedding_chunk import EmbeddingChunk
+        from app.db.models.dependency_edge import DependencyEdge
+
+        repo = self.db.get(Repository, repository_id)
+        if not repo:
+            return False
+
+        # 1. Must have files
+        file_count = self.db.scalar(select(func.count(File.id)).where(File.repository_id == repository_id))
+        if file_count == 0:
+            return False
+
+        # 2. Must have symbols (AST) if supported language
+        if repo.primary_language and repo.primary_language.lower() in ("python", "typescript", "javascript", "go", "rust", "java", "c++", "c", "ruby"):
+            symbol_count = self.db.scalar(select(func.count(Symbol.id)).where(Symbol.repository_id == repository_id))
+            if symbol_count == 0:
+                return False
+
+        # 3. Must have embeddings (unless huge repo > 50000 files)
+        if file_count <= 50000:
+            embed_count = self.db.scalar(select(func.count(EmbeddingChunk.id)).where(EmbeddingChunk.repository_id == repository_id))
+            if embed_count == 0:
+                return False
+
+        # 4. Must have graph edges if symbols exist
+        if symbol_count and symbol_count > 0:
+            edge_count = self.db.scalar(select(func.count(DependencyEdge.id)).where(DependencyEdge.repository_id == repository_id))
+            # Some repos might genuinely have 0 edges if it's just a bunch of standalone scripts, 
+            # but usually there should be some. We won't strictly enforce > 0 edges to avoid false negatives.
+            pass
+
+        return True
+
     def clone_and_snapshot(
         self,
         repository: Repository,
@@ -385,13 +427,13 @@ class IngestionService:
                 )
 
                 if file_meta["file_kind"] == "asset" and not is_text:
-                    parse_status = "metadata_only"
+                    parse_status = "metadata_only: BINARY_ASSET"
                     _stat_metadata_only += 1
                 elif should_parse:
                     parse_status = "content_extracted"
                     _stat_content_extracted += 1
                 else:
-                    parse_status = "discovered"
+                    parse_status = "discovered: UNSUPPORTED_LANGUAGE"
                     _stat_discovered += 1
 
                 # Track per-kind and per-language for diagnostics
@@ -627,11 +669,11 @@ class IngestionService:
                 )
 
                 if file_meta["file_kind"] == "asset" and not is_text:
-                    parse_status = "metadata_only"
+                    parse_status = "metadata_only: BINARY_ASSET"
                 elif should_parse:
                     parse_status = "content_extracted"
                 else:
-                    parse_status = "discovered"
+                    parse_status = "discovered: UNSUPPORTED_LANGUAGE"
 
                 ingest_hints = None
                 if file_meta["file_kind"] in {"build", "config"} or path.name in _CONFIG_HINTS:

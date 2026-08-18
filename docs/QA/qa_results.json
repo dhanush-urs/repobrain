@@ -1,0 +1,39 @@
+{
+  "spring-petclinic": {
+    "What does this repository do?": {
+      "mode": "gemini_synthesized",
+      "intent": null,
+      "citations": 5,
+      "answer": "This repository implements a full-stack web application, likely a pet clinic management system, usin"
+    },
+    "What framework is this?": {
+      "mode": "gemini_synthesized",
+      "intent": null,
+      "citations": 5,
+      "answer": "This project is a full-stack web application, likely a pet clinic management system, as indicated by"
+    },
+    "How does the routing work?": {
+      "mode": "not_found",
+      "intent": null,
+      "citations": 5,
+      "answer": "Insufficient repository evidence to answer this confidently."
+    }
+  },
+  "express": {
+    "What does this repository do?": {
+      "mode": "gemini_synthesized",
+      "intent": null,
+      "citations": 5,
+      "answer": "This repository provides a set of examples for building a full-stack web application using Express.j"
+    },
+    "What framework is this?": {
+      "mode": "gemini_synthesized",
+      "intent": null,
+      "citations": 5,
+      "answer": "This project is a full-stack web application built using Express.js, a Node.js framework designed fo"
+    },
+    "How does the routing work?": {
+      "error": 429
+    }
+  }
+}

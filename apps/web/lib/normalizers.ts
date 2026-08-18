@@ -68,6 +68,7 @@ export function normalizeAskRepoResponse(data: any): AskRepoResponse {
   return {
     question: data?.question || "",
     answer: data?.answer || "No answer provided.",
+    claims: Array.isArray(data?.claims) ? data.claims : [],
     citations: (Array.isArray(data?.citations) ? data.citations : []).map((item: any) => ({
       ...item,
       matched_lines: item.matched_lines || [],
@@ -92,6 +93,8 @@ export function normalizeAskRepoResponse(data: any): AskRepoResponse {
     brain_used: data?.brain_used ?? false,
     brain_context_types: Array.isArray(data?.brain_context_types) ? data.brain_context_types : [],
     debug: data?.debug ?? null,
+    generation_source: data?.generation_source ?? null,
+    provider: data?.provider ?? null,
   };
 }
 

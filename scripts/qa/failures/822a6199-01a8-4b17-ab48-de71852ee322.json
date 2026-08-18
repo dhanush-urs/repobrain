@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "What database does this repository use if there is no database?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What database does this repository use if there is no database?",
+    "answer": "This repository appears to be a command-line tool for data processing and ETL, likely used within the Cal.diy open-source community edition of Cal.com. The core components are built using NestJS with TypeScript, and it integrates with Stripe for payment processing. The project utilizes several services like BillingPortalService and CrmService, suggesting a focus on managing billing and customer relationships.\n\nFiles Involved:\n*   `apps/api/v2/README.md`: Describes the NestJS-based API setup.\n*   `apps/web/lib/core/http/error/index.ts`: Contains the `HttpError` class, indicating a web application component.\n\nHow It Works: The project utilizes a layered architecture with services like BillingPortalService and TeamBillingPortalService to handle data processing and integration with Stripe for payment functionalities.",
+    "citations": [
+      {
+        "file_id": "585da1c8-97aa-4400-8a0b-a50631bc15ce",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "776c533d-8bf1-4348-a1ef-b41b4c3465bb",
+        "file_path": "apps/api/v2/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/api/v2/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "c22a4973-2b13-45a3-b515-333e8c606cbd",
+        "file_path": "apps/web/lib/core/http/error/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/web/lib/core/http/error/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "2273eee5-b03a-4f7b-9597-3fa21965ac36",
+        "file_path": "apps/web/components/phone-input/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/web/components/phone-input/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "3e4d051a-f22c-4dbb-af9c-11916c6a6021",
+        "file_path": "apps/web/modules/apps/components/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/web/modules/apps/components/index.ts:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "mode": "gemini_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "repo_summary",
+      "overlap_ratio": 0.207
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "822a6199-01a8-4b17-ab48-de71852ee322",
+    "timestamp": "2026-08-13T14:41:17.929355",
+    "repo": "calcom/cal.com",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What database does this repository use if there is no database?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got gemini_synthesized",
+    "actual_answer": "This repository appears to be a command-line tool for data processing and ETL, likely used within the Cal.diy open-source community edition of Cal.com. The core components are built using NestJS with TypeScript, and it integrates with Stripe for payment processing. The project utilizes several services like BillingPortalService and CrmService, suggesting a focus on managing billing and customer relationships.\n\nFiles Involved:\n*   `apps/api/v2/README.md`: Describes the NestJS-based API setup.\n*   `apps/web/lib/core/http/error/index.ts`: Contains the `HttpError` class, indicating a web application component.\n\nHow It Works: The project utilizes a layered architecture with services like BillingPortalService and TeamBillingPortalService to handle data processing and integration with Stripe for payment functionalities.",
+    "intent": "repo_summary",
+    "retrieval_path": "gemini_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "585da1c8-97aa-4400-8a0b-a50631bc15ce",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "776c533d-8bf1-4348-a1ef-b41b4c3465bb",
+        "file_path": "apps/api/v2/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/api/v2/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "c22a4973-2b13-45a3-b515-333e8c606cbd",
+        "file_path": "apps/web/lib/core/http/error/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/web/lib/core/http/error/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "2273eee5-b03a-4f7b-9597-3fa21965ac36",
+        "file_path": "apps/web/components/phone-input/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/web/components/phone-input/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "3e4d051a-f22c-4dbb-af9c-11916c6a6021",
+        "file_path": "apps/web/modules/apps/components/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/web/modules/apps/components/index.ts:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "latency_ms": 31461.7,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

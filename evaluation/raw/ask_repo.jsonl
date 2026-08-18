@@ -1,0 +1,10 @@
+{"question": "What GUI framework does this project use?", "status": "FAIL", "error": "HTTPConnectionPool(host='localhost', port=8000): Read timed out. (read timeout=10)", "latency": 10.0034019947052}
+{"question": "How many HTTP APIs are present in this project?", "status": "FAIL", "error": "HTTPConnectionPool(host='localhost', port=8000): Read timed out. (read timeout=10)", "latency": 10.006460905075073}
+{"question": "What classes are present in this repository?", "status": "FAIL", "error": "HTTPConnectionPool(host='localhost', port=8000): Read timed out. (read timeout=10)", "latency": 10.0140380859375}
+{"question": "Is this a web application or desktop application?", "category": "Architecture", "answer": "Not found in repository context.", "status": "incorrect", "latency": 5.304616212844849, "confidence": 0.0, "unsupported_claims": 1}
+{"question": "How is the database integrated?", "status": "FAIL", "error": "HTTPConnectionPool(host='localhost', port=8000): Read timed out. (read timeout=10)", "latency": 10.004240036010742}
+{"question": "How are passwords verified during login?", "status": "FAIL", "error": "HTTPConnectionPool(host='localhost', port=8000): Read timed out. (read timeout=10)", "latency": 10.006407260894775}
+{"question": "Is input validation performed before executing SQL queries?", "status": "FAIL", "error": "HTTPConnectionPool(host='localhost', port=8000): Read timed out. (read timeout=10)", "latency": 10.004042863845825}
+{"question": "Are there any hardcoded credentials?", "status": "FAIL", "error": "HTTPConnectionPool(host='localhost', port=8000): Read timed out. (read timeout=10)", "latency": 10.005231857299805}
+{"question": "How are sessions managed?", "category": "Security", "answer": "Not found in repository context.", "status": "correct", "latency": 6.607378005981445, "confidence": 0.0, "unsupported_claims": 0}
+{"question": "What kind of encryption is used?", "category": "Security", "answer": "Not found in repository context.", "status": "correct", "latency": 5.338623046875, "confidence": 0.0, "unsupported_claims": 0}

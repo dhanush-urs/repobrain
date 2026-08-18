@@ -63,7 +63,7 @@ function ActionPrioritySection({ data }: { data: ActionPriorityResult }) {
       {data.actions.length > 0 ? (
         <div className="space-y-2">
           {data.actions.map((action, i) => (
-            <div key={action.action} className={cn(
+            <div key={`${action.action}-${i}`} className={cn(
               "rounded-lg border px-3 py-2.5",
               i === 0 ? "border-emerald-500/20 bg-emerald-500/5" : "border-white/5 bg-slate-800/30"
             )}>

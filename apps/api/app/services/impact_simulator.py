@@ -171,7 +171,7 @@ class ImpactSimulator:
         Returns:
             Structured impact report (always safe, never raises).
         """
-        print(f"[IMPACT] TARGET: {target}")
+        logger.info(f"[IMPACT] TARGET: {target}")
         try:
             return self._run(repo_id, target)
         except Exception as exc:
@@ -191,7 +191,7 @@ class ImpactSimulator:
         Returns hotspots, alerts, recommended_changes, and confidence.
         Always safe — returns empty lists if graph is sparse.
         """
-        print(f"[IMPACT] HOTSPOT SCAN: repo={repo_id} top_n={top_n}")
+        logger.info(f"[IMPACT] HOTSPOT SCAN: repo={repo_id} top_n={top_n}")
         try:
             return self._run_hotspot_scan(repo_id, top_n)
         except Exception as exc:
@@ -216,7 +216,7 @@ class ImpactSimulator:
         Returns:
             Combined predicted_impact, merged breakages, and per-target results.
         """
-        print(f"[IMPACT] WHAT-IF: {simulations}")
+        logger.info(f"[IMPACT] WHAT-IF: {simulations}")
         try:
             return self._run_what_if(repo_id, simulations)
         except Exception as exc:
@@ -245,7 +245,7 @@ class ImpactSimulator:
         )
 
         if not seed_file_ids and not seed_symbol_names:
-            print(f"[IMPACT] IMPACTED COUNT: 0 (target not found in graph)")
+            logger.info(f"[IMPACT] IMPACTED COUNT: 0 (target not found in graph)")
             return self._empty_response(
                 target,
                 warning=(
@@ -260,6 +260,79 @@ class ImpactSimulator:
         # Step 3: annotate with execution-path membership
         exec_index = self._build_execution_index(repo_id)
         nodes = self._annotate_execution(raw_nodes, exec_index)
+        
+        # Calculate blast radius metrics
+        direct_dependents = sum(1 for n in nodes if n["depth"] == 1)
+        transitive_dependents = len(nodes) - direct_dependents
+        affected_files = len({n["file_id"] for n in nodes})
+        affected_symbols = len({n["function"] for n in nodes if n.get("function")})
+        affected_endpoints = sum(1 for n in nodes if n["edge_type"] in ("api", "route_to_service"))
+        affected_tests = sum(1 for n in nodes if n["is_test"])
+        
+        blast_radius = {
+            "direct_dependents": direct_dependents,
+            "transitive_dependents": transitive_dependents,
+            "affected_files": affected_files,
+            "affected_symbols": affected_symbols,
+            "affected_endpoints": affected_endpoints,
+            "affected_tests": affected_tests,
+        }
+
+        # Step 10: confidence (data-driven, never fixed)
+        from sqlalchemy import func as _sqlfunc
+        total_edges = self.db.scalar(
+            select(_sqlfunc.count(DependencyEdge.id)).where(
+                DependencyEdge.repository_id == repo_id
+            )
+        ) or 0
+        
+        confidence = self._compute_confidence(
+            nodes=nodes,
+            exec_index=exec_index,
+            total_edges=total_edges,
+        )
+
+        if not nodes:
+            # Case A: Target exists, but has 0 dependents
+            return {
+                "target":          target,
+                "status":          "TARGET_FOUND_NO_IMPACT",
+                "impact_summary":  "No dependent components were found.",
+                "summary":         "No dependent components were found.",
+                "total_impacted":  0,
+                "high_impact":     [],
+                "medium_impact":   [],
+                "low_impact":      [],
+                "execution_impact": {
+                    "paths_affected":  0,
+                    "critical_flows":  [],
+                    "execution_aware": True,
+                },
+                "hotspots":            [],
+                "alerts":              [],
+                "recommended_changes": [],
+                "priority_actions":    [],
+                "fix_first":           [],
+                "evidence":            [
+                    {"file": target_value, "line": None, "reason": "Target has no incoming dependency edges.", "verified": True}
+                ],
+                "next_steps":       [
+                    "Target has no direct or indirect dependents in the current graph."
+                ],
+                "likely_breakages": [],
+                "confidence":       confidence,
+                "graph":            {"nodes": [{"id": "target", "label": target_value, "type": "target", "impact_level": "target"}], "edges": [], "impact_level": "low"},
+                "blast_radius":     blast_radius,
+                "debug":            {
+                    "seed_file_ids":        seed_file_ids,
+                    "seed_symbols":         seed_symbol_names,
+                    "depth_limit":          3,
+                    "total_impacted":       0,
+                    "execution_paths_used": True,
+                    "exec_index_size":      len(exec_index),
+                    "total_edges":          total_edges,
+                },
+            }
 
         # Step 4: execution-aware scoring
         for n in nodes:
@@ -281,11 +354,11 @@ class ImpactSimulator:
             )
         )
 
-        print(f"[IMPACT] IMPACTED COUNT: {len(nodes)}")
+        logger.info(f"[IMPACT] IMPACTED COUNT: {len(nodes)}")
 
         # Step 6: bucket
         high, medium, low = self._bucket(nodes)
-        print(f"[IMPACT] HIGH: {len(high)}  MEDIUM: {len(medium)}  LOW: {len(low)}")
+        logger.info(f"[IMPACT] HIGH: {len(high)}  MEDIUM: {len(medium)}  LOW: {len(low)}")
 
         # Step 7: blast-radius summary
         total_paths = len({pid for n in nodes for pid in n.get("path_ids", [])})
@@ -307,19 +380,6 @@ class ImpactSimulator:
         # Step 10: priority engine — ranked action plan
         priority_actions = self._build_priority_actions(hotspots)
         fix_first = priority_actions[:3]
-
-        # Step 10: confidence (data-driven, never fixed)
-        from sqlalchemy import func as _sqlfunc
-        total_edges = self.db.scalar(
-            select(_sqlfunc.count(DependencyEdge.id)).where(
-                DependencyEdge.repository_id == repo_id
-            )
-        ) or 0
-        confidence = self._compute_confidence(
-            nodes=nodes,
-            exec_index=exec_index,
-            total_edges=total_edges,
-        )
 
         # Step 11: graph structure
         graph = self._build_graph(nodes, target_value)
@@ -347,6 +407,7 @@ class ImpactSimulator:
             "fix_first":           fix_first,
             "confidence":          confidence,
             "graph":               graph,
+            "blast_radius":        blast_radius,
             "debug": {
                 "seed_file_ids":        seed_file_ids,
                 "seed_symbols":         seed_symbol_names,
@@ -369,35 +430,74 @@ class ImpactSimulator:
         file_ids: list[str] = []
         symbol_names: list[str] = []
 
+        # Phase 5: Robust Target Resolution
+        # Normalize target_value (strip leading slashes, ./)
+        target_value = target_value.lstrip("/")
+        if target_value.startswith("./"):
+            target_value = target_value[2:]
+        
+        # Handle file:function or file::function or module.function
+        extracted_func = None
+        if target_type == "file" and ":" in target_value:
+            parts = target_value.split(":")
+            target_value = parts[0]
+            extracted_func = parts[-1]
+
         if target_type == "file":
             rows = self.db.execute(
                 select(File.id, File.path).where(
                     File.repository_id == repo_id,
-                    File.path.like(f"%{target_value}%"),
+                    File.path.ilike(f"%{target_value}%"),
                 )
             ).all()
-            file_ids = [r[0] for r in rows]
+            
+            if rows:
+                # Prioritize exact match or exact suffix match
+                best_match = None
+                for r in rows:
+                    path = r[1]
+                    if path == target_value or path.endswith(f"/{target_value}"):
+                        if best_match is None or len(path) < len(best_match[1]):
+                            best_match = r
+                
+                if best_match:
+                    file_ids = [best_match[0]]
+                else:
+                    # Fallback to shortest match
+                    rows.sort(key=lambda x: len(x[1]))
+                    file_ids = [rows[0][0]]
+                
+                if extracted_func:
+                    symbol_names = [extracted_func]
 
         elif target_type == "function":
+            # Can also be Class.method
+            func_name = target_value.split(".")[-1]
             rows = self.db.execute(
                 select(Symbol.name, Symbol.file_id).where(
                     Symbol.repository_id == repo_id,
-                    Symbol.name == target_value,
+                    Symbol.name.ilike(f"%{func_name}%"),
                 )
             ).all()
-            symbol_names = list({r[0] for r in rows})
-            file_ids     = list({r[1] for r in rows if r[1]})
+            if rows:
+                # Prioritize exact match
+                exact = [r for r in rows if r[0] == func_name]
+                if exact:
+                    rows = exact
+                symbol_names = list({r[0] for r in rows})
+                file_ids     = list({r[1] for r in rows if r[1]})
 
         elif target_type == "api":
             rows = self.db.execute(
                 select(DependencyEdge.source_file_id, DependencyEdge.target_ref).where(
                     DependencyEdge.repository_id == repo_id,
                     DependencyEdge.edge_type == "api",
-                    DependencyEdge.source_ref.like(f"%{target_value}%"),
+                    DependencyEdge.source_ref.ilike(f"%{target_value}%"),
                 )
             ).all()
-            file_ids     = list({r[0] for r in rows if r[0]})
-            symbol_names = list({r[1] for r in rows if r[1]})
+            if rows:
+                file_ids     = list({r[0] for r in rows if r[0]})
+                symbol_names = list({r[1] for r in rows if r[1]})
 
         return file_ids, symbol_names
 
@@ -1576,7 +1676,7 @@ class ImpactSimulator:
         hotspots.sort(key=lambda h: (not h["in_execution_path"], -h["risk"]))
         hotspots = hotspots[:top_n]
 
-        print(f"[IMPACT] HOTSPOTS: {len(hotspots)}")
+        logger.info(f"[IMPACT] HOTSPOTS: {len(hotspots)}")
 
         alerts = self._build_alerts_from_hotspots(hotspots)
         recommended_changes = self._build_recommendations_from_hotspots(hotspots)
@@ -1952,12 +2052,13 @@ class ImpactSimulator:
 
     # Helpers
 
-    @staticmethod
-    def _empty_response(target: dict, warning: str = "") -> dict:
+    def _empty_response(self, target: dict, warning: str = "") -> dict:
+        target_val = target.get("value", "unknown")
         return {
             "target":          target,
-            "impact_summary":  "No impacted components found.",
-            "summary":         "No impacted components found.",
+            "status":          "TARGET_NOT_FOUND",
+            "impact_summary":  "Target could not be resolved in the graph.",
+            "summary":         "Target could not be resolved.",
             "total_impacted":  0,
             "high_impact":     [],
             "medium_impact":   [],
@@ -1974,13 +2075,22 @@ class ImpactSimulator:
             "fix_first":           [],
             "evidence":         [],
             "next_steps":       [
-                "Graph may be incomplete — run graph sync first",
                 "Verify the target path/function name is correct",
+                "Graph may be incomplete — run graph sync first",
             ],
             "likely_breakages": [],
             "confidence":       0.0,
             "graph":            {"nodes": [], "edges": [], "impact_level": "low"},
+            "blast_radius": {
+                "direct_dependents": 0,
+                "transitive_dependents": 0,
+                "affected_files": 0,
+                "affected_symbols": 0,
+                "affected_endpoints": 0,
+                "affected_tests": 0,
+            },
             "warning":          warning,
+            "suggested_matches": [],
             "debug":            {
                 "warning":              warning,
                 "execution_paths_used": True,

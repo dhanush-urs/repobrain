@@ -1,0 +1,141 @@
+Using Repository ID: 3887cef1-29a8-4bc5-875f-2e078d15ef25
+
+--- GROUP A: INGESTION & GROUP B: EMBEDDINGS ---
+Total Files: 20
+ - discovered: 5
+ - metadata_only: 5
+ - parsed: 10
+Total Chunks: 37
+Chunks with vectors: 31
+Total Symbols: 24
+Total Graph Edges: 75
+Embedding Model: sentence-transformers/all-MiniLM-L6-v2
+Embedding Dimension: 384
+
+--- GROUP C: CODE SEARCH ---
+Query: 'awt' -> Results: 8
+  Files: ['airline/src/airline/BookFlight.java', 'airline/src/airline/Cancel.java', 'airline/src/airline/AddCustomer.java', 'airline/src/airline/Login.java', 'airline/src/airline/Home.java']
+Query: 'java.awt' -> Results: 10
+  Files: ['airline/src/airline/BookFlight.java', 'airline/src/airline/Cancel.java', 'airline/src/airline/AddCustomer.java', 'airline/src/airline/Login.java', 'airline/src/airline/Home.java']
+Query: 'javax.swing' -> Results: 12
+  Files: ['airline/src/airline/BookFlight.java', 'airline/src/airline/Cancel.java', 'airline/src/airline/AddCustomer.java', 'airline/src/airline/Login.java', 'airline/src/airline/Home.java']
+Query: 'JFrame' -> Results: 12
+  Files: ['airline/src/airline/BookFlight.java', 'airline/src/airline/Cancel.java', 'airline/src/airline/AddCustomer.java', 'airline/src/airline/Login.java', 'airline/src/airline/Home.java']
+Query: 'JButton' -> Results: 19
+  Files: ['airline/src/airline/BookFlight.java', 'airline/src/airline/Cancel.java', 'airline/src/airline/AddCustomer.java', 'airline/src/airline/Login.java', 'airline/src/airline/Home.java']
+Query: 'mysql' -> Results: 3
+  Files: ['airline/src/airline/Connect.java', 'MySql']
+Query: 'JDBC' -> Results: 5
+  Files: ['airline/src/airline/BookFlight.java', 'airline/src/airline/Connect.java', 'airline/src/airline/FlightInfo.java', 'airline/src/airline/Cancel.java']
+Query: 'Login' -> Results: 1
+  Files: ['airline/src/airline/Login.java']
+Query: 'Connect' -> Results: 9
+  Files: ['airline/src/airline/BookFlight.java', 'airline/src/airline/Cancel.java', 'airline/src/airline/AddCustomer.java', 'airline/src/airline/Login.java', 'airline/src/airline/JourneyDetails.java']
+Query: 'BookFlight' -> Results: 8
+  Files: ['airline/src/airline/BookFlight.java', 'airline/src/airline/Cancel.java', 'airline/src/airline/AddCustomer.java', 'airline/src/airline/Home.java', 'airline/src/airline/BoardingPass.java']
+
+--- GROUP D: SEMANTIC SEARCH ---
+Query: 'Where is the database connection created?'
+  Answer: The database connection is created in the `Connect.java` file within the `airline` package....
+  Confidence: 0.58
+  Mode: grounded
+  Evidence count: 4
+  Files: {'[Repository Meta]', 'airline/src/airline/Connect.java', 'airline/src/airline/JourneyDetails.java', 'airline/src/airline/FlightInfo.java'}
+  Claims count: 3
+    Claim 1: The repository uses PostgreSQL. (Verified: False)
+    Claim 2: The database connection is created in the `Connect.java` file within the `airline` package. (Verified: True)
+    Claim 3: The database connection uses JDBC with MySQL. (Verified: True)
+Query: 'Where is login implemented?'
+  Answer: Login is implemented in the `airline/src/airline/Login.java` file. Specifically, the code handles us...
+  Confidence: 0.84
+  Mode: grounded
+  Evidence count: 2
+  Files: {'airline/src/airline/Login.java'}
+  Claims count: 3
+    Claim 1: Login is implemented in the `airline/src/airline/Login.java` file. (Verified: True)
+    Claim 2: The `Login` class handles username and password input fields. (Verified: True)
+    Claim 3: The `Login` class executes a SQL query to authenticate users. (Verified: True)
+Query: 'Where are flights booked?'
+  Answer: Insufficient evidence to determine where flights are booked....
+  Confidence: 0.05
+  Mode: not_found
+  Evidence count: 4
+  Files: {'airline/src/airline/BookFlight.java', 'airline/src/airline/BoardingPass.java', 'airline/src/airline/FlightInfo.java'}
+  Claims count: 0
+Query: 'What GUI framework does this project use?'
+  Answer: Insufficient evidence to determine the GUI framework used in this project....
+  Confidence: 0.3
+  Mode: not_found
+  Evidence count: 1
+  Files: {'[Repository Meta]'}
+  Claims count: 0
+Query: 'How does this project connect to MySQL?'
+  Answer: The project connects to MySQL using the JDBC driver `com.mysql.cj.jdbc.Driver`. The connection strin...
+  Confidence: 0.87
+  Mode: grounded
+  Evidence count: 3
+  Files: {'[Repository Meta]', 'airline/src/airline/Connect.java', 'airline/src/airline/FlightInfo.java'}
+  Claims count: 5
+    Claim 1: The repository uses MySQL. (Verified: True)
+    Claim 2: The connection string is jdbc:mysql:///airline. (Verified: True)
+    Claim 3: The username for the MySQL connection is root. (Verified: True)
+    Claim 4: The password for the MySQL connection is password. (Verified: True)
+    Claim 5: The project uses the `select * from flight` query. (Verified: True)
+Query: 'What happens when a user books a flight?'
+  Answer: The code shows a button labeled "Book Flight" within the `BookFlight` class. Clicking this button tr...
+  Confidence: 0.76
+  Mode: grounded
+  Evidence count: 4
+  Files: {'airline/src/airline/BookFlight.java', 'airline/src/airline/Home.java', 'airline/src/airline/BoardingPass.java'}
+  Claims count: 1
+    Claim 1: There is a "Book Flight" button within the BookFlight class. (Verified: True)
+
+--- GROUP E & F: API ANALYSIS & FOLLOW-UPS ---
+
+USER: How many HTTP APIs are in this project?
+ASSISTANT (Mode: grounded): There are no HTTP APIs in this project.
+Evidence count: 2
+
+USER: Can you manually verify that?
+ASSISTANT (Mode: grounded): The evidence indicates that `Cancel` is called by both `Home.java` and an unknown caller. However, it does not explicitly state the type of database or framework being used.
+Evidence count: 4
+
+USER: Show me the evidence.
+ASSISTANT (Mode: not_found): Not found in repository context.
+Evidence count: 0
+
+USER: Which files did you inspect?
+ASSISTANT (Mode: grounded): The source code inspection included the file /bin/
+Evidence count: 1
+
+USER: Are you certain?
+ASSISTANT (Mode: not_found): Not found in repository context.
+Evidence count: 0
+
+--- GROUP G: GRAPH DIRECTIONALITY ---
+Found 20 related edges.
+[import] airline/src/airline/BookFlight.java (None) -> None (com.toedter.calendar.JDateChooser)
+[call] airline/src/airline/BookFlight.java (None) -> None (Choice)
+[call] airline/src/airline/BookFlight.java (None) -> None (JDateChooser)
+[call] airline/src/airline/BookFlight.java (None) -> None (BookFlight)
+[call] airline/src/airline/BookFlight.java (ClassLoader) -> None (getSystemResource)
+[event_trigger] airline/src/airline/BookFlight.java (None) -> None (addActionListener)
+[event_handler] airline/src/airline/BookFlight.java (None) -> None (actionPerformed)
+[call] airline/src/airline/Login.java (None) -> None (Login)
+[event_trigger] airline/src/airline/Login.java (None) -> None (addActionListener)
+[event_handler] airline/src/airline/Login.java (None) -> None (actionPerformed)
+[call] airline/src/airline/BookFlight.java (None) -> airline/src/airline/Connect.java (Connect)
+[call] airline/src/airline/Login.java (None) -> airline/src/airline/Home.java (Home)
+[call] airline/src/airline/Login.java (None) -> airline/src/airline/Connect.java (Connect)
+[gui_navigation] airline/src/airline/Login.java (Login.java) -> airline/src/airline/Connect.java (Connect)
+[gui_navigation] airline/src/airline/Login.java (Login.java) -> airline/src/airline/Home.java (Home)
+[gui_db_access] airline/src/airline/Connect.java (Connect.java) -> MySql (MySql)
+[gui_navigation] airline/src/airline/BookFlight.java (BookFlight.java) -> airline/src/airline/Connect.java (Connect)
+[uses_symbol] airline/src/airline/BookFlight.java (None) -> airline/src/airline/Connect.java (Connect)
+[uses_symbol] airline/src/airline/Login.java (None) -> airline/src/airline/Home.java (Home)
+[uses_symbol] airline/src/airline/Login.java (None) -> airline/src/airline/Connect.java (Connect)
+
+--- GROUP J: ERROR RECOVERY ---
+Empty query -> Status: 422
+Repeated -> Mode: grounded
+Gibberish -> Mode: not_found

@@ -1,0 +1,295 @@
+page.tsx:58 -> keys: ['repo.id']
+page.tsx:70 -> keys: ['repo.id']
+page.tsx:49 -> keys: ['item.file_id']
+page.tsx:40 -> keys: ['i']
+AskRepoForm.tsx:102 -> keys: ['section.key', 'section.key']
+AskRepoForm.tsx:145 -> keys: ['i']
+AskRepoForm.tsx:193 -> keys: ['i']
+AskRepoForm.tsx:288 -> keys: ['c.chunk_id || i']
+AskRepoForm.tsx:382 -> NO KEY FOUND
+AskRepoForm.tsx:472 -> keys: ['i']
+ImpactForm.tsx:95 -> NO KEY FOUND
+ImpactForm.tsx:284 -> keys: ['i']
+ImpactForm.tsx:374 -> keys: ['ct', 's']
+ImpactForm.tsx:384 -> keys: ['s']
+ImpactForm.tsx:421 -> keys: ['i']
+ImpactForm.tsx:437 -> keys: ['f']
+ImpactForm.tsx:451 -> NO KEY FOUND
+ImpactForm.tsx:529 -> keys: ['i']
+ImpactForm.tsx:545 -> keys: ['j']
+ImpactForm.tsx:566 -> keys: ['i']
+ImpactForm.tsx:572 -> keys: ['i']
+ImpactForm.tsx:610 -> keys: ['i']
+ImpactForm.tsx:634 -> keys: ['i']
+RefreshJobsList.tsx:74 -> keys: ['job.id']
+RefreshJobDetail.tsx:125 -> keys: ['`${file']
+RepoSubnav.tsx:63 -> keys: ['item.href']
+RepoSubnav.tsx:106 -> keys: ['item.href']
+CodeSnippet.tsx:19 -> keys: ['i']
+EmptyState.tsx:75 -> keys: ['i']
+SystemSignals.tsx:145 -> keys: ['i', 'i']
+AgentsClient.tsx:98 -> keys: ['i']
+AgentsClient.tsx:197 -> keys: ['s.label']
+AgentsClient.tsx:212 -> keys: ['mod.path']
+AgentsClient.tsx:230 -> keys: ['layer.name']
+AgentsClient.tsx:258 -> keys: ['mod.path', 's']
+AgentsClient.tsx:272 -> keys: ['s']
+AgentsClient.tsx:326 -> keys: ['ep.path']
+AgentsClient.tsx:346 -> keys: ['wf.id']
+AgentsClient.tsx:362 -> keys: ['i']
+AgentsClient.tsx:378 -> keys: ['s']
+AgentsClient.tsx:432 -> keys: ['r.path']
+AgentsClient.tsx:450 -> keys: ['risk.file_id']
+AgentsClient.tsx:469 -> keys: ['s', 'ri']
+AgentsClient.tsx:477 -> keys: ['ri']
+AgentsClient.tsx:541 -> keys: ['uf.path']
+AgentsClient.tsx:563 -> keys: ['s']
+AgentsClient.tsx:577 -> keys: ['i']
+AgentsClient.tsx:639 -> keys: ['i']
+AgentsClient.tsx:662 -> keys: ['i']
+AgentsClient.tsx:677 -> keys: ['i']
+AgentsClient.tsx:848 -> keys: ['name']
+AgentsClient.tsx:931 -> keys: ['i']
+AskRepoChat.tsx:106 -> NO KEY FOUND
+AskRepoChat.tsx:189 -> keys: ['i']
+AskRepoChat.tsx:211 -> keys: ['t']
+AskRepoChat.tsx:367 -> keys: ['i']
+AskRepoChat.tsx:383 -> keys: ['i']
+OverviewContent.tsx:112 -> keys: ['lang.name']
+OverviewContent.tsx:250 -> NO KEY FOUND
+FileFilters.tsx:129 -> NO KEY FOUND
+FileFilters.tsx:134 -> NO KEY FOUND
+FileFilters.tsx:256 -> keys: ['value']
+FileFilters.tsx:310 -> keys: ['file.id']
+FileFilters.tsx:362 -> keys: ['i']
+AgentsPoller.tsx:51 -> NO KEY FOUND
+AgentsPoller.tsx:59 -> NO KEY FOUND
+AgentsCommandCenter.tsx:78 -> NO KEY FOUND
+AgentsCommandCenter.tsx:145 -> NO KEY FOUND
+AgentsCommandCenter.tsx:166 -> NO KEY FOUND
+AgentsCommandCenter.tsx:220 -> NO KEY FOUND
+AgentsCommandCenter.tsx:299 -> NO KEY FOUND
+AgentsCommandCenter.tsx:303 -> NO KEY FOUND
+AgentsCommandCenter.tsx:384 -> keys: ['i']
+AgentsCommandCenter.tsx:537 -> NO KEY FOUND
+AgentsCommandCenter.tsx:676 -> NO KEY FOUND
+AgentsCommandCenter.tsx:820 -> keys: ['tab.key']
+AgentsCommandCenter.tsx:857 -> keys: ['card.key']
+AgentsCommandCenter.tsx:881 -> keys: ['i']
+AgentsCommandCenter.tsx:934 -> keys: ['i']
+AgentsCommandCenter.tsx:978 -> keys: ['i']
+AgentsCommandCenter.tsx:992 -> keys: ['i']
+AgentsCommandCenter.tsx:1025 -> keys: ['si']
+AgentsCommandCenter.tsx:1042 -> keys: ['ci']
+AgentsCommandCenter.tsx:1135 -> keys: ['i']
+AgentsCommandCenter.tsx:1161 -> keys: ['key']
+FlowCanvas.tsx:118 -> NO KEY FOUND
+FlowCanvas.tsx:119 -> NO KEY FOUND
+FlowCanvas.tsx:216 -> NO KEY FOUND
+FlowCanvas.tsx:260 -> keys: ['m']
+FlowCanvas.tsx:315 -> keys: ['ep.path']
+FlowCanvas.tsx:428 -> keys: ['p.id']
+FlowCanvas.tsx:503 -> NO KEY FOUND
+FlowCanvas.tsx:581 -> keys: ['node.id']
+FlowCanvas.tsx:646 -> keys: ['type']
+FlowCanvas.tsx:825 -> NO KEY FOUND
+FlowCanvas.tsx:831 -> NO KEY FOUND
+FlowCanvas.tsx:837 -> NO KEY FOUND
+ContextAssistant.tsx:220 -> keys: ['i']
+ContextAssistant.tsx:245 -> keys: ['i']
+ContextAssistant.tsx:259 -> keys: ['i']
+ContextAssistant.tsx:273 -> NO KEY FOUND
+AgentsLayout.tsx:26 -> NO KEY FOUND
+AgentsLayout.tsx:38 -> NO KEY FOUND
+AgentsLayout.tsx:40 -> NO KEY FOUND
+AgentsLayout.tsx:47 -> NO KEY FOUND
+AgentsLayout.tsx:58 -> NO KEY FOUND
+AgentsLayout.tsx:119 -> keys: ['item.label']
+AgentsLayout.tsx:165 -> keys: ['i']
+AgentsLayout.tsx:201 -> keys: ['`coup-${i']
+AgentsLayout.tsx:220 -> keys: ['i']
+AgentsLayout.tsx:259 -> keys: ['i']
+AgentsLayout.tsx:297 -> keys: ['i']
+AgentsLayout.tsx:332 -> keys: ['`doc-gap-${i']
+AgentsLayout.tsx:354 -> keys: ['`refactor-${i']
+AgentsLayout.tsx:383 -> keys: ['`onboard-${i']
+RepoSummaryGrid.tsx:95 -> NO KEY FOUND
+MarkdownView.tsx:10 -> keys: ['idx', 'idx']
+ConfidenceBreakdownPanel.tsx:95 -> keys: ['key']
+ConfidenceBreakdownPanel.tsx:112 -> keys: ['i']
+ConfidenceBreakdownPanel.tsx:128 -> keys: ['i']
+ConfidenceBreakdownPanel.tsx:212 -> keys: ['t']
+ConfidenceBreakdownPanel.tsx:250 -> keys: ['i']
+ConfidenceBreakdownPanel.tsx:264 -> keys: ['i']
+RepoIntelligenceCard.tsx:38 -> NO KEY FOUND
+RepoIntelligenceCard.tsx:42 -> NO KEY FOUND
+RepoIntelligenceCard.tsx:103 -> keys: ['i']
+RepoIntelligenceCard.tsx:123 -> keys: ['`dm-${i']
+RepoIntelligenceCard.tsx:143 -> keys: ['`cd-${i', '`gm-${i']
+RepoIntelligenceCard.tsx:151 -> keys: ['`gm-${i']
+PipelineTimeline.tsx:99 -> keys: ['stage.id']
+RepoRecoveryPanel.tsx:196 -> keys: ['i']
+StackDetectionSection.tsx:45 -> NO KEY FOUND
+StackDetectionSection.tsx:74 -> keys: ['tech.name']
+StackDetectionSection.tsx:90 -> keys: ['i']
+StackDetectionSection.tsx:172 -> keys: ['category']
+KnowledgeGraphCanvas.tsx:84 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:96 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:235 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:239 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:241 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:245 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:247 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:257 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:288 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:320 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:362 -> keys: ['v']
+KnowledgeGraphCanvas.tsx:474 -> keys: ['gt']
+KnowledgeGraphCanvas.tsx:500 -> keys: ['f']
+KnowledgeGraphCanvas.tsx:629 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:681 -> keys: ['`node-${node.id']
+KnowledgeGraphCanvas.tsx:762 -> keys: ['color']
+KnowledgeGraphCanvas.tsx:815 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:837 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:838 -> NO KEY FOUND
+KnowledgeGraphCanvas.tsx:954 -> keys: ['groupLabel', 'i']
+KnowledgeGraphCanvas.tsx:958 -> keys: ['i']
+RepoGraphCanvas.tsx:87 -> NO KEY FOUND
+RepoGraphCanvas.tsx:106 -> NO KEY FOUND
+RepoGraphCanvas.tsx:250 -> NO KEY FOUND
+RepoGraphCanvas.tsx:254 -> NO KEY FOUND
+RepoGraphCanvas.tsx:255 -> NO KEY FOUND
+RepoGraphCanvas.tsx:287 -> NO KEY FOUND
+RepoGraphCanvas.tsx:293 -> NO KEY FOUND
+RepoGraphCanvas.tsx:335 -> NO KEY FOUND
+RepoGraphCanvas.tsx:336 -> NO KEY FOUND
+RepoGraphCanvas.tsx:462 -> keys: ['type']
+RepoGraphCanvas.tsx:542 -> keys: ['type']
+RepoGraphCanvas.tsx:559 -> NO KEY FOUND
+RepoGraphCanvas.tsx:600 -> keys: ['`node-${node.id']
+RepoGraphCanvas.tsx:686 -> keys: ['kind', 'type']
+RepoGraphCanvas.tsx:695 -> keys: ['type']
+RepoGraphCanvas.tsx:756 -> NO KEY FOUND
+RepoGraphCanvas.tsx:759 -> NO KEY FOUND
+RepoGraphCanvas.tsx:760 -> NO KEY FOUND
+RepoGraphCanvas.tsx:830 -> keys: ['i']
+RepoGraphCanvas.tsx:881 -> NO KEY FOUND
+RepoGraphCanvas.tsx:974 -> keys: ['type']
+FileList.tsx:26 -> keys: ['file.id']
+RepoStatusPanel.tsx:12 -> NO KEY FOUND
+PredictivePanel.tsx:65 -> keys: ['action.action']
+PredictivePanel.tsx:134 -> keys: ['preset.label']
+PredictivePanel.tsx:198 -> keys: ['i']
+PredictivePanel.tsx:240 -> keys: ['s.label', 'i']
+PredictivePanel.tsx:252 -> keys: ['i']
+PredictivePanel.tsx:332 -> keys: ['t.key']
+GuidedDemoClient.tsx:113 -> keys: ['l', 'f']
+GuidedDemoClient.tsx:116 -> keys: ['f']
+GuidedDemoClient.tsx:140 -> keys: ['item.href']
+GuidedDemoClient.tsx:182 -> NO KEY FOUND
+GuidedDemoClient.tsx:223 -> NO KEY FOUND
+GuidedDemoClient.tsx:260 -> keys: ['i']
+GuidedDemoClient.tsx:282 -> keys: ['i']
+GuidedDemoClient.tsx:308 -> keys: ['i']
+GuidedDemoClient.tsx:349 -> keys: ['i']
+GuidedDemoClient.tsx:386 -> keys: ['mod.directory']
+GuidedDemoClient.tsx:405 -> keys: ['p']
+GuidedDemoClient.tsx:433 -> keys: ['i']
+GuidedDemoClient.tsx:453 -> keys: ['si']
+GuidedDemoClient.tsx:469 -> keys: ['p']
+GuidedDemoClient.tsx:503 -> keys: ['i']
+GuidedDemoClient.tsx:566 -> keys: ['i']
+GuidedDemoClient.tsx:700 -> keys: ['`d-${i', 'i']
+GuidedDemoClient.tsx:708 -> keys: ['i']
+GuidedDemoClient.tsx:745 -> keys: ['i', 'i']
+GuidedDemoClient.tsx:753 -> keys: ['i']
+GuidedDemoClient.tsx:788 -> keys: ['f']
+GuidedDemoClient.tsx:870 -> keys: ['i']
+CodeBlockViewer.tsx:84 -> keys: ['i']
+CodeBlockViewer.tsx:109 -> keys: ['index']
+AgentsCommandCenterV2.tsx:111 -> keys: ['sev']
+AgentsCommandCenterV2.tsx:201 -> keys: ['i']
+AgentsCommandCenterV2.tsx:226 -> keys: ['tag']
+AgentsCommandCenterV2.tsx:307 -> keys: ['f.id']
+AgentsCommandCenterV2.tsx:333 -> keys: ['l.name', 'fw.name']
+AgentsCommandCenterV2.tsx:345 -> keys: ['fw.name']
+AgentsCommandCenterV2.tsx:359 -> keys: ['db.name', 'i']
+AgentsCommandCenterV2.tsx:371 -> keys: ['i']
+AgentsCommandCenterV2.tsx:407 -> keys: ['i']
+AgentsCommandCenterV2.tsx:440 -> keys: ['wf.id', 'i']
+AgentsCommandCenterV2.tsx:453 -> keys: ['i']
+AgentsCommandCenterV2.tsx:492 -> keys: ['label']
+AgentsCommandCenterV2.tsx:543 -> keys: ['item.label']
+AgentsCommandCenterV2.tsx:769 -> keys: ['key']
+ImpactLayout.tsx:183 -> keys: ['f.path']
+ImpactLayout.tsx:306 -> NO KEY FOUND
+ImpactLayout.tsx:448 -> keys: ['i']
+ImpactLayout.tsx:471 -> keys: ['i']
+SearchForm.tsx:228 -> NO KEY FOUND
+GraphClient.tsx:126 -> NO KEY FOUND
+GraphClient.tsx:127 -> NO KEY FOUND
+GraphClient.tsx:561 -> NO KEY FOUND
+GraphClient.tsx:566 -> NO KEY FOUND
+GraphClient.tsx:581 -> NO KEY FOUND
+GraphClient.tsx:647 -> NO KEY FOUND
+GraphClient.tsx:665 -> NO KEY FOUND
+GraphClient.tsx:678 -> NO KEY FOUND
+GraphClient.tsx:812 -> keys: ['mode']
+GraphClient.tsx:929 -> keys: ['edgeKey(edge, edgeIdx)']
+GraphClient.tsx:949 -> keys: ['`node-${node.id']
+DataFileViewer.tsx:24 -> NO KEY FOUND
+DataFileViewer.tsx:87 -> keys: ['idx', 'rIdx', 'cIdx']
+DataFileViewer.tsx:95 -> keys: ['rIdx', 'cIdx']
+DataFileViewer.tsx:100 -> keys: ['cIdx']
+LanguageDistributionChart.tsx:51 -> keys: ['i']
+LanguageDistributionChart.tsx:332 -> keys: ['i']
+LanguageDistributionChart.tsx:391 -> keys: ['lang.name']
+LanguageDistributionChart.tsx:471 -> keys: ['lang.name']
+ContributionHistoryChart.tsx:118 -> keys: ['i']
+ContributionHistoryChart.tsx:137 -> NO KEY FOUND
+ContributionHistoryChart.tsx:155 -> keys: ['bucket.label']
+BlueprintClient.tsx:94 -> keys: ['i']
+BlueprintClient.tsx:116 -> keys: ['p', 'i']
+BlueprintClient.tsx:123 -> keys: ['i']
+BlueprintClient.tsx:148 -> keys: ['key', 't.name']
+BlueprintClient.tsx:155 -> keys: ['t.name']
+BlueprintClient.tsx:179 -> keys: ['i', 'ri']
+BlueprintClient.tsx:185 -> keys: ['ri', 'r', 's']
+BlueprintClient.tsx:193 -> keys: ['r', 's', 't']
+BlueprintClient.tsx:196 -> keys: ['s', 't']
+BlueprintClient.tsx:199 -> keys: ['t']
+BlueprintClient.tsx:220 -> keys: ['i', 'm']
+BlueprintClient.tsx:231 -> keys: ['m']
+BlueprintClient.tsx:250 -> keys: ['i', 'a']
+BlueprintClient.tsx:261 -> keys: ['a', 'si']
+BlueprintClient.tsx:267 -> keys: ['si']
+BlueprintClient.tsx:281 -> keys: ['fi']
+BlueprintClient.tsx:305 -> keys: ['i', 't']
+BlueprintClient.tsx:317 -> keys: ['t']
+BlueprintClient.tsx:339 -> keys: ['i', 'ci', 'ri']
+BlueprintClient.tsx:345 -> keys: ['ci', 'ri']
+BlueprintClient.tsx:352 -> keys: ['ri']
+BlueprintClient.tsx:373 -> keys: ['i']
+BlueprintClient.tsx:396 -> keys: ['m', 'label']
+BlueprintClient.tsx:406 -> keys: ['label', 'fi']
+BlueprintClient.tsx:415 -> keys: ['fi']
+BlueprintClient.tsx:451 -> keys: ['key']
+BlueprintClient.tsx:482 -> keys: ['i']
+BlueprintClient.tsx:499 -> keys: ['i', 'f']
+BlueprintClient.tsx:507 -> keys: ['f']
+BlueprintClient.tsx:525 -> keys: ['i']
+BlueprintClient.tsx:544 -> keys: ['i']
+BlueprintClient.tsx:574 -> keys: ['key']
+BlueprintClient.tsx:639 -> NO KEY FOUND
+BlueprintClient.tsx:641 -> NO KEY FOUND
+BlueprintClient.tsx:644 -> NO KEY FOUND
+BlueprintClient.tsx:646 -> NO KEY FOUND
+BlueprintClient.tsx:648 -> NO KEY FOUND
+BlueprintClient.tsx:666 -> keys: ['i']
+api.ts:437 -> NO KEY FOUND
+normalizers.ts:61 -> NO KEY FOUND
+normalizers.ts:71 -> NO KEY FOUND
+normalizers.ts:106 -> NO KEY FOUND
+normalizers.ts:164 -> NO KEY FOUND
+normalizers.ts:184 -> NO KEY FOUND
+normalizers.ts:191 -> NO KEY FOUND

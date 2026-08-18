@@ -297,23 +297,15 @@ def get_repos(db: Session = Depends(get_db)):
     repository_service = RepositoryService(db)
     repos = repository_service.list_repositories()
 
-    # Batch-load live file counts for all repos in a single query
-    from sqlalchemy import func as _func
     repo_ids = [r.id for r in repos]
-    file_counts: dict[str, int] = {}
-    if repo_ids:
-        rows = db.execute(
-            select(File.repository_id, _func.count(File.id).label("cnt"))
-            .where(File.repository_id.in_(repo_ids))
-            .group_by(File.repository_id)
-        ).all()
-        file_counts = {r[0]: r[1] for r in rows}
+    manifests = repository_service.get_manifests(repo_ids)
 
     items = []
     for repo in repos:
         full_name = getattr(repo, "full_name", "") or ""
         owner = full_name.split("/")[0] if "/" in full_name else "unknown"
-        live_total = file_counts.get(repo.id, 0)
+        manifest = manifests.get(repo.id, {})
+        live_total = manifest.get("live_total", 0)
         # Suppress stale failure metadata for repos that are currently ready.
         # failure_type/last_error are audit fields from a prior failed attempt;
         # exposing them on a ready repo causes the frontend to render a recovery
@@ -345,7 +337,7 @@ def get_repos(db: Session = Depends(get_db)):
 
 
 @router.get("/{repo_id}", response_model=RepoResponse)
-async def get_repo(repo_id: str, db: Session = Depends(get_db)):
+def get_repo(repo_id: str, db: Session = Depends(get_db)):
     import time
     start_time = time.time()
     
@@ -357,30 +349,13 @@ async def get_repo(repo_id: str, db: Session = Depends(get_db)):
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
 
-    # ── Authoritative total_files: live DB count ──────────────────────────────
-    # repo.total_files may be stale (0) if a previous commit failed.
-    # Always compute from the files table and self-heal if discrepant.
-    cached_total = getattr(repo, "total_files", 0) or 0
-    from sqlalchemy import func as _func
-    t1 = time.time()
-    live_total = db.scalar(
-        select(_func.count(File.id)).where(File.repository_id == repo_id)
-    ) or 0
-    stats_ms = (time.time() - t1) * 1000
-
-    if live_total != cached_total:
-        # Silently update the cached value so future reads are accurate
-        try:
-            repo.total_files = live_total
-            db.commit()
-        except Exception:
-            db.rollback()
-
-    total_files = live_total
+    # ── Authoritative total_files: live DB count from Manifest ───────────────────
+    manifest = repository_service.get_manifest(repo_id)
+    total_files = manifest.get("live_total", getattr(repo, "total_files", 0) or 0)
 
     logger.info(
-        "[get_repo] repo_id=%s status=%s total_files=%d (cached=%d live=%d)",
-        repo_id, repo.status, total_files, cached_total, live_total,
+        "[get_repo] repo_id=%s status=%s total_files=%d",
+        repo_id, repo.status, total_files,
     )
 
     # ── Self-heal: clear stale failure metadata for ready repos ──────────────
@@ -401,7 +376,7 @@ async def get_repo(repo_id: str, db: Session = Depends(get_db)):
     # minutes AND already has files in the DB (pipeline completed but never
     # finalized status). Promote to "ready" so the frontend stops showing SCANNING.
     _NON_TERMINAL_STUCK = {"indexing", "scanning", "parsing", "cloning", "running", "retrying"}
-    if repo.status in _NON_TERMINAL_STUCK and live_total > 0:
+    if repo.status in _NON_TERMINAL_STUCK and total_files > 0:
         from datetime import datetime, timezone
         _updated = getattr(repo, "updated_at", None)
         _age_minutes = (
@@ -416,7 +391,7 @@ async def get_repo(repo_id: str, db: Session = Depends(get_db)):
                 is_ready = True
                 logger.info(
                     "[zombie-heal] repo=%s promoted %s→ready (files=%d, age=%.0fm)",
-                    repo_id, _old_status, live_total, _age_minutes,
+                    repo_id, _old_status, total_files, _age_minutes,
                 )
             except Exception:
                 db.rollback()
@@ -429,7 +404,7 @@ async def get_repo(repo_id: str, db: Session = Depends(get_db)):
     intelligence_ms = (time.time() - t2) * 1000
 
     total_ms = (time.time() - start_time) * 1000
-    logger.info("GET /repos/%s database_lookup_ms=%.2f stats_ms=%.2f intelligence_ms=%.2f total_ms=%.2f", repo_id, database_lookup_ms, stats_ms, intelligence_ms, total_ms)
+    logger.info("GET /repos/%s database_lookup_ms=%.2f intelligence_ms=%.2f total_ms=%.2f", repo_id, database_lookup_ms, intelligence_ms, total_ms)
 
     return RepoResponse(
         id=repo.id,
@@ -472,7 +447,10 @@ def reindex_repo(repo_id: str, background_tasks: BackgroundTasks, db: Session = 
         )
         repo.status = "pending"
         db.commit()
-        background_tasks.add_task(_dispatch_repo_indexing, repo_id, job.id)
+        from app.workers.tasks_ingest import index_repository
+        from app.workers.celery_app import dispatch_task
+        task = dispatch_task(index_repository, repo_id, job.id)
+        job_service.update_task_id(job.id, task.id)
         return {
             "job_id": job.id,
             "repo_id": repo_id,

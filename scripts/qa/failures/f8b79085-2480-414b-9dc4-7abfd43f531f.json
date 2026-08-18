@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "What database does this repository use if there is no database?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What database does this repository use if there is no database?",
+    "answer": "This repository implements a REST/GraphQL API service using FastAPI, a high-performance Python framework designed for rapid development. The core logic is handled through WSGI middleware, as evidenced by the `wsgi.py` file and its integration with Starlette. The application utilizes configuration settings defined in files like `main.py`, which provides information about the app itself such as name, email, and items per user.\n\nFiles Involved:\n*   `fastapi/middleware/wsgi.py`: Contains WSGI middleware for handling requests.\n*   `docs_src/settings/app01_py310/main.py`: Defines FastAPI application instance with configuration settings.\n*   `docs_src/app_testing/app_b_py310/main.py`: Demonstrates basic FastAPI functionality, including handling requests and potential errors.\n*   `pyproject.toml`: Specifies the project's build system and dependencies.\n\nThere is no explicit database mentioned in the provided context.",
+    "citations": [
+      {
+        "file_id": "c38a7aa2-c558-4aa2-b35d-2d7d8c7db89d",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "2323869f-dcf1-4e28-bfb6-691fc4f393d0",
+        "file_path": "fastapi/middleware/wsgi.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "fastapi/middleware/wsgi.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "64d3634f-ea32-4a2e-941f-ebbcf9ac1fd6",
+        "file_path": "docs_src/settings/app01_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/settings/app01_py310/main.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "341930cb-0871-4548-a3bc-75cc194fb44d",
+        "file_path": "docs_src/app_testing/app_b_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/app_testing/app_b_py310/main.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "46568fcd-93eb-47aa-b169-827cccbc2eb9",
+        "file_path": "pyproject.toml",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "pyproject.toml:None",
+        "match_type": "config_manifest"
+      }
+    ],
+    "mode": "gemini_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "repo_summary",
+      "overlap_ratio": 0.211
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "f8b79085-2480-414b-9dc4-7abfd43f531f",
+    "timestamp": "2026-08-12T12:36:35.293391",
+    "repo": "tiangolo/fastapi",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What database does this repository use if there is no database?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got gemini_synthesized",
+    "actual_answer": "This repository implements a REST/GraphQL API service using FastAPI, a high-performance Python framework designed for rapid development. The core logic is handled through WSGI middleware, as evidenced by the `wsgi.py` file and its integration with Starlette. The application utilizes configuration settings defined in files like `main.py`, which provides information about the app itself such as name, email, and items per user.\n\nFiles Involved:\n*   `fastapi/middleware/wsgi.py`: Contains WSGI middleware for handling requests.\n*   `docs_src/settings/app01_py310/main.py`: Defines FastAPI application instance with configuration settings.\n*   `docs_src/app_testing/app_b_py310/main.py`: Demonstrates basic FastAPI functionality, including handling requests and potential errors.\n*   `pyproject.toml`: Specifies the project's build system and dependencies.\n\nThere is no explicit database mentioned in the provided context.",
+    "intent": "repo_summary",
+    "retrieval_path": "gemini_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "c38a7aa2-c558-4aa2-b35d-2d7d8c7db89d",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "2323869f-dcf1-4e28-bfb6-691fc4f393d0",
+        "file_path": "fastapi/middleware/wsgi.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "fastapi/middleware/wsgi.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "64d3634f-ea32-4a2e-941f-ebbcf9ac1fd6",
+        "file_path": "docs_src/settings/app01_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/settings/app01_py310/main.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "341930cb-0871-4548-a3bc-75cc194fb44d",
+        "file_path": "docs_src/app_testing/app_b_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/app_testing/app_b_py310/main.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "46568fcd-93eb-47aa-b169-827cccbc2eb9",
+        "file_path": "pyproject.toml",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "pyproject.toml:None",
+        "match_type": "config_manifest"
+      }
+    ],
+    "latency_ms": 32602.41,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

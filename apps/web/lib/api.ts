@@ -266,14 +266,7 @@ export async function askRepo(
   repoId: string,
   payload: { question: string; top_k?: number }
 ): Promise<AskRepoResponse> {
-  const fallback: AskRepoResponse = normalizeAskRepoResponse({
-    question: payload.question,
-    answer: "The intelligence system is temporarily unavailable.",
-    citations: [],
-    mode: "general",
-  });
-
-  const timeoutMs = 30000;
+  const timeoutMs = 120000; // 120s — local LLM inference (especially Gemma 12B) can be slow
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -290,13 +283,66 @@ export async function askRepo(
       }),
       signal: controller.signal,
     });
-    
+
+    if (!res.ok) {
+      // Surface structured HTTP errors instead of swallowing them
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errBody = await res.json();
+        detail = errBody?.detail ?? detail;
+      } catch {}
+
+      let userMessage: string;
+      if (res.status === 401 || res.status === 403) {
+        userMessage = "Authentication error: the LLM API key is invalid or unauthorized. Please check the NVIDIA_API_KEY in .env.";
+      } else if (res.status === 429) {
+        userMessage = "Rate limit reached: the LLM provider quota is exhausted. Please wait and retry.";
+      } else if (res.status === 404) {
+        userMessage = "Repository or model not found. Verify the repository is indexed and the LLM model name is correct.";
+      } else if (res.status >= 500) {
+        userMessage = `LLM provider server error (${res.status}). The provider may be experiencing downtime.`;
+      } else {
+        userMessage = `Request failed (${detail}). Please retry.`;
+      }
+
+      return normalizeAskRepoResponse({
+        question: payload.question,
+        answer: userMessage,
+        citations: [],
+        mode: "error",
+        confidence: 0,
+        notes: [detail],
+      });
+    }
+
     // For AI queries, we allow more time for JSON parsing as the response can be large
-    return normalizeAskRepoResponse(await handleResponse(res, fallback, 20000));
-  } catch (err) {
-    const isAbort = (err as any).name === 'AbortError' || (err as any).message?.includes('timeout');
-    console.error(`[API] askRepo ${isAbort ? 'timeout' : 'error'} for repo ${repoId}:`, (err as any).message);
-    return fallback;
+    return normalizeAskRepoResponse(await handleResponse(res, normalizeAskRepoResponse({
+      question: payload.question,
+      answer: "The answer could not be parsed. Please retry.",
+      citations: [],
+      mode: "error",
+    }), 30000));
+  } catch (err: any) {
+    const isAbort = err?.name === "AbortError" || err?.message?.includes("timeout") || err?.message?.includes("abort");
+    const isNetwork = err?.message?.includes("fetch") || err?.message?.includes("network") || err?.message?.includes("Failed to fetch");
+
+    let userMessage: string;
+    if (isAbort) {
+      userMessage = "The request timed out (120s). The LLM provider may be busy or unreachable. Please retry.";
+    } else if (isNetwork) {
+      userMessage = "Network error: could not reach the backend. Please check your connection and ensure the API server is running.";
+    } else {
+      userMessage = "An unexpected error occurred while processing your question. Please retry.";
+    }
+
+    console.error(`[API] askRepo ${isAbort ? "timeout" : "error"} for repo ${repoId}:`, err?.message);
+    return normalizeAskRepoResponse({
+      question: payload.question,
+      answer: userMessage,
+      citations: [],
+      mode: "error",
+      notes: [err?.message ?? "unknown error"],
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -1070,7 +1116,7 @@ export async function getBlueprint(repoId: string): Promise<BlueprintResult | nu
 
 export async function generateBlueprint(repoId: string): Promise<BlueprintResult> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 90000); // 90s for generation
+  const timer = setTimeout(() => controller.abort(), 600000); // 600s for generation
   try {
     const url = `${API_BASE_URL}/repos/${repoId}/blueprint/generate`;
     const res = await fetch(url, {

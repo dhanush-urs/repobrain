@@ -13,4 +13,6 @@ httpx==0.28.1
 orjson==3.10.15
 GitPython==3.1.44
 google-genai>=0.3.0
+openai>=1.0
 pytest==8.3.3
+sentence-transformers==3.4.1

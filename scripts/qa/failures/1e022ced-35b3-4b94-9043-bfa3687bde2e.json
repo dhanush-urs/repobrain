@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "Where is /fake-super-secret-api?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "Where is /fake-super-secret-api?",
+    "answer": "The API is located at /fake-super-secret-token.\nFiles Involved\ndocs_src/bigger_applications/app_an_py310/dependencies.py (line 7)\nHow It Works\nThe `get_token_header` function checks if the header value `x_token` is equal to \"fake-super-secret-token\".",
+    "citations": [
+      {
+        "file_id": "9eb1d59d-e1d9-421a-a538-dfa34135584a",
+        "file_path": "docs_src/bigger_applications/app_an_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/bigger_applications/app_an_py310/main.py:None",
+        "match_type": "flow_node"
+      },
+      {
+        "file_id": "f3390676-881b-4cc1-b627-b55228c6763f",
+        "file_path": "docs_src/bigger_applications/app_an_py310/dependencies.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/bigger_applications/app_an_py310/dependencies.py:None",
+        "match_type": "flow_node"
+      },
+      {
+        "file_id": "ce35e566-a739-4067-ab5d-eb60311588ce",
+        "file_path": "docs_src/bigger_applications/app_an_py310/internal/admin.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/bigger_applications/app_an_py310/internal/admin.py:None",
+        "match_type": "flow_node"
+      },
+      {
+        "file_id": "93d03225-c0cf-4f21-8612-7bdd6d188bcf",
+        "file_path": "fastapi/__init__.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "fastapi/__init__.py:None",
+        "match_type": "flow_node"
+      },
+      {
+        "file_id": "a4faa822-324a-4ed1-b51b-c64616ba6dc5",
+        "file_path": "docs_src/bigger_applications/app_an_py310/routers/users.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/bigger_applications/app_an_py310/routers/users.py:None",
+        "match_type": "flow_node"
+      }
+    ],
+    "mode": "gemini_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "api_endpoint",
+      "overlap_ratio": 0.4
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "1e022ced-35b3-4b94-9043-bfa3687bde2e",
+    "timestamp": "2026-08-12T17:27:23.107209",
+    "repo": "tiangolo/fastapi",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "Where is /fake-super-secret-api?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got gemini_synthesized",
+    "actual_answer": "The API is located at /fake-super-secret-token.\nFiles Involved\ndocs_src/bigger_applications/app_an_py310/dependencies.py (line 7)\nHow It Works\nThe `get_token_header` function checks if the header value `x_token` is equal to \"fake-super-secret-token\".",
+    "intent": "api_endpoint",
+    "retrieval_path": "gemini_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "9eb1d59d-e1d9-421a-a538-dfa34135584a",
+        "file_path": "docs_src/bigger_applications/app_an_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/bigger_applications/app_an_py310/main.py:None",
+        "match_type": "flow_node"
+      },
+      {
+        "file_id": "f3390676-881b-4cc1-b627-b55228c6763f",
+        "file_path": "docs_src/bigger_applications/app_an_py310/dependencies.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/bigger_applications/app_an_py310/dependencies.py:None",
+        "match_type": "flow_node"
+      },
+      {
+        "file_id": "ce35e566-a739-4067-ab5d-eb60311588ce",
+        "file_path": "docs_src/bigger_applications/app_an_py310/internal/admin.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/bigger_applications/app_an_py310/internal/admin.py:None",
+        "match_type": "flow_node"
+      },
+      {
+        "file_id": "93d03225-c0cf-4f21-8612-7bdd6d188bcf",
+        "file_path": "fastapi/__init__.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "fastapi/__init__.py:None",
+        "match_type": "flow_node"
+      },
+      {
+        "file_id": "a4faa822-324a-4ed1-b51b-c64616ba6dc5",
+        "file_path": "docs_src/bigger_applications/app_an_py310/routers/users.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/bigger_applications/app_an_py310/routers/users.py:None",
+        "match_type": "flow_node"
+      }
+    ],
+    "latency_ms": 26632.57,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

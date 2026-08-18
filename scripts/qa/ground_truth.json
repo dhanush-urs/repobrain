@@ -1,0 +1,82 @@
+[
+  {
+    "repository_name": "tiangolo/fastapi",
+    "language": "python",
+    "expected_type": "web framework",
+    "description_keywords": ["api", "python", "fast", "pydantic", "starlette", "web framework"],
+    "architecture_keywords": ["asgi", "dependency injection", "routing", "openapi"],
+    "grounding_check": "Is it a web framework?"
+  },
+  {
+    "repository_name": "pallets/flask",
+    "language": "python",
+    "expected_type": "web framework",
+    "description_keywords": ["web", "microframework", "wsgi", "werkzeug", "jinja"],
+    "architecture_keywords": ["routing", "blueprints", "context locals"],
+    "grounding_check": "Is it a microframework?"
+  },
+  {
+    "repository_name": "expressjs/express",
+    "language": "javascript",
+    "expected_type": "web framework",
+    "description_keywords": ["node.js", "web", "framework", "middleware", "routing"],
+    "architecture_keywords": ["middleware chain", "router", "request handler"],
+    "grounding_check": "Is it a Node.js framework?"
+  },
+  {
+    "repository_name": "remix-run/react-router",
+    "language": "typescript",
+    "expected_type": "frontend library",
+    "description_keywords": ["react", "routing", "dom", "navigation", "frontend"],
+    "architecture_keywords": ["routes", "loaders", "actions", "components"],
+    "grounding_check": "Is it used for routing in React?"
+  },
+  {
+    "repository_name": "spring-projects/spring-petclinic",
+    "language": "java",
+    "expected_type": "sample application",
+    "description_keywords": ["spring boot", "java", "petclinic", "sample", "demonstration"],
+    "architecture_keywords": ["mvc", "repository", "controller", "jpa"],
+    "grounding_check": "Is it a sample application?"
+  },
+  {
+    "repository_name": "gin-gonic/gin",
+    "language": "go",
+    "expected_type": "web framework",
+    "description_keywords": ["go", "golang", "web", "framework", "httprouter"],
+    "architecture_keywords": ["router", "middleware", "handlers"],
+    "grounding_check": "Is it a web framework written in Go?"
+  },
+  {
+    "repository_name": "tokio-rs/axum",
+    "language": "rust",
+    "expected_type": "web framework",
+    "description_keywords": ["rust", "web", "framework", "tokio", "async"],
+    "architecture_keywords": ["handlers", "extractors", "routing", "middleware"],
+    "grounding_check": "Is it an async web framework for Rust?"
+  },
+  {
+    "repository_name": "pallets/click",
+    "language": "python",
+    "expected_type": "cli library",
+    "description_keywords": ["cli", "command line", "interface", "python"],
+    "architecture_keywords": ["decorators", "commands", "groups", "options"],
+    "grounding_check": "Is it used to create command line interfaces?"
+  },
+  {
+    "repository_name": "scikit-learn/scikit-learn",
+    "language": "python",
+    "expected_type": "machine learning library",
+    "description_keywords": ["machine learning", "python", "data analysis", "models"],
+    "architecture_keywords": ["estimators", "transformers", "fit", "predict"],
+    "grounding_check": "Is it a machine learning library?"
+  },
+  {
+    "repository_name": "calcom/cal.com",
+    "language": "typescript",
+    "expected_type": "full-stack application",
+    "description_keywords": ["scheduling", "calendar", "meetings", "booking"],
+    "architecture_keywords": ["next.js", "prisma", "trpc", "react"],
+    "grounding_check": "Is it a scheduling infrastructure application?"
+  }
+]

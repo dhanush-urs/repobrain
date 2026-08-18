@@ -847,7 +847,14 @@ class GraphService:
         # Build file_id → path map for relative import resolution
         file_id_to_path: dict[str, str] = {f.id: f.path for f in files}
 
+        import time
+        t0_resolve = time.monotonic()
+        MAX_RESOLVE_DURATION = 20.0
+
         for edge in edges:
+            if (time.monotonic() - t0_resolve) > MAX_RESOLVE_DURATION:
+                logger.warning(f"resolve_repository_dependencies: Timeout at Pass 1 for repo {repository_id}")
+                break
             if edge.edge_type not in ("import", "from_import", "require"):
                 continue
             source_path = file_id_to_path.get(edge.source_file_id or "", "")
@@ -877,7 +884,7 @@ class GraphService:
                 select(DependencyEdge.source_file_id, DependencyEdge.target_file_id)
                 .where(
                     DependencyEdge.repository_id == repository_id,
-                    DependencyEdge.edge_type.in_(["import", "from_import", "require"]),
+                    DependencyEdge.edge_type.in_(["AST_IMPORT", "import", "from_import", "require"]),
                     DependencyEdge.target_file_id.isnot(None),
                     DependencyEdge.source_file_id.isnot(None),
                 )
@@ -889,6 +896,9 @@ class GraphService:
 
         # ── Pass 2: resolve call edges using symbol index + import map ────────
         for edge in edges:
+            if (time.monotonic() - t0_resolve) > MAX_RESOLVE_DURATION:
+                logger.warning(f"resolve_repository_dependencies: Timeout at Pass 2 for repo {repository_id}")
+                break
             if edge.edge_type != "call" or edge.target_file_id is not None:
                 continue
             target_id = _resolve_call_ref(
@@ -1001,7 +1011,7 @@ class GraphService:
         return list(self.db.scalars(
             select(DependencyEdge).where(
                 DependencyEdge.repository_id == repository_id,
-                DependencyEdge.edge_type == "call",
+                DependencyEdge.edge_type.in_(["AST_CALL", "call"]),
                 DependencyEdge.target_ref == symbol_name,
             )
         ).all())
@@ -1226,6 +1236,13 @@ def enrich_repository_edges(db: Session, repository_id: str) -> dict:
         "skipped_duplicates": 0,
     }
 
+    import time
+    t0_enrich = time.monotonic()
+    MAX_ENRICH_DURATION = 15.0  # seconds
+
+    def _is_timeout() -> bool:
+        return (time.monotonic() - t0_enrich) > MAX_ENRICH_DURATION
+
     try:
         # ── Load all files with their roles ──────────────────────────────────
         file_rows = list(db.execute(
@@ -1404,12 +1421,17 @@ def enrich_repository_edges(db: Session, repository_id: str) -> dict:
 
         if frontend_files and backend_routes:
             for fe_fi in frontend_files:
+                if _is_timeout():
+                    logger.warning(f"enrich_repository_edges: Timeout reached at inferred_api for {repository_id}")
+                    break
                 content = fe_fi["content"]
                 if not content:
                     continue
                 # Extract frontend API calls
                 for pat in _FRONTEND_FETCH_PATTERNS:
+                    if _is_timeout(): break
                     for m in pat.finditer(content):
+                        if _is_timeout(): break
                         fe_path = m.group(1).strip()
                         if not fe_path or len(fe_path) < 2:
                             continue
@@ -1436,6 +1458,8 @@ def enrich_repository_edges(db: Session, repository_id: str) -> dict:
                                 best_conf = conf
                                 best_backend_fid = be_fid
                                 best_route = orig_route
+                                if conf >= 0.95:  # Early exit if highly confident
+                                    break
 
                         if best_backend_fid and best_conf >= 0.65:
                             added = _add_edge(
@@ -1455,17 +1479,27 @@ def enrich_repository_edges(db: Session, repository_id: str) -> dict:
 
         html_files = [fi for fi in file_map.values() if fi["path"].lower().endswith((".html", ".htm"))]
         path_index_local = {fi["path"].lower(): fi["id"] for fi in file_map.values()}
+        
+        # Build basename index for O(1) lookups
+        basename_index: dict[str, list[tuple[str, str]]] = {}
+        for path, fid in path_index_local.items():
+            bn = path.split("/")[-1]
+            basename_index.setdefault(bn, []).append((path, fid))
 
         for html_fi in html_files:
+            if _is_timeout():
+                logger.warning(f"enrich_repository_edges: Timeout reached at html_files for {repository_id}")
+                break
             content = html_fi.get("content") or ""
             if not content:
                 continue
             # script src edges
             for m in _SCRIPT_SRC_RE.finditer(content):
                 src = m.group(1).strip().lstrip("./")
-                # Try to resolve to an indexed file
-                for candidate_path, candidate_fid in path_index_local.items():
-                    if candidate_path.endswith(src.lower()) or src.lower() in candidate_path:
+                src_lower = src.lower()
+                src_bn = src_lower.split("/")[-1]
+                for candidate_path, candidate_fid in basename_index.get(src_bn, []):
+                    if candidate_path.endswith(src_lower) or src_lower in candidate_path:
                         if candidate_fid != html_fi["id"]:
                             added = _add_edge(html_fi["id"], candidate_fid, "html_loads_script",
                                               confidence=0.9, source_ref=html_fi["path"].split("/")[-1], target_ref=src)
@@ -1481,8 +1515,10 @@ def enrich_repository_edges(db: Session, repository_id: str) -> dict:
                 if not _LINK_REL_RE.search(tag_context):
                     continue
                 href = m.group(1).strip().lstrip("./")
-                for candidate_path, candidate_fid in path_index_local.items():
-                    if candidate_path.endswith(href.lower()) or href.lower() in candidate_path:
+                href_lower = href.lower()
+                href_bn = href_lower.split("/")[-1]
+                for candidate_path, candidate_fid in basename_index.get(href_bn, []):
+                    if candidate_path.endswith(href_lower) or href_lower in candidate_path:
                         if candidate_fid != html_fi["id"]:
                             added = _add_edge(html_fi["id"], candidate_fid, "html_loads_style",
                                               confidence=0.9, source_ref=html_fi["path"].split("/")[-1], target_ref=href)

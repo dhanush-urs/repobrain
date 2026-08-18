@@ -1,0 +1,289 @@
+"""
+agents/v2/workflow_agent.py — Agent 4
+
+Traces application execution workflows using the DependencyEdge graph.
+Labels every step with its evidence type:
+
+  STATIC_IMPORT   — import statement verified in source (edge.basis = 'import')
+  ROUTE_DEFINED   — HTTP route definition found in source
+  FUNCTION_CALL   — call edge in symbol/dependency graph
+  UNVERIFIED      — inferred from naming patterns, no direct code evidence
+
+Never calls a static import "runtime execution".
+Workflow confidence is based on what fraction of steps are verified.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from collections import defaultdict
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.agents.v2.evidence import Evidence, Finding, count_by_severity
+from app.db.models.dependency_edge import DependencyEdge
+from app.db.models.file import File
+from app.db.models.repository import Repository
+
+logger = logging.getLogger(__name__)
+
+_ROUTE_PATTERNS = [
+    re.compile(r'@(?:app|router|blueprint)\.(get|post|put|patch|delete|head)\s*\(["\']([^"\']+)', re.IGNORECASE),
+    re.compile(r'router\.(get|post|put|patch|delete)\s*\(["\']([^"\']+)', re.IGNORECASE),
+    re.compile(r'@(Get|Post|Put|Patch|Delete|Controller)\s*\(["\']([^"\']*)', re.IGNORECASE),
+    re.compile(r'app\.(get|post|put|delete)\s*\(["\']([^"\']+)', re.IGNORECASE),
+]
+
+_ENTRY_PATTERNS = [
+    re.compile(r'FastAPI\s*\(', re.IGNORECASE),
+    re.compile(r'Flask\s*\(', re.IGNORECASE),
+    re.compile(r'express\s*\(\)', re.IGNORECASE),
+    re.compile(r'createApp|createServer', re.IGNORECASE),
+    re.compile(r'func main\s*\(\)', re.IGNORECASE),
+    re.compile(r'if\s+__name__\s*==\s*["\']__main__["\']', re.IGNORECASE),
+]
+
+
+def _evidence_type(edge: DependencyEdge) -> str:
+    """Classify an edge's evidence type based on its basis field."""
+    basis = (edge.basis or "").lower()
+    if basis in ("import", "static_import", "direct_import"):
+        return "STATIC_IMPORT"
+    if basis in ("call", "call_graph", "function_call"):
+        return "FUNCTION_CALL"
+    if basis in ("route", "http_route", "http"):
+        return "ROUTE_DEFINED"
+    return "UNVERIFIED"
+
+
+def _workflow_confidence(steps: list[dict]) -> tuple[str, str]:
+    """Return (confidence_level, basis) based on step evidence types."""
+    if not steps:
+        return "low", "no_steps"
+    verified = sum(1 for s in steps if s.get("evidence_type") != "UNVERIFIED")
+    ratio = verified / len(steps)
+    if ratio >= 0.8:
+        return "high", "mostly_verified"
+    if ratio >= 0.4:
+        return "medium", "partially_verified"
+    return "low", "mostly_unverified"
+
+
+class WorkflowAgentV2:
+    """
+    Agent 4 — Execution / Workflow Analyzer.
+    Traces workflows from entrypoints through dependency edges.
+    Labels each step with its evidence type.
+    """
+
+    AGENT_NAME = "workflow"
+
+    def run(self, repo_id: str, db: Session) -> dict:
+        try:
+            return self._analyze(repo_id, db)
+        except Exception as e:
+            logger.error(f"WorkflowAgentV2 failed for {repo_id}: {e}", exc_info=True)
+            return {"status": "error", "error": str(e), "agent": self.AGENT_NAME, "findings": []}
+
+    def _analyze(self, repo_id: str, db: Session) -> dict:
+        files = db.execute(
+            select(File).where(File.repository_id == repo_id)
+        ).scalars().all()
+        file_map: dict[str, File] = {f.id: f for f in files}
+        path_to_file: dict[str, File] = {f.path: f for f in files}
+
+        edges = db.execute(
+            select(DependencyEdge).where(DependencyEdge.repository_id == repo_id)
+        ).scalars().all()
+
+        # ── Extract HTTP routes ────────────────────────────────────────────────
+        routes: list[dict] = []
+        for f in files:
+            if not f.content:
+                continue
+            for i, line in enumerate(f.content.splitlines(), 1):
+                for pat in _ROUTE_PATTERNS:
+                    m = pat.search(line)
+                    if m:
+                        method = m.group(1).upper()
+                        path_part = m.group(2) if m.lastindex >= 2 else "/"
+                        routes.append({
+                            "method": method,
+                            "path": path_part,
+                            "file": f.path,
+                            "line": i,
+                            "source_excerpt": line.strip()[:120],
+                        })
+
+        # ── Detect entrypoint files ────────────────────────────────────────────
+        entrypoints: list[File] = []
+        for f in files:
+            if not f.content:
+                continue
+            for pat in _ENTRY_PATTERNS:
+                if pat.search(f.content):
+                    entrypoints.append(f)
+                    break
+        # Also treat route files as entrypoints for workflow tracing
+        route_files = list({r["file"] for r in routes})
+
+        # ── Build forward dep graph ────────────────────────────────────────────
+        fwd: dict[str, list[tuple[str, DependencyEdge]]] = defaultdict(list)
+        for edge in edges:
+            src = file_map.get(edge.source_file_id or "")
+            tgt = file_map.get(edge.target_file_id or "")
+            if src and tgt:
+                fwd[src.path].append((tgt.path, edge))
+
+        # ── Build workflows from routes ────────────────────────────────────────
+        # Group routes by file, then trace each route file's dependency chain
+        workflows: list[dict] = []
+        seen_workflow_keys: set[str] = set()
+
+        for route in routes[:30]:  # cap at 30 route workflows
+            route_file = route["file"]
+            wf_key = f"{route['method']}:{route['path']}"
+            if wf_key in seen_workflow_keys:
+                continue
+            seen_workflow_keys.add(wf_key)
+
+            steps: list[dict] = []
+            # Step 1: route definition
+            steps.append({
+                "step": 1,
+                "file": route_file,
+                "symbol": f"{route['method']} {route['path']}",
+                "line": route["line"],
+                "evidence_type": "ROUTE_DEFINED",
+                "source_excerpt": route["source_excerpt"],
+            })
+
+            # Step 2+: follow dependency edges (max 4 hops)
+            visited_files = {route_file}
+            frontier = [(route_file, 1)]
+            while frontier and len(steps) < 8:
+                current_file, depth = frontier.pop(0)
+                if depth > 4:
+                    break
+                for tgt_path, edge in fwd.get(current_file, [])[:4]:
+                    if tgt_path in visited_files:
+                        continue
+                    visited_files.add(tgt_path)
+                    ev_type = _evidence_type(edge)
+                    steps.append({
+                        "step": len(steps) + 1,
+                        "file": tgt_path,
+                        "symbol": edge.target_ref or tgt_path.rsplit("/", 1)[-1],
+                        "line": edge.line_start or 1,
+                        "evidence_type": ev_type,
+                        "source_excerpt": edge.code_snippet,
+                    })
+                    frontier.append((tgt_path, depth + 1))
+
+            conf_level, conf_basis = _workflow_confidence(steps)
+            workflows.append({
+                "id": wf_key.replace(" ", "_").replace("/", "_").lower(),
+                "name": f"{route['method']} {route['path']}",
+                "type": "http_route",
+                "steps": steps,
+                "confidence": conf_level,
+                "confidence_basis": conf_basis,
+                "evidence_note": (
+                    "Steps labeled STATIC_IMPORT/ROUTE_DEFINED are code-verified. "
+                    "UNVERIFIED steps are inferred from naming patterns."
+                ),
+            })
+
+        # ── Fallback: build generic workflows from entrypoints if no routes ────
+        if not workflows and entrypoints:
+            for ep in entrypoints[:5]:
+                steps = [{
+                    "step": 1,
+                    "file": ep.path,
+                    "symbol": ep.path.rsplit("/", 1)[-1],
+                    "line": 1,
+                    "evidence_type": "STATIC_IMPORT",
+                    "source_excerpt": None,
+                }]
+                visited = {ep.path}
+                for tgt_path, edge in fwd.get(ep.path, [])[:6]:
+                    if tgt_path in visited:
+                        continue
+                    visited.add(tgt_path)
+                    steps.append({
+                        "step": len(steps) + 1,
+                        "file": tgt_path,
+                        "symbol": edge.target_ref or tgt_path.rsplit("/", 1)[-1],
+                        "line": edge.line_start or 1,
+                        "evidence_type": _evidence_type(edge),
+                        "source_excerpt": edge.code_snippet,
+                    })
+                conf_level, conf_basis = _workflow_confidence(steps)
+                workflows.append({
+                    "id": f"entrypoint_{ep.path.rsplit('/',1)[-1]}",
+                    "name": f"Application entry: {ep.path.rsplit('/',1)[-1]}",
+                    "type": "entrypoint",
+                    "steps": steps,
+                    "confidence": conf_level,
+                    "confidence_basis": conf_basis,
+                    "evidence_note": "Traced from application entrypoint via static import graph.",
+                })
+
+        # ── Findings: unverified workflows, missing route handlers ─────────────
+        findings: list[Finding] = []
+
+        low_conf_workflows = [w for w in workflows if w["confidence"] == "low"]
+        if low_conf_workflows:
+            findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"{len(low_conf_workflows)} workflow(s) have low traceability — execution path cannot be verified statically",
+                severity="info",
+                evidence=[Evidence(
+                    file=low_conf_workflows[0]["steps"][0]["file"] if low_conf_workflows[0]["steps"] else "unknown",
+                    start_line=1,
+                    end_line=1,
+                    reason="Most steps in these workflows are UNVERIFIED — inferred from naming only",
+                )],
+                impact="Risk assessments based on these workflows may be inaccurate",
+                recommendation="Improve import graph by ensuring all files have parseable content",
+                tags=["workflow", "low-confidence"],
+            ))
+
+        unverified_steps_total = sum(
+            sum(1 for s in w["steps"] if s["evidence_type"] == "UNVERIFIED")
+            for w in workflows
+        )
+        if unverified_steps_total > 0:
+            findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"{unverified_steps_total} workflow step(s) across all traces are labeled UNVERIFIED (inferred, not code-verified)",
+                severity="info",
+                evidence=[Evidence(
+                    file="workflow_analysis",
+                    start_line=0,
+                    end_line=0,
+                    reason=f"{unverified_steps_total} steps could not be verified from import/call graph",
+                )],
+                impact="Flow-based risk assessments may overstate certainty",
+                recommendation="Treat UNVERIFIED steps as hypothetical paths, not confirmed execution paths",
+                tags=["workflow", "unverified-steps"],
+            ))
+
+        return {
+            "status": "completed",
+            "agent": self.AGENT_NAME,
+            "workflows": workflows,
+            "findings": [f.to_dict() for f in findings],
+            "findings_count": len(findings),
+            "severity_counts": count_by_severity(findings),
+            "routes_found": len(routes),
+            "entrypoints_found": len(entrypoints),
+            "total_workflows": len(workflows),
+            "evidence_legend": {
+                "STATIC_IMPORT": "Verified by import statement in source code",
+                "ROUTE_DEFINED": "HTTP route definition found in source code",
+                "FUNCTION_CALL": "Function call edge in symbol/dependency graph",
+                "UNVERIFIED": "Inferred from naming patterns — NOT code-verified",
+            },
+        }

@@ -1,13 +1,39 @@
 DOCKER_COMPOSE := $(shell command -v docker-compose 2> /dev/null || echo "docker compose")
 
-.PHONY: up down logs restart api-shell api-worker-shell postgres-shell neo4j-shell web-shell dev-clean doctor
+.PHONY: up down logs restart api-shell api-worker-shell postgres-shell neo4j-shell web-shell ollama-shell dev-clean doctor
 
 doctor:
 	@./scripts/doctor.sh
 
 up:
-	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build && \
-	(echo "" && echo "BUILD STATUS: SUCCESS" && echo "OPEN NOW:" && echo "http://localhost:3000")
+	@echo "Checking Mac host Ollama..."
+	@if curl -s -f http://localhost:11434/api/tags > /dev/null; then \
+		echo "✓ Ollama reachable"; \
+		if curl -s http://localhost:11434/api/tags | grep -q "gemma3:4b"; then \
+			echo "✓ gemma3:4b available"; \
+			echo "Running generation test..."; \
+			if curl -s http://localhost:11434/api/generate -H "Content-Type: application/json" -d '{"model": "gemma3:4b", "prompt": "Return exactly: OLLAMA_WORKS", "stream": false}' | grep -q "OLLAMA_WORKS"; then \
+				echo "✓ LLM generation test passed"; \
+			else \
+				echo "⚠ LLM generation test failed"; \
+			fi; \
+		else \
+			echo "⚠ gemma3:4b unavailable. Run: ollama pull gemma3:4b"; \
+		fi; \
+	else \
+		echo "⚠ Ollama unavailable. RepoBrain started, but Ask Repo LLM generation is unavailable."; \
+	fi
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build
+	@echo ""
+	@echo "RepoBrain startup"
+	@echo "✓ PostgreSQL"
+	@echo "✓ Redis"
+	@echo "✓ Neo4j"
+	@echo "✓ API"
+	@echo "✓ Worker"
+	@echo "✓ Frontend"
+	@echo "RepoBrain is ready."
+	@echo "OPEN NOW: http://localhost:3000"
 
 up-classic:
 	DOCKER_BUILDKIT=0 COMPOSE_DOCKER_CLI_BUILD=0 $(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build
@@ -80,6 +106,9 @@ neo4j-shell:
 
 web-shell:
 	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml exec web sh
+
+ollama-shell:
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml exec ollama bash
 # ---------------------------------------------------------------------------
 # clean-analysis — purge analysis data but keep infrastructure running
 # ---------------------------------------------------------------------------

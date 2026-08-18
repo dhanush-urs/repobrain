@@ -1,0 +1,79 @@
+[
+  {
+    "repository": "TODO_List",
+    "commit": "HEAD",
+    "files": 23,
+    "symbols": 41,
+    "chunks": 113,
+    "embeddings": 113,
+    "graph_nodes": 0,
+    "graph_edges": 0,
+    "status": "ready"
+  },
+  {
+    "repository": "spring-petclinic",
+    "commit": "HEAD",
+    "files": 131,
+    "symbols": 133,
+    "chunks": 672,
+    "embeddings": 672,
+    "graph_nodes": 0,
+    "graph_edges": 0,
+    "status": "ready"
+  },
+  {
+    "repository": "express",
+    "commit": "HEAD",
+    "files": 213,
+    "symbols": 122,
+    "chunks": 584,
+    "embeddings": 584,
+    "graph_nodes": 0,
+    "graph_edges": 0,
+    "status": "ready"
+  },
+  {
+    "repository": "flask",
+    "commit": "HEAD",
+    "files": 236,
+    "symbols": 1622,
+    "chunks": 2233,
+    "embeddings": 2233,
+    "graph_nodes": 0,
+    "graph_edges": 0,
+    "status": "ready"
+  },
+  {
+    "repository": "fastapi",
+    "commit": "HEAD",
+    "files": 3137,
+    "symbols": 5665,
+    "chunks": 14290,
+    "embeddings": 14290,
+    "graph_nodes": 0,
+    "graph_edges": 0,
+    "status": "ready"
+  },
+  {
+    "repository": "airline_reservation",
+    "commit": "HEAD",
+    "files": 20,
+    "symbols": 24,
+    "chunks": 37,
+    "embeddings": 37,
+    "graph_nodes": 0,
+    "graph_edges": 0,
+    "status": "degraded"
+  },
+  {
+    "repository": "fastapi",
+    "commit": "HEAD",
+    "files": 3137,
+    "symbols": 5665,
+    "chunks": 14282,
+    "embeddings": 14282,
+    "graph_nodes": 0,
+    "graph_edges": 0,
+    "status": "ready"
+  }
+]

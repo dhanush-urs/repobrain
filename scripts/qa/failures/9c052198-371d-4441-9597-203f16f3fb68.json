@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "What database does this repository use if there is no database?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What database does this repository use if there is no database?",
+    "answer": "The repository uses PostgreSQL as its database. This is indicated in the `REPOSITORY SUMMARY` section: \u201cINTEGRATIONS: postgres, postgres, postgres, postgres\u201d.  See also: `NamedEntity.java`, `BaseEntity.java`, and `Person.java`.",
+    "citations": [
+      {
+        "file_id": "f0296fa6-042e-4701-8372-68a467e59334",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "60f9b9d7-6485-478c-9069-d996f43bd0cd",
+        "file_path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java:None",
+        "match_type": "route_file"
+      },
+      {
+        "file_id": "6549909c-cbff-4af8-b334-5e1203373205",
+        "file_path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java:None",
+        "match_type": "route_file"
+      },
+      {
+        "file_id": "87a1a710-26aa-4cc4-b6df-68b155c215d9",
+        "file_path": "pom.xml",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "pom.xml:None",
+        "match_type": "config_manifest"
+      },
+      {
+        "file_id": "7997f914-4c4f-4cda-ad1c-705958478d1b",
+        "file_path": "build.gradle",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "build.gradle:None",
+        "match_type": "config_manifest"
+      }
+    ],
+    "mode": "llm_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "repo_summary",
+      "confidence_basis": "unknown"
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "9c052198-371d-4441-9597-203f16f3fb68",
+    "timestamp": "2026-08-13T13:39:21.861186",
+    "repo": "spring-projects/spring-petclinic",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What database does this repository use if there is no database?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got llm_synthesized",
+    "actual_answer": "The repository uses PostgreSQL as its database. This is indicated in the `REPOSITORY SUMMARY` section: \u201cINTEGRATIONS: postgres, postgres, postgres, postgres\u201d.  See also: `NamedEntity.java`, `BaseEntity.java`, and `Person.java`.",
+    "intent": "repo_summary",
+    "retrieval_path": "llm_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "f0296fa6-042e-4701-8372-68a467e59334",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "60f9b9d7-6485-478c-9069-d996f43bd0cd",
+        "file_path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java:None",
+        "match_type": "route_file"
+      },
+      {
+        "file_id": "6549909c-cbff-4af8-b334-5e1203373205",
+        "file_path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java:None",
+        "match_type": "route_file"
+      },
+      {
+        "file_id": "87a1a710-26aa-4cc4-b6df-68b155c215d9",
+        "file_path": "pom.xml",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "pom.xml:None",
+        "match_type": "config_manifest"
+      },
+      {
+        "file_id": "7997f914-4c4f-4cda-ad1c-705958478d1b",
+        "file_path": "build.gradle",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "build.gradle:None",
+        "match_type": "config_manifest"
+      }
+    ],
+    "latency_ms": 208877.2,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

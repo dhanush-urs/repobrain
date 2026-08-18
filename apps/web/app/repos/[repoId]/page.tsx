@@ -1,8 +1,9 @@
 import { OverviewContent } from "@/components/repo/OverviewContent";
-import { getRepository, getKnowledgeGraph, getExecutionFlow, getOverviewInsights } from "@/lib/api";
-import { Github } from "lucide-react";
+import { getRepository } from "@/lib/api";
+import { Github, GitBranch } from "lucide-react";
 import { notFound } from "next/navigation";
 import type { SystemSignal } from "@/components/repo/SystemSignals";
+import { RepoStatusBadge } from "@/components/repo/RepoStatusBadge";
 
 type Props = {
   params: Promise<{ repoId: string }>;
@@ -23,60 +24,59 @@ export default async function RepoOverviewPage({ params }: Props) {
 
   if (!repo) return notFound();
 
-  const repoName = repo.repo_url?.split("/").pop()?.replace(".git", "") || "Unknown Repository";
-  const status = (repo.status ?? "unknown").toLowerCase();
-  const isReady = status === "ready";
+  const repoName =
+    repo.repo_url?.split("/").pop()?.replace(".git", "") || "Unknown Repository";
 
-  // Only fetch enrichment data server-side when already ready.
-  // When still indexing the client OverviewContent will poll and hydrate.
-  let graphData = null;
-  let flowData = null;
-  // REMOVED SSR FETCH: graphData and flowData are now strictly loaded lazily by the client.
-  // This prevents the repository page from timing out due to thread pool starvation 
-  // or heavy embedding/intelligence generation.
-
-  const isSparse = false;
-  const selectedEntrypoint = undefined;
-  const flowNodes: any[] = [];
-  const flowConfidence = 0;
+  // Strip protocol and .git suffix for a clean display URL
+  const displayUrl = (repo.repo_url || "")
+    .replace(/^https?:\/\//, "")
+    .replace(/\.git$/, "");
 
   const initialSignals: SystemSignal[] = [];
 
-  const initialHint = undefined;
-  const initialHintHref = undefined;
-
-  // Best-effort server-side insights fetch — may be null while indexing
-  let initialInsights = null;
-  // REMOVED SSR FETCH: initialInsights is now strictly loaded lazily by the client
-  // for the exact same timeout prevention reasons.
-
   return (
     <div className="flex justify-center">
-      <div className="w-full max-w-5xl space-y-6 panel-entry">
-        {/* Permanent header shell — repo name/URL only. Badge lives in OverviewContent
-            so it reflects live polled status rather than stale SSR state. */}
-        <header>
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="h-10 w-10 rounded-[4px] bg-white/[0.03] flex items-center justify-center text-foreground border border-border shrink-0">
-              <Github size={20} />
+      <div className="w-full max-w-5xl space-y-4 panel-entry">
+        {/* ── Repository Header ─────────────────────────────────────────── */}
+        {/* Compact: icon · name · URL (left) · branch chip · status (right) */}
+        <header className="surface-flat rounded-lg px-4 py-3">
+          <div className="flex items-center justify-between gap-4 min-w-0">
+            {/* Left: GitHub icon + repo name + URL */}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-9 w-9 rounded-[4px] bg-white/[0.04] flex items-center justify-center border border-border shrink-0">
+                <Github size={18} className="text-[#A1A1AA]" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-[15px] font-semibold text-[#EDEDED] truncate leading-tight">
+                  {repoName}
+                </h1>
+                <p className="text-[11px] text-[#71717A] font-mono truncate mt-0.5">
+                  {displayUrl}
+                </p>
+              </div>
             </div>
-            <div className="min-w-0 flex-1">
-              <h1 className="text-title truncate">{repoName}</h1>
-              <p className="text-meta text-muted font-mono truncate mt-0.5">
-                {repo.repo_url || repoName}
-              </p>
+
+            {/* Right: branch + live status badge */}
+            {/* Note: status badge here is SSR-only and may be stale.
+                OverviewContent will show a live-polled badge inside the page body. */}
+            <div className="flex items-center gap-2 shrink-0">
+              {repo.default_branch && (
+                <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-white/[0.03] px-2 py-0.5 text-[10px] font-mono text-[#A1A1AA]">
+                  <GitBranch size={9} className="text-[#71717A]" />
+                  {repo.default_branch}
+                </span>
+              )}
+              <RepoStatusBadge status={repo.status} />
             </div>
           </div>
         </header>
 
-        {/* Client component handles polling + progressive hydration + live badge */}
+        {/* Client component — handles polling, progressive hydration, live badge */}
         <OverviewContent
           repoId={repoId}
           initialRepo={repo}
-          initialInsights={initialInsights}
+          initialInsights={null}
           initialSignals={initialSignals}
-          initialHint={initialHint}
-          initialHintHref={initialHintHref}
         />
       </div>
     </div>

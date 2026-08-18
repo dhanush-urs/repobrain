@@ -1,0 +1,72 @@
+[
+  {
+    "repo": "tiangolo/fastapi",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  },
+  {
+    "repo": "pallets/flask",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  },
+  {
+    "repo": "expressjs/express",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  },
+  {
+    "repo": "remix-run/react-router",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  },
+  {
+    "repo": "spring-projects/spring-petclinic",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  },
+  {
+    "repo": "gin-gonic/gin",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  },
+  {
+    "repo": "tokio-rs/axum",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  },
+  {
+    "repo": "pallets/click",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  },
+  {
+    "repo": "scikit-learn/scikit-learn",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  },
+  {
+    "repo": "calcom/cal.com",
+    "architecture": "FAIL",
+    "domain": "FAIL",
+    "health": "FAIL",
+    "impact": "SKIP"
+  }
+]

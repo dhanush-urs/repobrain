@@ -1,0 +1,64 @@
+{
+  "payload": {
+    "question": "Where is the main entry point?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "Where is the main entry point?",
+    "answer": "Not found in repository context",
+    "citations": [],
+    "mode": "not_found",
+    "llm_model": null,
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 0.463,
+      "chunk_count": 5,
+      "rejected": true,
+      "intent": "symbol_lookup",
+      "confidence_basis": "unknown"
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "538225fd-35e7-418f-9f2d-273a91d33fad",
+    "timestamp": "2026-08-12T13:37:34.071732",
+    "repo": "gin-gonic/gin",
+    "category": "B. STRUCTURAL QUESTIONS",
+    "question": "Where is the main entry point?",
+    "expected_mode": [
+      "gemini_synthesized",
+      "llm_synthesized",
+      "not_found"
+    ],
+    "expect_not_found": false,
+    "status": "FAIL",
+    "failure_reason": "Missing citations for an evidence-backed answer",
+    "actual_answer": "Not found in repository context",
+    "intent": "symbol_lookup",
+    "retrieval_path": "not_found",
+    "confidence": null,
+    "citations": [],
+    "latency_ms": 48151.09,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

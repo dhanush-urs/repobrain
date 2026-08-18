@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "answer": "This project is a REST/GraphQL API service built using FastAPI, a high-performance Python framework designed for rapid development. The core functionality relies on configuration settings retrieved from `main.py` within the `docs_src/settings` directory, which includes application name, admin email, and items per user. This setup suggests an initial configuration is defined in `main.py`, likely providing default values if a specific Redis instance isn't already configured.  Files: [3] docs_src/settings/app01_py310/main.py",
+    "citations": [
+      {
+        "file_id": "c38a7aa2-c558-4aa2-b35d-2d7d8c7db89d",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "2323869f-dcf1-4e28-bfb6-691fc4f393d0",
+        "file_path": "fastapi/middleware/wsgi.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "fastapi/middleware/wsgi.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "64d3634f-ea32-4a2e-941f-ebbcf9ac1fd6",
+        "file_path": "docs_src/settings/app01_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/settings/app01_py310/main.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "341930cb-0871-4548-a3bc-75cc194fb44d",
+        "file_path": "docs_src/app_testing/app_b_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/app_testing/app_b_py310/main.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "46568fcd-93eb-47aa-b169-827cccbc2eb9",
+        "file_path": "pyproject.toml",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "pyproject.toml:None",
+        "match_type": "config_manifest"
+      }
+    ],
+    "mode": "gemini_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "repo_summary",
+      "overlap_ratio": 0.213
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "6f649414-12e2-4f8b-8da0-4988e27a7f62",
+    "timestamp": "2026-08-12T17:52:38.287371",
+    "repo": "tiangolo/fastapi",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got gemini_synthesized",
+    "actual_answer": "This project is a REST/GraphQL API service built using FastAPI, a high-performance Python framework designed for rapid development. The core functionality relies on configuration settings retrieved from `main.py` within the `docs_src/settings` directory, which includes application name, admin email, and items per user. This setup suggests an initial configuration is defined in `main.py`, likely providing default values if a specific Redis instance isn't already configured.  Files: [3] docs_src/settings/app01_py310/main.py",
+    "intent": "repo_summary",
+    "retrieval_path": "gemini_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "c38a7aa2-c558-4aa2-b35d-2d7d8c7db89d",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "2323869f-dcf1-4e28-bfb6-691fc4f393d0",
+        "file_path": "fastapi/middleware/wsgi.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "fastapi/middleware/wsgi.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "64d3634f-ea32-4a2e-941f-ebbcf9ac1fd6",
+        "file_path": "docs_src/settings/app01_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/settings/app01_py310/main.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "341930cb-0871-4548-a3bc-75cc194fb44d",
+        "file_path": "docs_src/app_testing/app_b_py310/main.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "docs_src/app_testing/app_b_py310/main.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "46568fcd-93eb-47aa-b169-827cccbc2eb9",
+        "file_path": "pyproject.toml",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "pyproject.toml:None",
+        "match_type": "config_manifest"
+      }
+    ],
+    "latency_ms": 31722.88,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "answer": "The project does not explicitly state Redis configuration details if it doesn't exist. The provided code (packages/react-router/index.ts) focuses on React Router implementation and doesn\u2019t include any references to Redis or its configuration.  Therefore, the default behavior is unknown based solely on this context.",
+    "citations": [
+      {
+        "file_id": "97ed0f4a-71d2-4445-b4b3-b39aa3d8ca0c",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "396c4e52-fcb4-4e77-9727-96acd5a7cfa7",
+        "file_path": "examples/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "058b3b18-c7b9-41e5-81f9-0ef8b30027c9",
+        "file_path": "packages/react-router/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/react-router/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "b5d312ae-b173-463b-b193-b68e1cbaff68",
+        "file_path": "packages/react-router-node/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/react-router-node/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "096d1e73-75c8-49ad-b857-a4bf1bb58356",
+        "file_path": "packages/create-react-router/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/create-react-router/index.ts:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "mode": "llm_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "repo_summary",
+      "confidence_basis": "unknown"
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "2a1a31ac-f6af-4b83-a749-5d09639be13a",
+    "timestamp": "2026-08-13T05:42:14.499526",
+    "repo": "remix-run/react-router",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got llm_synthesized",
+    "actual_answer": "The project does not explicitly state Redis configuration details if it doesn't exist. The provided code (packages/react-router/index.ts) focuses on React Router implementation and doesn\u2019t include any references to Redis or its configuration.  Therefore, the default behavior is unknown based solely on this context.",
+    "intent": "repo_summary",
+    "retrieval_path": "llm_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "97ed0f4a-71d2-4445-b4b3-b39aa3d8ca0c",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "396c4e52-fcb4-4e77-9727-96acd5a7cfa7",
+        "file_path": "examples/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "058b3b18-c7b9-41e5-81f9-0ef8b30027c9",
+        "file_path": "packages/react-router/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/react-router/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "b5d312ae-b173-463b-b193-b68e1cbaff68",
+        "file_path": "packages/react-router-node/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/react-router-node/index.ts:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "096d1e73-75c8-49ad-b857-a4bf1bb58356",
+        "file_path": "packages/create-react-router/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/create-react-router/index.ts:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "latency_ms": 122298.07,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

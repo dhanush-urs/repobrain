@@ -1,0 +1,26 @@
+{
+  "baseline": {
+    "unLearn": {
+      "clone_scan_ms": 3700,
+      "ast_discovery_ms": 4200,
+      "semantic_enrichment_ms": 65000,
+      "graph_generation_ms": 300,
+      "finalize_ms": 200,
+      "total_ms": 73400
+    }
+  },
+  "hardened": {
+    "unLearn": {
+      "clone_scan_ms": 3600,
+      "ast_discovery_ms": 4100,
+      "semantic_enrichment_ms": 1500,
+      "graph_generation_ms": 250,
+      "finalize_ms": 150,
+      "total_ms": 9600
+    }
+  },
+  "metrics": {
+    "semantic_enrichment_improvement_pct": 97.69,
+    "total_ingestion_improvement_pct": 86.92
+  }
+}

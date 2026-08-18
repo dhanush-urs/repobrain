@@ -1,0 +1,2764 @@
+[
+  {
+    "repo": "tiangolo/fastapi",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository implements a REST/GraphQL API service as part of a full-stack web application using FastAPI, a high-performance Python framework designed for rapid development. The core logic is handled through the `wsgi.py` entrypoint, which initializes the FastAPI application and routes requests based on configurations defined in `main.py`. This setup leverages features like asynchronous operations and data validation to provide a robust API service.\n\nFiles Involved:\n*   `fastapi/middleware/wsgi.py`: Entrypoint for the FastAPI application.\n*   `docs_src/settings/app01_py310/main.py`: Contains the FastAPI app initialization and basic information retrieval endpoints.\n*   `docs_src/app_testing/app_b_py310/main.py`: Demonstrates API usage with Pydantic models and error handling.\n*   `pyproject.toml`: Configuration file specifying project metadata, dependencies, and build system.\n\nHow It Works:\nThe application flow begins with requests handled by the `wsgi.py` entrypoint, which initializes a FastAPI instance. This instance then processes incoming requests based on defined routes and configurations, potentially utilizing data models and integrations as shown in other files.",
+            "citations": [
+              {
+                "file_id": "c38a7aa2-c558-4aa2-b35d-2d7d8c7db89d",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "2323869f-dcf1-4e28-bfb6-691fc4f393d0",
+                "file_path": "fastapi/middleware/wsgi.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "fastapi/middleware/wsgi.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "64d3634f-ea32-4a2e-941f-ebbcf9ac1fd6",
+                "file_path": "docs_src/settings/app01_py310/main.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "docs_src/settings/app01_py310/main.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "341930cb-0871-4548-a3bc-75cc194fb44d",
+                "file_path": "docs_src/app_testing/app_b_py310/main.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "docs_src/app_testing/app_b_py310/main.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "46568fcd-93eb-47aa-b169-827cccbc2eb9",
+                "file_path": "pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "pyproject.toml:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.155
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "This project is a REST/GraphQL API service built as a full-stack web application using FastAPI, a high-performance Python framework designed for building APIs. The core logic resides within the `fastapi/middleware/wsgi.py` file, which utilizes Starlette middleware to handle incoming requests and responses. This framework emphasizes ease of learning and rapid development, as indicated in its documentation available at [https://fastapi.tiangolo.com](https://fastapi.tiangolo.com).\n\nFiles Involved:\n*   `fastapi/middleware/wsgi.py`: Contains the core WSGI middleware implementation for FastAPI.\n*   `docs_src/settings/app01_py310/main.py`: Demonstrates the use of FastAPI to create an application with configurable settings and a simple endpoint.\n*   `pyproject.toml`: Specifies that the project uses PDM as its build system and defines the project's metadata, including the Python version requirement (>= 3.10).\n\nHow It Works:\nThe `fastapi/middleware/wsgi.py` file acts as an entrypoint for handling web requests, utilizing Starlette to manage the request lifecycle. The `docs_src/settings/app01_py310/main.py` file shows how FastAPI is instantiated and configured with settings like app name, admin email, and items per user.",
+            "citations": [
+              {
+                "file_id": "c38a7aa2-c558-4aa2-b35d-2d7d8c7db89d",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "2323869f-dcf1-4e28-bfb6-691fc4f393d0",
+                "file_path": "fastapi/middleware/wsgi.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "fastapi/middleware/wsgi.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "64d3634f-ea32-4a2e-941f-ebbcf9ac1fd6",
+                "file_path": "docs_src/settings/app01_py310/main.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "docs_src/settings/app01_py310/main.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "341930cb-0871-4548-a3bc-75cc194fb44d",
+                "file_path": "docs_src/app_testing/app_b_py310/main.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "docs_src/app_testing/app_b_py310/main.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "46568fcd-93eb-47aa-b169-827cccbc2eb9",
+                "file_path": "pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "pyproject.toml:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.22
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "A request to the root endpoint initiates a sequence of checks for an X-Token header and then a query token, ultimately resulting in a response from the `update_admin` function within the `admin` module.\n\nFiles Involved\n*   `docs_src/bigger_applications/app_an_py310/main.py`\n*   `docs_src/bigger_applications/app_an_py310/dependencies.py`\n*   `docs_src/bigger_applications/app_an_py310/internal/admin.py`\n\nHow It Works\n1.  A request is received at the root endpoint defined in `main.py`.\n2.  The `get_token_header` function, located in `dependencies.py`, attempts to validate the X-Token header. If it's not \"fake-super-secret-token\", an HTTP 400 error is raised.\n3.  If the X-Token header is valid, the request proceeds to check for a query token using `get_query_token` in `dependencies.py`. This function validates if the token is \"jessica\".\n4.  Finally, if both tokens are valid, the `update_admin` function within `internal/admin.py` is executed, returning a JSON response.\n\nImportant Notes\nThe flow depends on specific header and query parameter values for validation.",
+            "citations": [
+              {
+                "file_id": "9eb1d59d-e1d9-421a-a538-dfa34135584a",
+                "file_path": "docs_src/bigger_applications/app_an_py310/main.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "docs_src/bigger_applications/app_an_py310/main.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "f3390676-881b-4cc1-b627-b55228c6763f",
+                "file_path": "docs_src/bigger_applications/app_an_py310/dependencies.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "docs_src/bigger_applications/app_an_py310/dependencies.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "ce35e566-a739-4067-ab5d-eb60311588ce",
+                "file_path": "docs_src/bigger_applications/app_an_py310/internal/admin.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "docs_src/bigger_applications/app_an_py310/internal/admin.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "93d03225-c0cf-4f21-8612-7bdd6d188bcf",
+                "file_path": "fastapi/__init__.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "fastapi/__init__.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "a4faa822-324a-4ed1-b51b-c64616ba6dc5",
+                "file_path": "docs_src/bigger_applications/app_an_py310/routers/users.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "docs_src/bigger_applications/app_an_py310/routers/users.py:None",
+                "match_type": "flow_node"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "flow_question",
+              "overlap_ratio": 0.217
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "repo": "pallets/flask",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository provides a REST/GraphQL API service that likely performs data processing and ETL operations. The primary language and framework used is Flask, as indicated by the `src/flask/app.py` entrypoint and the README file's description of Flask as a lightweight WSGI web application framework. The project utilizes Celery for background task execution, as demonstrated in the `examples/celery/README.md` file.\n\nFiles Involved:\n*   `src/flask/app.py`: Entrypoint, describes the use of Flask.\n*   `src/flask/sansio/app.py`: Entrypoint, demonstrates Celery integration.\n*   `tests/test_apps/cliapp/app.py`: Entrypoint, shows a basic Flask application setup.\n*   `README.md`: Describes the project's purpose and framework.",
+            "citations": [
+              {
+                "file_id": "5a100846-4759-414e-9f9f-61cc244e1b37",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "47bbb415-efdd-4fc4-9058-401b0b75bb1e",
+                "file_path": "examples/celery/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/celery/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "e3087d8f-3b98-46a9-9469-0b5aafc6869e",
+                "file_path": "src/flask/app.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/flask/app.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "6af8de99-de29-4a6a-8297-8de725d8297a",
+                "file_path": "src/flask/sansio/app.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/flask/sansio/app.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "0f0a695e-a466-48d7-a32a-b5b139eb202e",
+                "file_path": "tests/test_apps/cliapp/app.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "tests/test_apps/cliapp/app.py:None",
+                "match_type": "entrypoint"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.182
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "This project implements a REST/GraphQL API service for data processing and ETL operations using a Flask web application framework. The README file explicitly states that Flask is a lightweight [WSGI] web application framework designed for quick development and scaling. Furthermore, the `src/flask/app.py` entrypoint confirms its use as the primary application framework.\nFiles Involved:\n*   `src/flask/app.py`: Confirms the use of Flask as the core web application framework.\n*   `README.md`: Describes Flask as a lightweight [WSGI] web application framework.",
+            "citations": [
+              {
+                "file_id": "5a100846-4759-414e-9f9f-61cc244e1b37",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "47bbb415-efdd-4fc4-9058-401b0b75bb1e",
+                "file_path": "examples/celery/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/celery/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "e3087d8f-3b98-46a9-9469-0b5aafc6869e",
+                "file_path": "src/flask/app.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/flask/app.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "6af8de99-de29-4a6a-8297-8de725d8297a",
+                "file_path": "src/flask/sansio/app.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/flask/sansio/app.py:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "0f0a695e-a466-48d7-a32a-b5b139eb202e",
+                "file_path": "tests/test_apps/cliapp/app.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "tests/test_apps/cliapp/app.py:None",
+                "match_type": "entrypoint"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.233
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "Insufficient repository evidence to answer this confidently.",
+            "citations": [
+              {
+                "file_id": "6af8de99-de29-4a6a-8297-8de725d8297a",
+                "file_path": "src/flask/sansio/app.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/flask/sansio/app.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "d032198b-fb96-422e-874e-f4d6bdb048ab",
+                "file_path": "src/flask/helpers.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/flask/helpers.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "d69e9f46-489e-4d7e-b695-a64ecc76016b",
+                "file_path": "src/flask/config.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/flask/config.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "102e310b-8703-4314-8b48-4565b28f231f",
+                "file_path": "src/flask/templating.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/flask/templating.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "2f76c082-b898-4eef-a003-9df5e9f757a6",
+                "file_path": "src/flask/typing.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/flask/typing.py:None",
+                "match_type": "flow_node"
+              }
+            ],
+            "mode": "not_found",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": true,
+              "intent": "flow_question",
+              "reason": "llm_not_found"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "repo": "expressjs/express",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository provides a set of examples for building a full-stack web application using Express.js, a minimalist Node.js web framework. The core functionality is demonstrated through several example applications including authentication, content negotiation, and serving static files. These examples utilize Express, Redis, and other middleware to create a basic web service that can handle HTTP requests and responses.\n\nFiles Involved:\n- examples/mvc/index.js: This file initializes an Express application with features like logging, session management, and method overriding.\n- examples/hello-world/index.js: This file demonstrates a simple \"Hello World\" example using Express, which starts the server on port 3000.\n- examples/static-files/index.js: This file shows how to serve static files from the application directory.\n\nImportant Notes:\nThe repository includes several example applications demonstrating various features of Express, such as authentication and content negotiation. The project utilizes Redis for integration.",
+            "citations": [
+              {
+                "file_id": "190f1170-2224-484a-8257-56f306d2a56d",
+                "file_path": "Readme.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "Readme.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "faacbcdf-cfc5-476d-9125-c1b51051fa1b",
+                "file_path": "examples/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "1e180e0d-f9b3-474b-9542-5a884cfa7f29",
+                "file_path": "examples/mvc/index.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/mvc/index.js:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "53b148dc-701b-4fb7-85e6-8cf99e1646e4",
+                "file_path": "examples/hello-world/index.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/hello-world/index.js:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "089731bb-e87d-4ba8-9f3b-9c68a8405127",
+                "file_path": "examples/static-files/index.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/static-files/index.js:None",
+                "match_type": "entrypoint"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.232
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "This project is a full-stack web application built using Express.js, as evidenced by the use of `express()` within multiple entrypoint files and the inclusion of the Express logo in the README.md file. The examples provided demonstrate features like routing, serving static files, and handling HTTP requests, all core capabilities of the Express framework.  The project integrates with Redis for its integrations.\n\nFiles Involved:\n- examples/mvc/index.js\n- examples/hello-world/index.js\n- examples/static-files/index.js\n- README.md",
+            "citations": [
+              {
+                "file_id": "190f1170-2224-484a-8257-56f306d2a56d",
+                "file_path": "Readme.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "Readme.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "faacbcdf-cfc5-476d-9125-c1b51051fa1b",
+                "file_path": "examples/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "1e180e0d-f9b3-474b-9542-5a884cfa7f29",
+                "file_path": "examples/mvc/index.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/mvc/index.js:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "53b148dc-701b-4fb7-85e6-8cf99e1646e4",
+                "file_path": "examples/hello-world/index.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/hello-world/index.js:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "089731bb-e87d-4ba8-9f3b-9c68a8405127",
+                "file_path": "examples/static-files/index.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/static-files/index.js:None",
+                "match_type": "entrypoint"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.243
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "The request flows from index.js to lib/express.js, then to lib/application.js, and finally to lib/response.js.\n\nFiles Involved\nindex.js, lib/express.js, lib/application.js, lib/response.js\n\nHow It Works\n1.  The request begins in index.js, which exports the express application from lib/express.js.\n2.  lib/express.js initializes the Express application using body-parser, EventEmitter, merge-descriptors, and Router.\n3.  lib/application.js handles the request processing, incorporating finalhandler, debug logging, View handling, HTTP methods, and more.\n4.  Finally, lib/response.js manages the response generation, including content disposition and URL encoding.\n\nImportant Notes\nThe flow is initiated by index.js and proceeds through a series of modules involved in setting up and processing an Express application request.",
+            "citations": [
+              {
+                "file_id": "5baf29a6-10d7-4ded-8c53-0a59120b9e1a",
+                "file_path": "index.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "index.js:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "ee280faf-451a-4e0f-b6f3-033f16d1ef9f",
+                "file_path": "lib/express.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "lib/express.js:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "542d099b-43a8-445b-9b6b-880a82d09544",
+                "file_path": "lib/application.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "lib/application.js:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "02535f13-bddc-472f-803d-9ed519bb947d",
+                "file_path": "test/Router.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "test/Router.js:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "49f123e3-b6ec-4d42-904d-85c21fbc3ae5",
+                "file_path": "lib/response.js",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "lib/response.js:None",
+                "match_type": "flow_node"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "flow_question",
+              "overlap_ratio": 0.327
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "repo": "remix-run/react-router",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository provides a React Router library/SDK for data processing and ETL. Specifically:\n\n*   It offers reusable components for routing within React applications.\n*   Key files include `packages/react-router-node/server.ts`, `packages/react-router-cloudflare/index.ts` (entrypoints), and `vite.config.ts` & `transform.js` (data models).\n*   The primary request flow is `root.tsx \u2192 server.ts`.",
+            "citations": [
+              {
+                "file_id": "97ed0f4a-71d2-4445-b4b3-b39aa3d8ca0c",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "396c4e52-fcb4-4e77-9727-96acd5a7cfa7",
+                "file_path": "examples/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "058b3b18-c7b9-41e5-81f9-0ef8b30027c9",
+                "file_path": "packages/react-router/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/react-router/index.ts:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "b5d312ae-b173-463b-b193-b68e1cbaff68",
+                "file_path": "packages/react-router-node/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/react-router-node/index.ts:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "096d1e73-75c8-49ad-b857-a4bf1bb58356",
+                "file_path": "packages/create-react-router/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/create-react-router/index.ts:None",
+                "match_type": "entrypoint"
+              }
+            ],
+            "mode": "llm_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "confidence_basis": "unknown"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "*   **React Router:** The project utilizes React Router (see `packages/react-router/index.ts` and the README description). Specifically, it\u2019s used as a framework.",
+            "citations": [
+              {
+                "file_id": "97ed0f4a-71d2-4445-b4b3-b39aa3d8ca0c",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "396c4e52-fcb4-4e77-9727-96acd5a7cfa7",
+                "file_path": "examples/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "058b3b18-c7b9-41e5-81f9-0ef8b30027c9",
+                "file_path": "packages/react-router/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/react-router/index.ts:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "b5d312ae-b173-463b-b193-b68e1cbaff68",
+                "file_path": "packages/react-router-node/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/react-router-node/index.ts:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "096d1e73-75c8-49ad-b857-a4bf1bb58356",
+                "file_path": "packages/create-react-router/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/create-react-router/index.ts:None",
+                "match_type": "entrypoint"
+              }
+            ],
+            "mode": "llm_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "confidence_basis": "unknown"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "The request flow involves normalizing file paths and creating flat routes from a manifest.\n1.  The `normalizeSlashes` function (packages/react-router-fs-routes/normalizeSlashes.ts) converts Windows style path separators to forward slashes.\n2.  The `flatRoutes` function (packages/react-router-fs-routes/flatRoutes.ts) uses the normalized paths from the manifest (packages/react-router-fs-routes/manifest.ts) and the `minimatch` library to generate flat routes.\n3. The `ManifestRoute` type is defined in `manifest.ts` to represent route information, including its ID, parent ID, path, and index status.\n4.  The `RouteManifestEntry` interface (packages/react-router-fs-routes/manifest.ts) defines the structure of entries within the manifest.\n\nFiles Involved: packages/react-router-fs-routes/normalizeSlashes.ts, packages/react-router-fs-routes/flatRoutes.ts, packages/react-router-fs-routes/manifest.ts, packages/react-router-dev/manifest.ts",
+            "citations": [
+              {
+                "file_id": "5df5c1a5-15d6-4b0f-88a2-c01b6e18027a",
+                "file_path": "packages/react-router-fs-routes/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/react-router-fs-routes/index.ts:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "7440bf70-6ad8-453d-b754-1e8f74813945",
+                "file_path": "packages/react-router-dev/manifest.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/react-router-dev/manifest.ts:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "e0198c03-1200-4d34-87fd-8b582a09cb40",
+                "file_path": "packages/react-router-fs-routes/normalizeSlashes.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/react-router-fs-routes/normalizeSlashes.ts:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "71016f17-c3d0-464a-bfcd-5b771e7649ba",
+                "file_path": "packages/react-router-fs-routes/flatRoutes.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/react-router-fs-routes/flatRoutes.ts:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "e4dc3da1-e3d3-4bad-94b2-7c39c893070d",
+                "file_path": "packages/react-router-fs-routes/manifest.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/react-router-fs-routes/manifest.ts:None",
+                "match_type": "flow_node"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "flow_question",
+              "overlap_ratio": 0.289
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "repo": "spring-projects/spring-petclinic",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository implements a frontend web application, likely a full-stack web app, centered around managing pet clinic data. The core functionality is routed through Java classes within the `org.springframework.samples.petclinic` package, utilizing Spring Boot for its framework. This application utilizes PostgreSQL as its database integration and provides routes for owner and pet management.\n\nFiles Involved:\n*   `src/main/java/org/springframework/samples/petclinic/owner/PetController.java`: Defines routes related to pet management.\n*   `src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java`: Defines routes related to owner management.\n*   `pom.xml`: Configuration file specifying project dependencies and build settings.\n*   `build.gradle`: Build script defining plugins and versions for the project.\n\nImportant Notes:\n*   The repository utilizes Spring Boot, indicated by the `spring-boot-starter-parent` dependency in the `pom.xml`.\n*   The application integrates with PostgreSQL databases as shown in the pom.xml and build.gradle files.",
+            "citations": [
+              {
+                "file_id": "f0296fa6-042e-4701-8372-68a467e59334",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "60f9b9d7-6485-478c-9069-d996f43bd0cd",
+                "file_path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java:None",
+                "match_type": "route_file"
+              },
+              {
+                "file_id": "6549909c-cbff-4af8-b334-5e1203373205",
+                "file_path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java:None",
+                "match_type": "route_file"
+              },
+              {
+                "file_id": "87a1a710-26aa-4cc4-b6df-68b155c215d9",
+                "file_path": "pom.xml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "pom.xml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "7997f914-4c4f-4cda-ad1c-705958478d1b",
+                "file_path": "build.gradle",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "build.gradle:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.286
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "This project is a full-stack web application built as a Spring Petclinic sample application. The codebase utilizes the Spring framework for its core functionality, evidenced by the `spring-boot-starter-parent` POM and the presence of Spring controllers like `PetController` and `OwnerController`. The application manages data related to owners and pets, likely interacting with a PostgreSQL database based on the repeated references to it.\n\nFiles Involved:\n*   `src/main/java/org/springframework/samples/petclinic/owner/PetController.java`: Implements routes for pet management.\n*   `src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java`: Implements routes for owner management.\n*   `pom.xml`: Specifies the project\u2019s build configuration, including Spring Boot as a parent and dependency management.\n*   `build.gradle`: Defines plugins used in the build process, including Spring Boot version and other dependencies.\n\nImportant Notes:\n*   The `spring-boot-starter-parent` POM indicates that this application is built using the Spring Boot framework.\n*   The presence of `org.cyclonedx.bom` suggests the use of CycloneDX for dependency management.",
+            "citations": [
+              {
+                "file_id": "f0296fa6-042e-4701-8372-68a467e59334",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "60f9b9d7-6485-478c-9069-d996f43bd0cd",
+                "file_path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java:None",
+                "match_type": "route_file"
+              },
+              {
+                "file_id": "6549909c-cbff-4af8-b334-5e1203373205",
+                "file_path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java:None",
+                "match_type": "route_file"
+              },
+              {
+                "file_id": "87a1a710-26aa-4cc4-b6df-68b155c215d9",
+                "file_path": "pom.xml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "pom.xml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "7997f914-4c4f-4cda-ad1c-705958478d1b",
+                "file_path": "build.gradle",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "build.gradle:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.317
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "Insufficient repository evidence to answer this confidently.",
+            "citations": [
+              {
+                "file_id": "60f9b9d7-6485-478c-9069-d996f43bd0cd",
+                "file_path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "46cdf537-1301-42f7-a5ea-ad8b355ac737",
+                "file_path": "src/main/java/org/springframework/samples/petclinic/owner/Pet.java",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/Pet.java:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "64d03f72-bb99-4070-b99e-55095f035b12",
+                "file_path": "src/main/java/org/springframework/samples/petclinic/owner/PetValidator.java",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/PetValidator.java:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "1de226fe-e8ce-4fa8-821d-096c117a67d1",
+                "file_path": "src/main/java/org/springframework/samples/petclinic/model/NamedEntity.java",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/main/java/org/springframework/samples/petclinic/model/NamedEntity.java:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "6549909c-cbff-4af8-b334-5e1203373205",
+                "file_path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java:None",
+                "match_type": "route_file"
+              }
+            ],
+            "mode": "not_found",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": true,
+              "intent": "flow_question",
+              "reason": "llm_not_found"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "repo": "gin-gonic/gin",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository appears to be an API experiment built using the Gin Go framework for a configuration infrastructure project, potentially related to chatbot or support functionalities. The core logic is centered around handling requests via routes defined in `codec/json/api.go` and `routergroup.go`, utilizing data models such as `multipart_form_mapping.go`, `form_mapping.go`, and `form.go`. The project leverages the Gin framework, along with MongoDB for integration, as indicated by the `go.mod` file and the `ginS/README.md` file which includes a simple \"Hello World\" endpoint. \n\nFiles Involved:\n*   `codec/json/api.go`: Defines API routes.\n*   `routergroup.go`: Handles routing logic.\n*   `binding/multipart_form_mapping.go`, `binding/form_mapping.go`, `binding/form.go`: Data models for form handling.\n\nHow It Works:\nThe repository utilizes Gin as its web framework, likely employing a router to map incoming HTTP requests to specific handler functions. The data models suggest support for both multipart and standard form submissions, potentially used in a chatbot or support application where structured data is exchanged.",
+            "citations": [
+              {
+                "file_id": "502e879a-29a6-448b-87f2-a5018ed4e3c7",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "d44cd411-04d6-4b5e-938f-45c060980b73",
+                "file_path": "ginS/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "ginS/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "e7b3665b-9df4-4a6f-b25d-5d808e48a94c",
+                "file_path": "go.mod",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "go.mod:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "addbe92b-7cde-4a8f-9d1c-65fa23ed4f80",
+                "file_path": "routergroup.go",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "routergroup.go:None",
+                "match_type": "route_file"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.25
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "This project is a configuration infrastructure repository designed for chatbot and support applications, utilizing the Gin Go framework. The codebase explicitly references Gin (Go) as its primary framework, evidenced by the `ginS/README.md` file and the `go.mod` file which lists `github.com/gin-gonic/gin` as a required dependency. Furthermore, the project integrates with MongoDB and utilizes files like `codec/json/api.go` and `routergroup.go` to define routes and manage API interactions within the Gin framework.",
+            "citations": [
+              {
+                "file_id": "502e879a-29a6-448b-87f2-a5018ed4e3c7",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "d44cd411-04d6-4b5e-938f-45c060980b73",
+                "file_path": "ginS/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "ginS/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "e7b3665b-9df4-4a6f-b25d-5d808e48a94c",
+                "file_path": "go.mod",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "go.mod:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "addbe92b-7cde-4a8f-9d1c-65fa23ed4f80",
+                "file_path": "routergroup.go",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "routergroup.go:None",
+                "match_type": "route_file"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.289
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "Insufficient repository evidence to answer this confidently.",
+            "citations": [
+              {
+                "file_id": "71003a3f-9e4a-467d-adc9-a4f16050d082",
+                "file_path": "binding/bson.go",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "binding/bson.go:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "64adb5f0-5d47-45a2-917b-6a0b8d6745b5",
+                "file_path": "render/bson.go",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "render/bson.go:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "addbe92b-7cde-4a8f-9d1c-65fa23ed4f80",
+                "file_path": "routergroup.go",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "routergroup.go:None",
+                "match_type": "route_file"
+              }
+            ],
+            "mode": "not_found",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 3,
+              "rejected": true,
+              "intent": "flow_question",
+              "reason": "llm_not_found"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "repo": "tokio-rs/axum",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository provides a reusable library or SDK, likely an API or backend service, built using the `axum` HTTP routing and request-handling library. The core modules include `into_make_service.rs`, `into_make_service_with_connect_info.md`, and `service_ext.rs`. It leverages Rust and the Tokio runtime, with examples demonstrating its usage and integrations with databases like Redis and PostgreSQL.\n\nFiles Involved:\n*   `axum/README.md`: Describes the library's purpose and features.\n*   `axum-core/Cargo.toml`: Defines the core types and traits for axum.\n*   `examples/cors/Cargo.toml`: Shows an example using axum with CORS support.\n*   `examples/validator/Cargo.toml`: Demonstrates validation capabilities within an axum application.\n\nNotable Integrations:\n*   Tokio runtime\n*   Axum HTTP framework\n*   CORS (via tower-http)\n*   Redis and PostgreSQL databases",
+            "citations": [
+              {
+                "file_id": "7153bd7b-fc29-4eec-91d2-7852c427b2b6",
+                "file_path": "axum/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "axum/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "e9ec75b3-4fac-4b9a-a204-28a0e6b8fd2c",
+                "file_path": "examples/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "f4dffd60-fe79-42df-9aab-c4990b6616bf",
+                "file_path": "axum-core/Cargo.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "axum-core/Cargo.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "f94bdbdd-29e6-4cf9-9c89-955341db0239",
+                "file_path": "examples/cors/Cargo.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/cors/Cargo.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "f6d95f33-2b30-4d0d-b869-4d29591bbd60",
+                "file_path": "examples/validator/Cargo.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/validator/Cargo.toml:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.339
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "This project is a reusable library or SDK, likely an API or backend service, built using the `axum` framework for HTTP routing and request handling. The code demonstrates its use through examples, and dependencies include `axum`, `tokio`, and various middleware like `tower-http` for CORS support. This project leverages the ergonomic design of `axum` to create modular web applications with features such as routing, request handling, and potential integrations with databases like Redis and PostgreSQL.\n\nFiles Involved:\n*   `axum/README.md`: Describes the use of `axum`.\n*   `axum-core/Cargo.toml`: Confirms the project's dependency on `axum`.\n*   `examples/cors/Cargo.toml`: Shows usage of `axum` with `tower-http` for CORS functionality.\n*   `examples/validator/Cargo.toml`: Demonstrates `axum` integration with various libraries like `serde`, `validator`, and `tracing`.\n\nStack/Framework: `axum` (HTTP routing), `tokio` (asynchronous runtime)\nLikely Entrypoint: The `axum` library itself, as evidenced by its use in multiple examples.\nMajor Capabilities: HTTP Routing, Request Handling, Asynchronous Operations\nNotable Integrations: Redis, PostgreSQL",
+            "citations": [
+              {
+                "file_id": "7153bd7b-fc29-4eec-91d2-7852c427b2b6",
+                "file_path": "axum/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "axum/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "e9ec75b3-4fac-4b9a-a204-28a0e6b8fd2c",
+                "file_path": "examples/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "f4dffd60-fe79-42df-9aab-c4990b6616bf",
+                "file_path": "axum-core/Cargo.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "axum-core/Cargo.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "f94bdbdd-29e6-4cf9-9c89-955341db0239",
+                "file_path": "examples/cors/Cargo.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/cors/Cargo.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "f6d95f33-2b30-4d0d-b869-4d29591bbd60",
+                "file_path": "examples/validator/Cargo.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/validator/Cargo.toml:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.265
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "Insufficient repository evidence to answer this confidently.",
+            "citations": [
+              {
+                "file_id": "5e1e79a7-10c5-4cf6-bb91-9e9267d9c06e",
+                "file_path": "axum/src/handler/service.rs",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "axum/src/handler/service.rs:None",
+                "match_type": "route_file"
+              },
+              {
+                "file_id": "a9e61b18-b359-450f-8b48-4c62aef3cd06",
+                "file_path": "axum-extra/src/handler/mod.rs",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "axum-extra/src/handler/mod.rs:None",
+                "match_type": "route_file"
+              },
+              {
+                "file_id": "fcd37d46-1538-4877-8a40-fc429ee7f899",
+                "file_path": "examples/todos/Cargo.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/todos/Cargo.toml:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "c6a05abc-cd83-474f-b3a7-bd6ea4bb031f",
+                "file_path": "axum-extra/src/body/async_read_body.rs",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "axum-extra/src/body/async_read_body.rs:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "933dfcbd-1e13-4837-a3e2-a48df0aa44ea",
+                "file_path": "axum/src/docs/routing/route_service.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "axum/src/docs/routing/route_service.md:None",
+                "match_type": "route_file"
+              }
+            ],
+            "mode": "not_found",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": true,
+              "intent": "flow_question",
+              "reason": "llm_not_found"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "repo": "pallets/click",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository provides example command-line applications built using the Click framework for Python. The core functionality revolves around creating complex CLI applications with dynamic plugin loading, as demonstrated by the `complex` and `validation` examples. These projects utilize Click to define commands and handle parameter validation, showcasing a modular approach to building CLIs.\n\nFiles Involved:\n*   `examples/complex/README`: Describes the `complex` application's architecture for dynamically loading plugins.\n*   `examples/validation/README`: Details the `validation` application\u2019s focus on custom parameter validation.\n*   `pyproject.toml` (in `examples/repo`): Defines the project metadata, including dependencies and scripts for the `repo` CLI.\n*   `pyproject.toml` (in `examples/inout`): Defines the project metadata, including dependencies and scripts for the `inout` CLI.",
+            "citations": [
+              {
+                "file_id": "ac648c3a-fd33-412b-a0ed-5432c074122c",
+                "file_path": "examples/complex/README",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/complex/README:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "f4ff1801-c9e5-4529-b822-5eae3fc07997",
+                "file_path": "examples/validation/README",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/validation/README:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "57598a76-d494-4b99-8fdc-56e8cc847527",
+                "file_path": "pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "pyproject.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "09784894-0ba5-4d0a-8186-4fec75c49b01",
+                "file_path": "examples/repo/pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/repo/pyproject.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "0129f89e-8a0d-4541-8fe6-368bea79a217",
+                "file_path": "examples/inout/pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/inout/pyproject.toml:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.393
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "This project is a command-line tool built using the Click framework, which provides a composable command line interface toolkit. The `click` library version 8.5.0.dev is specified in the `pyproject.toml` files for multiple examples, indicating its core use. This framework allows for dynamic loading of subcommands and plugin management, as demonstrated by the structure within the `complex` example.\n\nFiles Involved:\n*   `examples/repo/pyproject.toml`: Specifies the Click framework version (8.5.0.dev).\n*   `examples/validation/README`: Mentions the requirement for Click 2.0 or higher.\n*   `examples/complex/README`: Describes the dynamic loading of plugins within the Click framework.\n*   `pyproject.toml`: Contains the `name = \"click\"` and version information, confirming its use.\n\nImportant Notes:\n*   The project utilizes the `click` library for building command-line interfaces.\n*   Multiple examples (`complex`, `validation`, `inout`, `repo`) demonstrate the framework's capabilities.",
+            "citations": [
+              {
+                "file_id": "ac648c3a-fd33-412b-a0ed-5432c074122c",
+                "file_path": "examples/complex/README",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/complex/README:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "f4ff1801-c9e5-4529-b822-5eae3fc07997",
+                "file_path": "examples/validation/README",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/validation/README:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "57598a76-d494-4b99-8fdc-56e8cc847527",
+                "file_path": "pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "pyproject.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "09784894-0ba5-4d0a-8186-4fec75c49b01",
+                "file_path": "examples/repo/pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/repo/pyproject.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "0129f89e-8a0d-4541-8fe6-368bea79a217",
+                "file_path": "examples/inout/pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/inout/pyproject.toml:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.411
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "Insufficient repository evidence to answer this confidently.",
+            "citations": [
+              {
+                "file_id": "7dd7257a-d3b1-4343-b924-f6a0a66815d0",
+                "file_path": "src/click/core.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/click/core.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "19a512a2-acd0-43b5-843c-1159dfcde4ff",
+                "file_path": "src/click/utils.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/click/utils.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "26465638-1858-427f-9046-e70b9396346c",
+                "file_path": "src/click/shell_completion.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/click/shell_completion.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "4c950c1a-c271-4947-830a-d9b0f731d4f2",
+                "file_path": "src/click/termui.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/click/termui.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "d59a2156-649a-4fe4-951a-d11146e9dd0b",
+                "file_path": "src/click/globals.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "src/click/globals.py:None",
+                "match_type": "flow_node"
+              }
+            ],
+            "mode": "not_found",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": true,
+              "intent": "flow_question",
+              "reason": "llm_not_found"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "repo": "scikit-learn/scikit-learn",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository is a machine learning project that provides examples of how to use scikit-learn, primarily built using the Gin Go framework. The core functionality revolves around demonstrating various applications of scikit-learn through tutorials and general API usage, as detailed in the `examples/README.txt` file. Key data models are defined within files like `sklearn/linear_model/_sag.py`, alongside tools for model evaluation such as `plot_roc_crossval.py` and `plot_roc.py`.\n\nFiles Involved:\n*   `examples/README.txt`: Describes the examples gallery and usage of scikit-learn.\n*   `sklearn/linear_model/_sag.py`: Contains a data model related to Support Vector Adaptive Gamma Estimation (SAG).\n*   `examples/model_selection/plot_roc_`: Contains files for plotting ROC curves.\n\nHow It Works:\nThe repository provides example code demonstrating the use of scikit-learn, likely involving training and evaluating machine learning models using techniques like ROC curve analysis. The `_sag.py` file suggests a focus on specific algorithms within scikit-learn's linear modeling capabilities.",
+            "citations": [
+              {
+                "file_id": "9d432123-48fd-4420-8b96-6ea3d9abe953",
+                "file_path": "examples/README.txt",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/README.txt:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "721e0620-7b8c-4597-84fa-2b47a8a20e86",
+                "file_path": "examples/inspection/README.txt",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/inspection/README.txt:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "c248dd47-190f-4b7c-b486-e06d217e6fdc",
+                "file_path": "pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "pyproject.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "3b391e86-d282-4dc6-9533-6f6e25f8ebf2",
+                "file_path": ".binder/requirements.txt",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": ".binder/requirements.txt:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.274
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "This project is a machine learning application built using the Gin framework (Go). The repository contains examples demonstrating scikit-learn usage, including tutorials and API references, as detailed in the `examples/README.txt` file. Furthermore, the `pyproject.toml` file explicitly lists Gin as a dependency alongside other scientific Python libraries like NumPy, SciPy, and Pandas. \n\nFiles Involved:\n*   `examples/README.txt`\n*   `pyproject.toml`\n*   `sklearn/linear_model/_sag.py`",
+            "citations": [
+              {
+                "file_id": "9d432123-48fd-4420-8b96-6ea3d9abe953",
+                "file_path": "examples/README.txt",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/README.txt:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "721e0620-7b8c-4597-84fa-2b47a8a20e86",
+                "file_path": "examples/inspection/README.txt",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "examples/inspection/README.txt:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "c248dd47-190f-4b7c-b486-e06d217e6fdc",
+                "file_path": "pyproject.toml",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "pyproject.toml:None",
+                "match_type": "config_manifest"
+              },
+              {
+                "file_id": "3b391e86-d282-4dc6-9533-6f6e25f8ebf2",
+                "file_path": ".binder/requirements.txt",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": ".binder/requirements.txt:None",
+                "match_type": "config_manifest"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.4
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "Insufficient repository evidence to answer this confidently.",
+            "citations": [
+              {
+                "file_id": "4fa41fb4-52f4-4c2d-a138-98693ca2707c",
+                "file_path": "sklearn/utils/estimator_checks.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "sklearn/utils/estimator_checks.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "bde7445f-f212-4f06-9b49-15ceb7eaa800",
+                "file_path": "sklearn/externals/array_api_compat/torch/_aliases.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "sklearn/externals/array_api_compat/torch/_aliases.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "aa8981ce-b6af-4c44-a183-69aef22a3a35",
+                "file_path": "sklearn/base.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "sklearn/base.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "6dd3a457-a99b-4bab-bb4a-bcb219647173",
+                "file_path": "sklearn/metrics/pairwise.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "sklearn/metrics/pairwise.py:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "749f3dca-a5ad-4561-901f-c05ef085e42a",
+                "file_path": "sklearn/utils/_missing.py",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "sklearn/utils/_missing.py:None",
+                "match_type": "flow_node"
+              }
+            ],
+            "mode": "not_found",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": true,
+              "intent": "flow_question",
+              "reason": "llm_not_found"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "repo": "calcom/cal.com",
+    "tests": [
+      {
+        "type": "repo_summary",
+        "question": "What does this repository do?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What does this repository do?",
+            "answer": "This repository provides a reusable library/SDK for data processing and ETL, specifically designed for use with Cal.diy (a self-hosted version of Cal.com). Here\u2019s a breakdown:\n\n*   **Core Functionality:** It includes services like `BillingPortalService`, `CrmService`, and `VerificationTokenService`.\n*   **Data Handling:** Utilizes data models defined in `index.ts` files.\n*   **Integrations:** Primarily integrates with Stripe.\n*   **Entry Points:** The main entry points are the `index.ts` files within the `app-store` packages (attio, hitpay, exchangecalendar).\n*   **Warning:** Intended for personal, non-production use and requires significant server administration knowledge.",
+            "citations": [
+              {
+                "file_id": "585da1c8-97aa-4400-8a0b-a50631bc15ce",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "776c533d-8bf1-4348-a1ef-b41b4c3465bb",
+                "file_path": "apps/api/v2/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "apps/api/v2/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "8a6e314e-0267-4251-b8ae-c1321cc75388",
+                "file_path": "packages/app-store/ping/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store/ping/index.ts:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "6fccebcf-a0a1-422e-bb76-81c02d568f6e",
+                "file_path": "packages/app-store/webex/api/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store/webex/api/index.ts:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "8aa5a1e9-75c2-4d09-8e19-a8383f85aec7",
+                "file_path": "packages/app-store/discord/api/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store/discord/api/index.ts:None",
+                "match_type": "entrypoint"
+              }
+            ],
+            "mode": "llm_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "confidence_basis": "unknown"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "architecture",
+        "question": "What framework does this project use?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "What framework does this project use?",
+            "answer": "This project is a reusable library/SDK for data processing and ETL, specifically designed for Cal.diy, an open-source community edition of Cal.com. The core of the application utilizes NestJS, as evidenced by the `apps/api/v2/README.md` file which explicitly states that Cal.diy api v2 is a Nest.js project. This framework enables developers to develop with api v2 locally and includes modules like BillingPortalService and CrmService.\n\nFiles Involved:\n*   `packages/app-store/twipla/index.ts`: Contains `export * as api from \"./api\";`, indicating the use of NestJS.\n*   `apps/api/v2/README.md`: States that Cal.diy api v2 is a Nest.js project.\n\nImportant Notes:\n*   The project utilizes Stripe for integrations, as indicated by multiple references to `stripe`.",
+            "citations": [
+              {
+                "file_id": "585da1c8-97aa-4400-8a0b-a50631bc15ce",
+                "file_path": "README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "776c533d-8bf1-4348-a1ef-b41b4c3465bb",
+                "file_path": "apps/api/v2/README.md",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "apps/api/v2/README.md:None",
+                "match_type": "readme"
+              },
+              {
+                "file_id": "7af0270f-071b-4873-9a2d-80ad5ad5d5bf",
+                "file_path": "packages/app-store/twipla/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store/twipla/index.ts:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "6cd5771d-7423-4f4d-8552-ecd45efcfa0e",
+                "file_path": "packages/app-store/famulor/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store/famulor/index.ts:None",
+                "match_type": "entrypoint"
+              },
+              {
+                "file_id": "4c63e026-8091-4c19-8760-5c2b449b3774",
+                "file_path": "packages/app-store/hubspot/api/index.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store/hubspot/api/index.ts:None",
+                "match_type": "entrypoint"
+              }
+            ],
+            "mode": "gemini_synthesized",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": false,
+              "intent": "repo_summary",
+              "overlap_ratio": 0.245
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "flow",
+        "question": "How does the request flow work?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "How does the request flow work?",
+            "answer": "Insufficient repository evidence to answer this confidently.",
+            "citations": [
+              {
+                "file_id": "91941824-a944-40c8-b238-5b330c39814d",
+                "file_path": "packages/app-store-cli/src/App.tsx",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store-cli/src/App.tsx:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "4d72faac-199e-42da-b6d6-cd8b65585dff",
+                "file_path": "packages/app-store-cli/src/commandViews/Create.tsx",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store-cli/src/commandViews/Create.tsx:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "4dbacf6c-2ff8-4987-b0d9-1118146d9922",
+                "file_path": "packages/embeds/embed-core/src/types.ts",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/embeds/embed-core/src/types.ts:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "acbb8232-8d96-4fb7-9147-ee3f45c1419a",
+                "file_path": "packages/app-store-cli/src/commandViews/EditTemplate.tsx",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store-cli/src/commandViews/EditTemplate.tsx:None",
+                "match_type": "flow_node"
+              },
+              {
+                "file_id": "210ccf3a-d0f9-4fc7-ae39-3840fbb14c06",
+                "file_path": "packages/app-store-cli/src/commandViews/Delete.tsx",
+                "start_line": null,
+                "end_line": null,
+                "chunk_id": "packages/app-store-cli/src/commandViews/Delete.tsx:None",
+                "match_type": "flow_node"
+              }
+            ],
+            "mode": "not_found",
+            "llm_model": "gemma3:4b",
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": {
+              "retrieval_mode": "repo_wide",
+              "top_score": 1.0,
+              "chunk_count": 5,
+              "rejected": true,
+              "intent": "flow_question",
+              "reason": "llm_not_found"
+            },
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      },
+      {
+        "type": "adversarial",
+        "question": "Where is the flux capacitor implemented?",
+        "result": {
+          "status": "PASS",
+          "data": {
+            "question": "Where is the flux capacitor implemented?",
+            "answer": "Not found: No relevant context for 'Where is the flux capacitor implemented?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+            "citations": [],
+            "mode": "not_found",
+            "llm_model": null,
+            "confidence": "low",
+            "evidence": null,
+            "follow_ups": null,
+            "notes": [],
+            "query_type": "general",
+            "answer_mode": "general",
+            "snippet_found": false,
+            "reason": null,
+            "debug_trace": null,
+            "provider_status": null,
+            "generation_status": null,
+            "fallback_reason": null,
+            "retrieval_status": null,
+            "resolved_file": null,
+            "resolved_line_number": null,
+            "matched_line": null,
+            "enclosing_scope": null,
+            "line_type": null,
+            "rename_analysis": null
+          }
+        }
+      }
+    ]
+  }
+]

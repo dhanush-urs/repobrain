@@ -1,0 +1,122 @@
+[
+  {
+    "repository": "tiangolo/fastapi",
+    "commit": "main",
+    "files": 3138,
+    "languages": [
+      {
+        "name": "Markdown",
+        "count": 1692
+      },
+      {
+        "name": "Python",
+        "count": 1136
+      },
+      {
+        "name": "SVG",
+        "count": 56
+      },
+      {
+        "name": "Shell",
+        "count": 5
+      },
+      {
+        "name": "HTML",
+        "count": 4
+      },
+      {
+        "name": "JavaScript",
+        "count": 4
+      },
+      {
+        "name": "CSS",
+        "count": 3
+      }
+    ],
+    "entities": 0,
+    "edges": 0,
+    "embeddings": 3138,
+    "ingestion_time": 0,
+    "status": "embedded"
+  },
+  {
+    "repository": "pallets/flask",
+    "commit": "main",
+    "files": 236,
+    "languages": [
+      {
+        "name": "Python",
+        "count": 83
+      },
+      {
+        "name": "reStructuredText",
+        "count": 79
+      },
+      {
+        "name": "HTML",
+        "count": 20
+      },
+      {
+        "name": "Markdown",
+        "count": 6
+      },
+      {
+        "name": "SVG",
+        "count": 3
+      },
+      {
+        "name": "CSS",
+        "count": 2
+      },
+      {
+        "name": "SQL",
+        "count": 2
+      },
+      {
+        "name": "Batch",
+        "count": 1
+      },
+      {
+        "name": "Makefile",
+        "count": 1
+      },
+      {
+        "name": "Shell",
+        "count": 1
+      }
+    ],
+    "entities": 0,
+    "edges": 0,
+    "embeddings": 236,
+    "ingestion_time": 0,
+    "status": "embedded"
+  },
+  {
+    "repository": "expressjs/express",
+    "commit": "main",
+    "files": 213,
+    "languages": [
+      {
+        "name": "JavaScript",
+        "count": 141
+      },
+      {
+        "name": "HTML",
+        "count": 8
+      },
+      {
+        "name": "CSS",
+        "count": 4
+      },
+      {
+        "name": "Markdown",
+        "count": 4
+      }
+    ],
+    "entities": 0,
+    "edges": 0,
+    "embeddings": 213,
+    "ingestion_time": 0,
+    "status": "embedded"
+  }
+]

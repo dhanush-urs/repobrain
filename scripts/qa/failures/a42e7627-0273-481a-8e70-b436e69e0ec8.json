@@ -1,0 +1,94 @@
+{
+  "payload": {
+    "question": "Where is /fake-super-secret-api?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "Where is /fake-super-secret-api?",
+    "answer": "*   The `prismaMock` module is imported from `packages/features/bookings/lib/handleNewBooking/test/fresh-booking.test.ts`.",
+    "citations": [
+      {
+        "file_id": "29f8f9f6-17c2-40f6-8f7d-7f11eb9d7b9e",
+        "file_path": "packages/features/bookings/lib/handleNewBooking/test/fresh-booking.test.ts",
+        "start_line": 1,
+        "end_line": 15,
+        "chunk_id": "packages/features/bookings/lib/handleNewBooking/test/fresh-booking.test.ts:1",
+        "match_type": "graph_neighbor"
+      },
+      {
+        "file_id": "a9913583-872d-4f22-9dca-32ef6b24192d",
+        "file_path": "packages/features/bookings/lib/handleNewBooking/test/post-booking-handling.test.ts",
+        "start_line": 1,
+        "end_line": 15,
+        "chunk_id": "packages/features/bookings/lib/handleNewBooking/test/post-booking-handling.test.ts:1",
+        "match_type": "graph_neighbor"
+      }
+    ],
+    "mode": "llm_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 0.698,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "symbol_lookup",
+      "confidence_basis": "unknown"
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "a42e7627-0273-481a-8e70-b436e69e0ec8",
+    "timestamp": "2026-08-12T14:31:06.986667",
+    "repo": "calcom/cal.com",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "Where is /fake-super-secret-api?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got llm_synthesized",
+    "actual_answer": "*   The `prismaMock` module is imported from `packages/features/bookings/lib/handleNewBooking/test/fresh-booking.test.ts`.",
+    "intent": "symbol_lookup",
+    "retrieval_path": "llm_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "29f8f9f6-17c2-40f6-8f7d-7f11eb9d7b9e",
+        "file_path": "packages/features/bookings/lib/handleNewBooking/test/fresh-booking.test.ts",
+        "start_line": 1,
+        "end_line": 15,
+        "chunk_id": "packages/features/bookings/lib/handleNewBooking/test/fresh-booking.test.ts:1",
+        "match_type": "graph_neighbor"
+      },
+      {
+        "file_id": "a9913583-872d-4f22-9dca-32ef6b24192d",
+        "file_path": "packages/features/bookings/lib/handleNewBooking/test/post-booking-handling.test.ts",
+        "start_line": 1,
+        "end_line": 15,
+        "chunk_id": "packages/features/bookings/lib/handleNewBooking/test/post-booking-handling.test.ts:1",
+        "match_type": "graph_neighbor"
+      }
+    ],
+    "latency_ms": 83671.51,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

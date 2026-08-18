@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "What database does this repository use if there is no database?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What database does this repository use if there is no database?",
+    "answer": "This repository provides a set of examples for building a full-stack web application using Node.js and Express.js. The core functionality is demonstrated through several example modules including authentication, content negotiation, and static file serving. The project utilizes Express as its primary framework, as evidenced by the numerous `require('../..')` statements within the entrypoint files. Key integrations include Redis, as indicated in the repository summary and request flow description.",
+    "citations": [
+      {
+        "file_id": "190f1170-2224-484a-8257-56f306d2a56d",
+        "file_path": "Readme.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "Readme.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "faacbcdf-cfc5-476d-9125-c1b51051fa1b",
+        "file_path": "examples/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "1e180e0d-f9b3-474b-9542-5a884cfa7f29",
+        "file_path": "examples/mvc/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/mvc/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "53b148dc-701b-4fb7-85e6-8cf99e1646e4",
+        "file_path": "examples/hello-world/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/hello-world/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "089731bb-e87d-4ba8-9f3b-9c68a8405127",
+        "file_path": "examples/static-files/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/static-files/index.js:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "mode": "gemini_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "repo_summary",
+      "overlap_ratio": 0.233
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "02338d2d-dff0-42de-9c95-733529c9808d",
+    "timestamp": "2026-08-12T18:06:16.807578",
+    "repo": "expressjs/express",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What database does this repository use if there is no database?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got gemini_synthesized",
+    "actual_answer": "This repository provides a set of examples for building a full-stack web application using Node.js and Express.js. The core functionality is demonstrated through several example modules including authentication, content negotiation, and static file serving. The project utilizes Express as its primary framework, as evidenced by the numerous `require('../..')` statements within the entrypoint files. Key integrations include Redis, as indicated in the repository summary and request flow description.",
+    "intent": "repo_summary",
+    "retrieval_path": "gemini_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "190f1170-2224-484a-8257-56f306d2a56d",
+        "file_path": "Readme.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "Readme.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "faacbcdf-cfc5-476d-9125-c1b51051fa1b",
+        "file_path": "examples/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "1e180e0d-f9b3-474b-9542-5a884cfa7f29",
+        "file_path": "examples/mvc/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/mvc/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "53b148dc-701b-4fb7-85e6-8cf99e1646e4",
+        "file_path": "examples/hello-world/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/hello-world/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "089731bb-e87d-4ba8-9f3b-9c68a8405127",
+        "file_path": "examples/static-files/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/static-files/index.js:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "latency_ms": 79669.61,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

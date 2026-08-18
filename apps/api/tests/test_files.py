@@ -11,7 +11,7 @@ def _create_repo(client, suffix="file-test"):
         "/api/v1/repos",
         json={"repo_url": f"https://github.com/example/{suffix}", "branch": "main"},
     )
-    assert r.status_code in (200, 201)
+    assert r.status_code in (200, 201, 202)
     return r.json()["id"]
 
 

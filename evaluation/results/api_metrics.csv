@@ -1,0 +1,8 @@
+Repository,Ground Truth,Detected,Precision,Recall,F1
+TODO_List,0,0,1.0,1.0,1.0
+spring-petclinic,20,16,N/A,N/A,N/A
+express,15,0,N/A,N/A,N/A
+flask,10,0,N/A,N/A,N/A
+fastapi,80,0,N/A,N/A,N/A
+airline_reservation,0,0,1.0,1.0,1.0
+fastapi,80,0,N/A,N/A,N/A

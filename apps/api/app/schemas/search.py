@@ -34,14 +34,21 @@ class SearchResponse(BaseModel):
     items: list[SearchResultItem]
 
 
+class AskRepoHistoryItem(BaseModel):
+    role: str
+    content: str
+    evidence: list | None = None
+
 class AskRepoRequest(BaseModel):
     question: str = Field(..., min_length=3)
     top_k: int = Field(default=5, ge=1, le=10)
+    session_id: str | None = Field(default=None, description="Optional session ID for multi-turn conversation tracking")
     # File-scoped querying: restrict retrieval to a single file
     file_id: str | None = Field(default=None, description="If set, only retrieve from this file (strict file-scoped mode)")
     file_path: str | None = Field(default=None, description="Alternative to file_id — resolve by path")
     # Strict grounding: never generate if answer not in context
     strict_grounding: bool = Field(default=False, description="If True, return 'not found' instead of generating when context is insufficient")
+    history: list[AskRepoHistoryItem] | None = Field(default=None, description="Conversation history for context resolution")
 
 
 class AskRepoCitation(BaseModel):
@@ -53,14 +60,23 @@ class AskRepoCitation(BaseModel):
     match_type: str | None = None
 
 
+class AskRepoClaim(BaseModel):
+    text: str
+    verified: bool
+    confidence: float
+    evidence: list[dict] = Field(default_factory=list)
+
+
 class AskRepoResponse(BaseModel):
     question: str
     answer: str
+    session_id: str | None = None
+    claims: list[AskRepoClaim] = Field(default_factory=list)
     citations: list[AskRepoCitation]
     mode: str
     llm_model: str | None = None
     confidence: float | str | None = None
-    evidence: dict | None = None
+    evidence: list | None = None
     follow_ups: list[str] | None = None
     notes: list[str] = []
     query_type: str | None = None
@@ -69,6 +85,10 @@ class AskRepoResponse(BaseModel):
     # Grounding metadata
     reason: str | None = None          # populated when mode=not_found
     debug_trace: dict | None = None    # retrieval_mode, top_score, chunk_count, rejected
+    provider_status: str | None = None
+    generation_status: str | None = None
+    fallback_reason: str | None = None
+    retrieval_status: str | None = None
     # Line-level resolution fields (populated for line_impact / line_change_impact queries)
     resolved_file: str | None = None
     resolved_line_number: int | None = None

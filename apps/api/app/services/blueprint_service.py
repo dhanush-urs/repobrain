@@ -208,6 +208,7 @@ ARCH_SIGNALS = {
 }
 
 REPO_TYPE_SIGNALS = {
+    "AI / Machine Learning Research Platform": ["research", "paper", "experiment", "model editing", "unlearn", "baseline", "evaluate", "metric"],
     "AI Agent Framework":         ["agent","task","crew","kickoff","agent_runtime","llm","tool_use","multi_agent","orchestrat"],
     "AI Software Engineering Platform": ["sandbox","conversation","repo_analysis","code_gen","agent","pr","patch","coding_agent"],
     "Developer Portal Platform":  ["catalog","scaffolder","plugin","service_catalog","backstage","template","component_descriptor"],
@@ -257,8 +258,8 @@ class BlueprintService:
     # PUBLIC                                                              #
     # ================================================================== #
 
-    def generate(self, repository: Repository) -> dict:
-        ctx = self._gather_context(repository)
+    def generate(self, repository: Repository, selected_entrypoint: str | None = None) -> dict:
+        ctx = self._gather_context(repository, selected_entrypoint)
 
         domains      = self._extract_domains(ctx)
         ctx["domains"] = domains
@@ -284,37 +285,80 @@ class BlueprintService:
         # Critic pass FIRST so LLM sees only validated truth
         final_draft, evidence_report = self._critic_validate(draft, ctx)
 
-        # LLM narrative enhancement
         llm_sections: dict = {}
         llm_model: str | None = None
         generation_mode = "deterministic"
+        llm_status: dict | None = None
         provider = get_chat_provider()
         if provider:
+            import time
+            start_time = time.time()
             try:
                 llm_sections = self._enhance_with_llm(provider, repository, ctx, final_draft)
                 llm_model = provider.model_name
                 generation_mode = "llm_enhanced"
+                llm_status = {"status": "complete", "provider": "ollama" if "gemma" in provider.model_name.lower() or "llama" not in provider.model_name.lower() else "nvidia", "model": llm_model, "duration_ms": int((time.time() - start_time) * 1000)}
+            except TimeoutError as e:
+                logger.warning("LLM enhancement timed out: %s", e)
+                generation_mode = "partial"
+                llm_status = {"status": "timeout", "provider": "ollama", "model": provider.model_name, "duration_ms": int((time.time() - start_time) * 1000)}
             except Exception as e:
                 logger.warning("LLM enhancement failed: %s", e)
+                generation_mode = "partial"
+                llm_status = {"status": "failed", "error": str(e), "provider": "ollama", "model": provider.model_name, "duration_ms": int((time.time() - start_time) * 1000)}
 
         return self._assemble(
             repository, ctx, final_draft, evidence_report,
-            llm_sections, risks, gaps, generation_mode, llm_model,
+            llm_sections, risks, gaps, generation_mode, llm_model, llm_status
         )
 
     # ================================================================== #
     # CONTEXT GATHERING                                                   #
     # ================================================================== #
 
-    def _gather_context(self, repository: Repository) -> dict:
+    def _gather_context(self, repository: Repository, selected_entrypoint: str | None = None) -> dict:
         repo_id = repository.id
 
-        file_rows = list(self.db.execute(
+        all_file_rows = list(self.db.execute(
             select(File.id, File.path, File.language, File.file_kind,
                    File.line_count, File.is_generated, File.is_vendor,
                    File.is_test, File.content)
             .where(File.repository_id == repo_id)
         ).all())
+
+        all_edges = list(self.db.execute(
+            select(DependencyEdge.source_file_id, DependencyEdge.target_file_id,
+                   DependencyEdge.edge_type, DependencyEdge.source_ref)
+            .where(DependencyEdge.repository_id == repo_id)
+        ).all())
+
+        if selected_entrypoint:
+            start_fid = None
+            for r in all_file_rows:
+                if r[1] == selected_entrypoint:
+                    start_fid = r[0]
+                    break
+            
+            if start_fid:
+                from collections import defaultdict
+                adj = defaultdict(list)
+                for e in all_edges:
+                    adj[e[0]].append(e[1])
+                
+                visited = set()
+                queue = [start_fid]
+                while queue:
+                    curr = queue.pop(0)
+                    if curr not in visited:
+                        visited.add(curr)
+                        queue.extend(adj.get(curr, []))
+                
+                file_rows = [r for r in all_file_rows if r[0] in visited]
+                all_edges = [e for e in all_edges if e[0] in visited and e[1] in visited]
+            else:
+                file_rows = all_file_rows
+        else:
+            file_rows = all_file_rows
 
         file_ids = [r[0] for r in file_rows]
 
@@ -360,13 +404,13 @@ class BlueprintService:
                 .group_by(DependencyEdge.source_file_id)
             ).all())
 
-        all_edges = list(self.db.execute(
-            select(DependencyEdge.source_file_id, DependencyEdge.target_file_id,
-                   DependencyEdge.edge_type, DependencyEdge.source_ref)
-            .where(DependencyEdge.repository_id == repo_id)
-        ).all())
-
+        # all_edges is already fetched above and potentially filtered
         edge_count = len(all_edges)
+
+        # Detect entrypoints via graph-backed EntrypointService
+        from app.services.entrypoint_service import EntrypointService
+        ep_result = EntrypointService(self.db).detect_entrypoints(repo_id)
+        ep_fids = {ep["file_id"] for ep in ep_result.get("candidate_entrypoints", [])}
 
         # Scored files
         lang_counts: Counter = Counter(r[2] for r in file_rows if r[2])
@@ -381,7 +425,7 @@ class BlueprintService:
                 + min(in_counts.get(fid, 0) * 4.0, 25.0)
                 + min(out_counts.get(fid, 0) * 2.5, 15.0)
             )
-            if self._is_entrypoint(path):
+            if fid in ep_fids:
                 score += 18.0
             scored_files.append({
                 "id": fid, "path": path, "language": lang or "unknown",
@@ -390,7 +434,7 @@ class BlueprintService:
                 "inbound": int(in_counts.get(fid, 0)),
                 "outbound": int(out_counts.get(fid, 0)),
                 "is_test": bool(is_test), "score": round(score, 2),
-                "is_entrypoint": self._is_entrypoint(path),
+                "is_entrypoint": fid in ep_fids,
             })
         scored_files.sort(key=lambda x: -x["score"])
 
@@ -416,7 +460,7 @@ class BlueprintService:
             from app.services.flow_service import RepoTopology, _flow_primary
             topo = RepoTopology(self.db, repo_id)
             topo.load()
-            flow_data = _flow_primary(topo, "", 4)
+            flow_data = _flow_primary(topo, selected_entrypoint or "", 4)
         except Exception:
             pass
 
@@ -513,6 +557,16 @@ class BlueprintService:
         best_type, best_score = ranked2[0]
         evidence = evidence_map.get(best_type, [])
         confidence = min(95, int((best_score / max(len(REPO_TYPE_SIGNALS.get(best_type,["x"])), 1)) * 100) + 30)
+        
+        # Check README for explicit title/description
+        if meta_content:
+            first_lines = meta_content.strip().splitlines()[:5]
+            title_desc = " ".join(first_lines).lower()
+            if "research" in title_desc or "model editing" in title_desc or "unlearn" in title_desc or "rome" in title_desc:
+                best_type = "AI / Machine Learning Research Platform"
+                confidence = 90
+                evidence = ["Explicitly defined in README (Research/Model Editing/Unlearning)"]
+
         if confidence < 35:
             if ctx.get("domains") and len(ctx["domains"]) > 0:
                 # Infer repository type from primary domain
@@ -532,6 +586,14 @@ class BlueprintService:
                 best_type = "Full Stack Application" if has_frontend else "Backend Framework"
                 confidence = 50
                 evidence = ["Small repository — AI framework classification unlikely"]
+        
+        # Avoid inventing "AI Workflow Builder" without strong flow execution framework
+        if best_type == "AI Workflow Builder":
+            if not any(n in class_names_lower for n in ("workflow","dag","node","edge","flow")):
+                has_frontend = any(ext in ctx["all_paths_blob"] for ext in (".tsx",".jsx",".vue",".svelte"))
+                best_type = "Full Stack Application" if has_frontend else "Monolithic ML/API Application"
+                confidence = 50
+                evidence = ["Downgraded from Workflow Builder due to lack of workflow execution core"]
 
         return {
             "type": best_type,
@@ -543,6 +605,7 @@ class BlueprintService:
     def _repo_type_description(self, repo_type: str, lang_counts: Counter) -> str:
         top_lang = lang_counts.most_common(1)[0][0] if lang_counts else "multiple languages"
         descriptions = {
+            "AI / Machine Learning Research Platform": f"An {top_lang}-based research platform for AI model experiments, editing, or evaluation.",
             "AI Agent Framework":          f"A {top_lang}-based framework for building and orchestrating AI agents with task execution, memory, and tool-use capabilities.",
             "AI Software Engineering Platform": f"An AI-powered platform for automated software engineering — agents analyze, modify, and execute code in sandboxed environments.",
             "Developer Portal Platform":   f"A developer portal providing service catalog, scaffolding, plugin extensibility, and developer self-service capabilities.",
@@ -559,6 +622,7 @@ class BlueprintService:
             "Library / SDK":               f"A {top_lang} library or SDK intended for consumption by other projects.",
             "E-Commerce Platform":         f"An e-commerce platform with product catalog, order management, and payment processing.",
             "Monitoring Platform":         f"An observability and monitoring platform providing metrics, tracing, and alerting.",
+            "Monolithic ML/API Application": f"A standard {top_lang} monolithic application serving APIs or ML models.",
         }
         return descriptions.get(repo_type, f"A software system built with {top_lang}.")
 
@@ -700,16 +764,34 @@ class BlueprintService:
         ranked = sorted(pattern_scores.items(), key=lambda x: -x[1])
         if not ranked or ranked[0][1] == 0:
             return {
-                "primary_pattern": "Layered",
+                "primary_pattern": "Monolithic ML/API Application",
                 "secondary_patterns": [],
                 "confidence": 35,
                 "evidence": ["No strong architectural signals detected"],
-                "description": "Standard layered architecture with route/service/data layers.",
-                "style": "Layered", "explanation": "", "layers": [],
+                "description": "Standard layered/monolithic architecture.",
+                "style": "Monolithic", "explanation": "", "layers": [],
             }
 
         primary, primary_score = ranked[0]
-        secondary = [p for p, s in ranked[1:4] if s > 0]
+        
+        # Enforce structural evidence for complex architectures
+        class_names_lower = {s[1].lower() for s in symbols if s[2] == "class"}
+        if primary in ("Workflow-Oriented", "Flow-Oriented", "Clean Architecture", "Microservices", "DAG"):
+            # Require explicit evidence
+            if primary == "Workflow-Oriented" and not any(n in class_names_lower for n in ("dag", "workflow", "pipeline", "taskrunner", "orchestrator")):
+                primary = "Monolithic ML/API Application"
+            elif primary == "Flow-Oriented" and not any(n in class_names_lower for n in ("node", "edge", "graph", "flow")):
+                primary = "Monolithic ML/API Application"
+            elif primary == "Clean Architecture" and not any(n in class_names_lower for n in ("usecase", "entity", "repository")):
+                primary = "Layered"
+
+        # After downgrade, ensure it's valid
+        if primary not in pattern_evidence and primary != "Monolithic ML/API Application" and primary != "Layered":
+            pattern_evidence[primary] = ["Inferred due to lack of complex architecture evidence"]
+        elif primary not in pattern_evidence:
+            pattern_evidence[primary] = ["Default architecture inferred"]
+
+        secondary = [p for p, s in ranked[1:4] if s > 0 and p != primary]
         confidence = min(95, 40 + primary_score * 8)
 
         description = self._arch_description(primary)
@@ -771,15 +853,18 @@ class BlueprintService:
 
         # Extract route paths from content
         for fid, content in ctx["content_map"].items():
+            path = path_map.get(fid, "").lower()
+            if any(ext in path for ext in (".json", ".jsonl", ".log", ".csv", ".txt", ".md")):
+                continue
             for m in _FASTAPI_ROUTE.finditer(content):
                 parts = m.group(1).strip("/").split("/")
-                route_parts.extend(parts)
+                route_parts.extend([p for p in parts if not p.startswith("{") and not p.endswith("}")])
             for m in _FLASK_ROUTE.finditer(content):
                 parts = m.group(1).strip("/").split("/")
-                route_parts.extend(parts)
+                route_parts.extend([p for p in parts if not p.startswith("<") and not p.endswith(">")])
             for m in _EXPRESS_ROUTE.finditer(content):
                 parts = m.group(2).strip("/").split("/")
-                route_parts.extend(parts)
+                route_parts.extend([p for p in parts if not p.startswith(":")])
 
         # Get DB tables
         db_tables = self._get_table_names(ctx)
@@ -861,7 +946,10 @@ class BlueprintService:
             ][:4]
 
             evidence_count = len(api_routes) + len(domain_services) + len(domain_tables) + len(entry_files)
-            if evidence_count == 0:
+            
+            # Require at least two different TYPES of evidence (e.g. Route + Service, or Table + Service)
+            evidence_types = sum(1 for e in (api_routes, domain_services, domain_tables, entry_files) if e)
+            if evidence_count == 0 or evidence_types < 2:
                 continue
 
             responsibilities = [self._infer_responsibility(ident, domain) for ident in (api_routes + domain_services + domain_tables)[:4]]
@@ -1055,12 +1143,9 @@ class BlueprintService:
     # ================================================================== #
 
     def _generate_workflows(self, ctx: dict, domains: list, services: list) -> list[dict]:
-        """Generate workflows entirely from detected data — no hardcoded names."""
+        """Generate workflows entirely from detected runtime trace data — no hardcoded names or fabricated templates."""
         workflows: list[dict] = []
-        domain_names  = {d["name"] for d in domains}
-        service_names = [s["name"] for s in services]
-        all_paths     = ctx["all_paths_blob"]
-        flow_data     = ctx["flow_data"]
+        flow_data = ctx["flow_data"]
 
         # --- Workflow 0: From existing flow engine (real trace data) ---
         if flow_data and flow_data.get("paths"):
@@ -1082,183 +1167,7 @@ class BlueprintService:
                     "failure_points": self._infer_failure_points(steps),
                 })
 
-        # --- Helper: build actors list from real service names ---
-        def _svc(keyword: str) -> str:
-            """Find the first matching detected service name, else use keyword."""
-            kl = keyword.lower()
-            for sn in service_names:
-                if kl in sn.lower():
-                    return sn
-            return keyword.replace("_", " ").title()
-
-        # --- Workflow: Authentication (if auth signals present) ---
-        auth_paths = [p for p in ctx["path_map"].values() if "auth" in p.lower() or "login" in p.lower()]
-        if "Authentication" in domain_names or auth_paths:
-            # Find actual auth API routes
-            auth_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ("auth","login","token","oauth"))]
-            auth_route = auth_routes[0][0] + " " + auth_routes[0][1] if auth_routes else "POST /auth/login"
-            auth_svc   = _svc("auth")
-            token_svc  = _svc("token")
-            db_name    = "Database"
-            workflows.append({
-                "name": "Authentication Flow",
-                "trigger": "User submits credentials",
-                "actors": ["User", auth_svc, db_name, token_svc],
-                "steps": [
-                    {"step": 1, "actor": "User",      "action": auth_route,            "description": "Submit credentials"},
-                    {"step": 2, "actor": auth_svc,    "action": "validate_credentials()","description": "Validate credentials against user store"},
-                    {"step": 3, "actor": db_name,     "action": "query_user()",        "description": "Lookup user record and verify hash"},
-                    {"step": 4, "actor": token_svc,   "action": "issue_token()",       "description": "Issue signed token (JWT/session)"},
-                    {"step": 5, "actor": "Client",    "action": "200 + token",         "description": "Return token to caller"},
-                ],
-                "data_flow": "Credentials → Validation → User Lookup → Token → Client",
-                "output": "Authentication token returned",
-                "failure_points": ["Invalid credentials", "User not found", "Token service unavailable"],
-            })
-
-        # --- Workflow: Agent/Task Execution (if agent/task signals) ---
-        if "Agent" in domain_names or "Task" in domain_names:
-            agent_svc  = _svc("agent")
-            task_svc   = _svc("task")
-            llm_svc    = _svc("llm")
-            tool_svc   = _svc("tool")
-            mem_svc    = _svc("memory")
-            task_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ("task","agent","run","kickoff","execute"))]
-            task_route  = task_routes[0][0] + " " + task_routes[0][1] if task_routes else "POST /tasks"
-            workflows.append({
-                "name": "Task / Agent Execution Flow",
-                "trigger": f"User submits task via {task_route}",
-                "actors": [task_svc, agent_svc, llm_svc, tool_svc, mem_svc],
-                "steps": [
-                    {"step": 1, "actor": "User",    "action": task_route,            "description": "Submit task input and context"},
-                    {"step": 2, "actor": task_svc,  "action": "create_task()",       "description": "Create task record and assign to agent"},
-                    {"step": 3, "actor": agent_svc, "action": "plan()",              "description": "Agent builds execution plan"},
-                    {"step": 4, "actor": llm_svc,   "action": "generate()",          "description": "LLM generates next action or tool call"},
-                    {"step": 5, "actor": tool_svc,  "action": "execute_tool()",      "description": "Execute selected tool and capture output"},
-                    {"step": 6, "actor": mem_svc,   "action": "persist_context()",   "description": "Store intermediate state to memory"},
-                    {"step": 7, "actor": agent_svc, "action": "synthesize()",        "description": "Synthesize final answer from tool outputs"},
-                ],
-                "data_flow": "Task → Plan → Tool Loop → Synthesis → Result",
-                "output": "Completed task result",
-                "failure_points": ["LLM rate limit", "Tool execution error", "Context window exceeded"],
-            })
-
-        # --- Workflow: Conversation / Chat (if conversation signals) ---
-        if "Conversation" in domain_names:
-            conv_svc   = _svc("conversation")
-            llm_svc    = _svc("llm")
-            conv_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ("message","chat","conversation","send"))]
-            conv_route  = conv_routes[0][0] + " " + conv_routes[0][1] if conv_routes else "POST /messages"
-            workflows.append({
-                "name": "Conversation Flow",
-                "trigger": f"User sends message via {conv_route}",
-                "actors": ["User", conv_svc, llm_svc, "Database"],
-                "steps": [
-                    {"step": 1, "actor": "User",     "action": conv_route,             "description": "Send message with session ID"},
-                    {"step": 2, "actor": conv_svc,   "action": "load_history()",       "description": "Retrieve conversation history from database"},
-                    {"step": 3, "actor": llm_svc,    "action": "generate_reply()",     "description": "Generate response with full context window"},
-                    {"step": 4, "actor": conv_svc,   "action": "persist_message()",    "description": "Save message and response to database"},
-                    {"step": 5, "actor": "Client",   "action": "response/stream",      "description": "Deliver response (sync or streaming)"},
-                ],
-                "data_flow": "Message + History → LLM → Response → Persist",
-                "output": "AI response with updated conversation history",
-                "failure_points": ["LLM unavailable", "History load failure", "Context too long"],
-            })
-
-        # --- Workflow: Data Ingestion (if ingest/embed/parse signals) ---
-        ingest_kws = ("ingest","index","embed","parse","pipeline","crawl","import","loader")
-        if any(kw in all_paths for kw in ingest_kws):
-            ingest_svc = _svc("ingest")
-            parse_svc  = _svc("parser")
-            embed_svc  = _svc("embed")
-            graph_svc  = _svc("graph")
-            db_svc     = _svc("vector")
-            ingest_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ingest_kws)]
-            ingest_route  = ingest_routes[0][0] + " " + ingest_routes[0][1] if ingest_routes else "POST /ingest"
-            workflows.append({
-                "name": "Data Ingestion & Indexing Flow",
-                "trigger": f"New data source submitted via {ingest_route}",
-                "actors": [ingest_svc, parse_svc, embed_svc, db_svc, graph_svc],
-                "steps": [
-                    {"step": 1, "actor": ingest_svc, "action": "fetch_source()",           "description": "Fetch or clone the data source"},
-                    {"step": 2, "actor": parse_svc,  "action": "parse_and_extract()",      "description": "Parse files and extract symbols/chunks"},
-                    {"step": 3, "actor": embed_svc,  "action": "generate_embeddings()",    "description": "Embed chunks into vector space"},
-                    {"step": 4, "actor": db_svc,     "action": "upsert_vectors()",         "description": "Store embeddings in vector database"},
-                    {"step": 5, "actor": graph_svc,  "action": "build_dependency_graph()", "description": "Build file/symbol dependency graph"},
-                ],
-                "data_flow": "Source → Parse → Embed → Index → Graph",
-                "output": "Indexed, searchable knowledge base with dependency graph",
-                "failure_points": ["Source unreachable", "Parse error", "Embedding quota exceeded"],
-            })
-
-        # --- Workflow: Search/Retrieval (if search signals) ---
-        if "Search" in domain_names:
-            embed_svc  = _svc("embed")
-            search_svc = _svc("search")
-            rank_svc   = _svc("rank")
-            search_routes = [a for a in self._collect_raw_routes(ctx) if any(kw in a[1].lower() for kw in ("search","query","retrieve","semantic"))]
-            search_route  = search_routes[0][0] + " " + search_routes[0][1] if search_routes else "POST /search"
-            workflows.append({
-                "name": "Semantic Search & Retrieval Flow",
-                "trigger": f"User submits query via {search_route}",
-                "actors": ["User", embed_svc, search_svc, rank_svc],
-                "steps": [
-                    {"step": 1, "actor": "User",      "action": search_route,           "description": "Submit natural language query"},
-                    {"step": 2, "actor": embed_svc,   "action": "embed_query()",        "description": "Encode query into vector embedding"},
-                    {"step": 3, "actor": search_svc,  "action": "similarity_search()",  "description": "Retrieve top-K nearest vectors"},
-                    {"step": 4, "actor": rank_svc,    "action": "rerank()",             "description": "Re-rank by relevance and return results"},
-                ],
-                "data_flow": "Query → Embed → Vector Search → Rerank → Results",
-                "output": "Ranked relevant results with context",
-                "failure_points": ["Empty index", "Embedding failure", "Low recall"],
-            })
-
-        # --- Workflow: Background Jobs (if worker/queue signals) ---
-        worker_kws = ("worker","celery","queue","job","schedule","beat","task_worker")
-        if any(kw in all_paths for kw in worker_kws):
-            worker_svc = _svc("worker")
-            broker_svc = _svc("broker")
-            workflows.append({
-                "name": "Background Job Processing Flow",
-                "trigger": "Task enqueued by API or scheduler",
-                "actors": [broker_svc, worker_svc, "Database"],
-                "steps": [
-                    {"step": 1, "actor": broker_svc,  "action": "enqueue_task()",      "description": "API enqueues task to broker queue"},
-                    {"step": 2, "actor": worker_svc,  "action": "consume_task()",      "description": "Worker picks up task from queue"},
-                    {"step": 3, "actor": worker_svc,  "action": "execute()",           "description": "Execute task logic"},
-                    {"step": 4, "actor": "Database",  "action": "update_status()",     "description": "Persist result and update task status"},
-                ],
-                "data_flow": "Queue → Worker → Execute → Persist",
-                "output": "Completed task result stored in database",
-                "failure_points": ["Worker crash", "Task timeout", "Queue overflow"],
-            })
-
-        # --- Always include API Request-Response with REAL route details ---
-        # Pick most-connected route as the example
-        raw_routes = self._collect_raw_routes(ctx)
-        example_route = (raw_routes[0][0] + " " + raw_routes[0][1]) if raw_routes else "HTTP Request"
-        top_svc = service_names[0] if service_names else "Service"
-        db_name = "Database"
-        api_fws = [s for s in service_names if any(kw in s.lower() for kw in ("api","route","router","handler","controller"))][:1]
-        api_actor = api_fws[0] if api_fws else "Route Handler"
-        workflows.append({
-            "name": "API Request-Response Flow",
-            "trigger": f"Incoming HTTP request ({example_route})",
-            "actors": ["Client", "Middleware", api_actor, top_svc, db_name],
-            "steps": [
-                {"step": 1, "actor": "Client",     "action": example_route,           "description": "Client sends HTTP request"},
-                {"step": 2, "actor": "Middleware",  "action": "authenticate + validate","description": "Auth check and input validation"},
-                {"step": 3, "actor": api_actor,    "action": "handle_request()",      "description": "Route to appropriate handler"},
-                {"step": 4, "actor": top_svc,      "action": "execute_logic()",       "description": "Execute core business logic"},
-                {"step": 5, "actor": db_name,      "action": "read/write",            "description": "Persist or fetch data"},
-                {"step": 6, "actor": "Client",     "action": "HTTP Response",         "description": "Serialized response returned"},
-            ],
-            "data_flow": "Request → Auth → Handler → Service → DB → Response",
-            "output": "HTTP response with serialized data",
-            "failure_points": ["Auth failure (401)", "Validation error (422)", "DB unavailable (503)"],
-        })
-
-        return workflows[:6]
+        return workflows
 
     def _collect_raw_routes(self, ctx: dict) -> list[tuple[str, str]]:
         """Collect (method, path) tuples from all content files."""
@@ -1294,8 +1203,6 @@ class BlueprintService:
             actor = step.get("actor", "").lower()
             if "db" in actor or "database" in actor or "store" in actor:
                 fps.append("Database unavailable")
-            elif "llm" in actor or "ai" in actor or "model" in actor:
-                fps.append("LLM API timeout")
             elif "embed" in actor or "vector" in actor:
                 fps.append("Embedding service failure")
         fps = list(dict.fromkeys(fps))  # dedup
@@ -1313,7 +1220,9 @@ class BlueprintService:
         tech_stack_hint = ""  # filled later
 
         tables: list[dict] = []
+        collections: list[dict] = []
         seen_tables: set[str] = set()
+        seen_collections: set[str] = set()
 
         for fid, content in content_map.items():
             path = path_map.get(fid, "")
@@ -1364,26 +1273,61 @@ class BlueprintService:
                         "source_type": "Prisma",
                     })
 
-        # Infer DB type
+            # Document: Firestore/MongoDB collections
+            for m in re.finditer(r'collection\s*\(\s*["\']([^"\']+)["\']\s*\)', content):
+                cname = m.group(1)
+                if cname in seen_collections: continue
+                seen_collections.add(cname)
+                collections.append({
+                    "name": cname, "source": path,
+                    "source_type": "Firestore/MongoDB"
+                })
+
+        # Infer DB type strictly from package names in code or manifests
         combined = ctx["combined_content"].lower()
-        paths    = ctx["all_paths_blob"].lower()
-        if "mysql" in combined or "mysql" in paths:
+        db_paradigm = "Unknown"
+        if re.search(r'\b(mysqlclient|pymysql|aiomysql)\b', combined):
             db_type = "MySQL"
-        elif "psycopg" in combined or "asyncpg" in combined or "postgres" in paths:
+            db_paradigm = "Relational"
+        elif re.search(r'\b(psycopg|psycopg2|asyncpg|pgx)\b', combined):
             db_type = "PostgreSQL"
-        elif "mongodb" in combined or "pymongo" in combined:
+            db_paradigm = "Relational"
+        elif re.search(r'\b(pymongo|motor|mongodb|mongoose)\b', combined):
             db_type = "MongoDB"
-        elif "sqlite" in combined or "sqlite" in paths:
+            db_paradigm = "Document"
+        elif re.search(r'\b(firebase_admin|firestore|firebase)\b', combined):
+            db_type = "Firebase Firestore"
+            db_paradigm = "Document"
+        elif re.search(r'\b(redis|ioredis)\b', combined):
+            db_type = "Redis"
+            db_paradigm = "Key-Value"
+        elif re.search(r'\b(elasticsearch|opensearch)\b', combined):
+            db_type = "Search Engine"
+            db_paradigm = "Search"
+        elif re.search(r'\b(neo4j)\b', combined):
+            db_type = "Neo4j"
+            db_paradigm = "Graph"
+        elif re.search(r'\b(boto3|s3|azure-storage-blob|google-cloud-storage)\b', combined):
+            db_type = "Object Storage"
+            db_paradigm = "Object"
+        elif re.search(r'\b(sqlite3|aiosqlite)\b', combined):
             db_type = "SQLite"
-        elif "prisma" in paths:
+            db_paradigm = "Relational"
+        elif "prisma" in ctx["all_paths_blob"].lower() and tables:
             db_type = "Prisma (detected)"
+            db_paradigm = "Relational"
         elif tables:
             db_type = "SQL (inferred)"
+            db_paradigm = "Relational"
+        elif collections:
+            db_type = "NoSQL (inferred)"
+            db_paradigm = "Document"
         else:
             db_type = "Unknown"
+            db_paradigm = "Unknown"
 
         # Build entity diagram
-        entity_diagram = self._build_entity_diagram(tables)
+        entity_diagram = self._build_entity_diagram(db_paradigm, db_type, tables, collections)
 
         # Build relationships
         relationships = []
@@ -1398,8 +1342,11 @@ class BlueprintService:
 
         return {
             "db_type": db_type,
+            "db_paradigm": db_paradigm,
             "tables": tables[:20],
+            "collections": collections[:20],
             "total_tables": len(tables),
+            "total_collections": len(collections),
             "entity_diagram": entity_diagram,
             "relationships": relationships[:20],
         }
@@ -1441,18 +1388,28 @@ class BlueprintService:
             fields.append({"name": m.group(1), "type": m.group(2), "nullable": "?" in m.group(2)})
         return fields[:12]
 
-    def _build_entity_diagram(self, tables: list) -> str:
-        if not tables:
-            return "No tables detected."
-        lines = []
-        for t in tables[:8]:
-            lines.append(f"\n{t['name']} ({t.get('source_type','SQL')})")
-            for col in t.get("columns", [])[:6]:
-                nullable = " [nullable]" if col.get("nullable") else ""
-                lines.append(f"  ├── {col['name']}: {col.get('type','')}{nullable}")
-            for rel in t.get("relations", [])[:3]:
-                lines.append(f"  └── {rel}")
-        return "\n".join(lines)
+    def _build_entity_diagram(self, db_paradigm: str, db_type: str, tables: list, collections: list) -> str:
+        if db_paradigm == "Document":
+            if not collections:
+                return f"{db_type} usage detected, but collection/document schema could not be statically determined from the indexed source."
+            lines = [f"Database:\n{db_type}\n\nSchema model:\nDocument database\n\nCollections:"]
+            for c in collections[:8]:
+                lines.append(f"\nCollection:\n`{c['name']}`\n\nEvidence:\n`{c['source']}`\n\nConfidence:\nHIGH")
+            return "\n".join(lines)
+        elif db_paradigm in ("Key-Value", "Search", "Graph", "Object"):
+            return f"{db_type} usage detected. Schema is dynamic/unstructured and could not be statically determined."
+        else:
+            if not tables:
+                return "No tables detected."
+            lines = []
+            for t in tables[:8]:
+                lines.append(f"\n{t['name']} ({t.get('source_type','SQL')})")
+                for col in t.get("columns", [])[:6]:
+                    nullable = " [nullable]" if col.get("nullable") else ""
+                    lines.append(f"  ├── {col['name']}: {col.get('type','')}{nullable}")
+                for rel in t.get("relations", [])[:3]:
+                    lines.append(f"  └── {rel}")
+            return "\n".join(lines)
 
     # ================================================================== #
     # AGENT 8: API INTELLIGENCE                                           #
@@ -1472,78 +1429,84 @@ class BlueprintService:
             lang = next((r[2] for r in ctx["file_rows"] if r[0] == fid), "unknown") or "unknown"
 
             # FastAPI
-            for m in _FASTAPI_ROUTE.finditer(content):
-                route_path = m.group(1)
-                start = max(0, m.start() - 15)
-                snippet = content[start:m.end()]
-                method = "GET"
-                for meth in ("post","put","patch","delete","options","head"):
-                    if f".{meth}" in snippet.lower():
-                        method = meth.upper()
-                        break
-                after = content[m.end():m.end()+500]
-                fn_m = re.search(r'(?:async\s+)?def\s+(\w+)', after[:200])
-                handler = fn_m.group(1) if fn_m else ""
-                auth = bool(_AUTH_DEPEND.search(after[:300]))
-                key = (method, route_path)
-                if key in seen:
-                    continue
-                seen.add(key)
-                apis.append({
-                    "method": method, "path": route_path,
-                    "purpose": self._infer_endpoint_purpose(method, route_path, handler),
-                    "handler": handler, "file": path, "framework": "FastAPI",
-                    "request_model": self._infer_req_model(after[:500]),
-                    "response_model": self._infer_res_model(content[m.start()-100:m.end()]),
-                    "auth_required": auth,
-                    "related_service": self._find_related_service(after[:500], service_map),
-                    "related_tables": self._find_related_tables(after[:500] + path, table_names),
-                })
-
-            # Flask
-            for m in _FLASK_ROUTE.finditer(content):
-                route_path = m.group(1)
-                methods_m = re.search(r'methods\s*=\s*\[([^\]]+)\]', content[m.start():m.end()+60])
-                method = "GET"
-                if methods_m:
-                    raw = methods_m.group(1).upper()
-                    for meth in ("POST","PUT","PATCH","DELETE"):
-                        if meth in raw:
-                            method = meth
+            if lang == "python":
+                for m in _FASTAPI_ROUTE.finditer(content):
+                    route_path = m.group(1)
+                    if " " in route_path: continue
+                    start = max(0, m.start() - 15)
+                    snippet = content[start:m.end()]
+                    method = "GET"
+                    for meth in ("post","put","patch","delete","options","head"):
+                        if f".{meth}" in snippet.lower():
+                            method = meth.upper()
                             break
-                after = content[m.end():m.end()+300]
-                fn_m  = re.search(r'(?:async\s+)?def\s+(\w+)', after[:200])
-                handler = fn_m.group(1) if fn_m else ""
-                key = (method, route_path)
-                if key not in seen:
+                    after = content[m.end():m.end()+500]
+                    fn_m = re.search(r'(?:async\s+)?def\s+(\w+)', after[:200])
+                    handler = fn_m.group(1) if fn_m else ""
+                    auth = bool(_AUTH_DEPEND.search(after[:300]))
+                    key = (method, route_path)
+                    if key in seen:
+                        continue
                     seen.add(key)
                     apis.append({
                         "method": method, "path": route_path,
                         "purpose": self._infer_endpoint_purpose(method, route_path, handler),
-                        "handler": handler, "file": path, "framework": "Flask",
-                        "request_model": "", "response_model": "",
-                        "auth_required": "login_required" in content[m.start()-50:m.end()+50],
-                        "related_service": self._find_related_service(after, service_map),
-                        "related_tables": self._find_related_tables(route_path, table_names),
+                        "handler": handler, "file": path, "framework": "FastAPI",
+                        "request_model": self._infer_req_model(after[:500]),
+                        "response_model": self._infer_res_model(content[m.start()-100:m.end()]),
+                        "auth_required": auth,
+                        "related_service": self._find_related_service(after[:500], service_map),
+                        "related_tables": self._find_related_tables(after[:500] + path, table_names),
                     })
 
-            # Express/NestJS
-            for m in re.finditer(r'(?:router|app)\.(get|post|put|patch|delete)\s*\(\s*["\']([^"\']+)["\']', content, re.MULTILINE):
-                method, route_path = m.group(1).upper(), m.group(2)
-                key = (method, route_path)
-                if key not in seen:
-                    seen.add(key)
+            # Flask
+            if lang == "python":
+                for m in _FLASK_ROUTE.finditer(content):
+                    route_path = m.group(1)
+                    if " " in route_path: continue
+                    methods_m = re.search(r'methods\s*=\s*\[([^\]]+)\]', content[m.start():m.end()+60])
+                    method = "GET"
+                    if methods_m:
+                        raw = methods_m.group(1).upper()
+                        for meth in ("POST","PUT","PATCH","DELETE"):
+                            if meth in raw:
+                                method = meth
+                                break
                     after = content[m.end():m.end()+300]
-                    apis.append({
-                        "method": method, "path": route_path,
-                        "purpose": self._infer_endpoint_purpose(method, route_path, ""),
-                        "handler": "", "file": path, "framework": "Express/NestJS",
-                        "request_model": "", "response_model": "",
-                        "auth_required": "authGuard" in content[m.start()-100:m.end()+100] or
-                                         "authenticate" in content[m.start()-100:m.end()+100],
-                        "related_service": self._find_related_service(after, service_map),
-                        "related_tables": self._find_related_tables(route_path, table_names),
-                    })
+                    fn_m  = re.search(r'(?:async\s+)?def\s+(\w+)', after[:200])
+                    handler = fn_m.group(1) if fn_m else ""
+                    key = (method, route_path)
+                    if key not in seen:
+                        seen.add(key)
+                        apis.append({
+                            "method": method, "path": route_path,
+                            "purpose": self._infer_endpoint_purpose(method, route_path, handler),
+                            "handler": handler, "file": path, "framework": "Flask",
+                            "request_model": "", "response_model": "",
+                            "auth_required": "login_required" in content[m.start()-50:m.end()+50],
+                            "related_service": self._find_related_service(after, service_map),
+                            "related_tables": self._find_related_tables(route_path, table_names),
+                        })
+
+            # Express/NestJS
+            if lang in ("javascript", "typescript"):
+                for m in re.finditer(r'(?:router|app)\.(get|post|put|patch|delete)\s*\(\s*["\']([^"\']+)["\']', content, re.MULTILINE):
+                    method, route_path = m.group(1).upper(), m.group(2)
+                    if " " in route_path: continue
+                    key = (method, route_path)
+                    if key not in seen:
+                        seen.add(key)
+                        after = content[m.end():m.end()+300]
+                        apis.append({
+                            "method": method, "path": route_path,
+                            "purpose": self._infer_endpoint_purpose(method, route_path, ""),
+                            "handler": "", "file": path, "framework": "Express/NestJS",
+                            "request_model": "", "response_model": "",
+                            "auth_required": "authGuard" in content[m.start()-100:m.end()+100] or
+                                             "authenticate" in content[m.start()-100:m.end()+100],
+                            "related_service": self._find_related_service(after, service_map),
+                            "related_tables": self._find_related_tables(route_path, table_names),
+                        })
 
             # Next.js API routes
             if ("route.ts" in path or "route.js" in path or "/api/" in path) and lang in ("typescript","javascript"):
@@ -1568,92 +1531,100 @@ class BlueprintService:
                         })
 
             # Spring Boot
-            for m in _SPRING_ROUTE.finditer(content):
-                route_path = m.group(1) or m.group(2)
-                method = "GET"
-                snippet = content[max(0, m.start()-20):m.end()]
-                for meth in ("post","put","patch","delete"):
-                    if meth.capitalize() in snippet:
-                        method = meth.upper()
-                        break
-                after = content[m.end():m.end()+300]
-                fn_m = re.search(r'(?:public|private|protected)\s+[\w<>]+\s+(\w+)\s*\(', after[:200])
-                handler = fn_m.group(1) if fn_m else ""
-                key = (method, route_path)
-                if key not in seen:
-                    seen.add(key)
-                    apis.append({
-                        "method": method, "path": route_path,
-                        "purpose": self._infer_endpoint_purpose(method, route_path, handler),
-                        "handler": handler, "file": path, "framework": "Spring Boot",
-                        "request_model": "", "response_model": "",
-                        "auth_required": "@PreAuthorize" in content[m.start()-100:m.end()+100],
-                        "related_service": self._find_related_service(after, service_map),
-                        "related_tables": self._find_related_tables(route_path, table_names),
-                    })
+            if lang == "java" or path.endswith(".java"):
+                for m in _SPRING_ROUTE.finditer(content):
+                    route_path = m.group(1) or m.group(2)
+                    if " " in route_path: continue
+                    method = "GET"
+                    snippet = content[max(0, m.start()-20):m.end()]
+                    for meth in ("post","put","patch","delete"):
+                        if meth.capitalize() in snippet:
+                            method = meth.upper()
+                            break
+                    after = content[m.end():m.end()+300]
+                    fn_m = re.search(r'(?:public|private|protected)\s+[\w<>]+\s+(\w+)\s*\(', after[:200])
+                    handler = fn_m.group(1) if fn_m else ""
+                    key = (method, route_path)
+                    if key not in seen:
+                        seen.add(key)
+                        apis.append({
+                            "method": method, "path": route_path,
+                            "purpose": self._infer_endpoint_purpose(method, route_path, handler),
+                            "handler": handler, "file": path, "framework": "Spring Boot",
+                            "request_model": "", "response_model": "",
+                            "auth_required": "@PreAuthorize" in content[m.start()-100:m.end()+100],
+                            "related_service": self._find_related_service(after, service_map),
+                            "related_tables": self._find_related_tables(route_path, table_names),
+                        })
 
             # Django
-            for m in _DJANGO_ROUTE.finditer(content):
-                route_path = m.group(1)
-                method = "ANY" 
-                after = content[m.end():m.end()+200]
-                handler = ""
-                key = (method, route_path)
-                if key not in seen:
-                    seen.add(key)
-                    apis.append({
-                        "method": method, "path": route_path,
-                        "purpose": self._infer_endpoint_purpose(method, route_path, handler),
-                        "handler": handler, "file": path, "framework": "Django",
-                        "request_model": "", "response_model": "",
-                        "auth_required": False,
-                        "related_service": self._find_related_service(after, service_map),
-                        "related_tables": self._find_related_tables(route_path, table_names),
-                    })
+            if lang == "python":
+                for m in _DJANGO_ROUTE.finditer(content):
+                    route_path = m.group(1)
+                    if " " in route_path: continue
+                    method = "ANY" 
+                    after = content[m.end():m.end()+200]
+                    handler = ""
+                    key = (method, route_path)
+                    if key not in seen:
+                        seen.add(key)
+                        apis.append({
+                            "method": method, "path": route_path,
+                            "purpose": self._infer_endpoint_purpose(method, route_path, handler),
+                            "handler": handler, "file": path, "framework": "Django",
+                            "request_model": "", "response_model": "",
+                            "auth_required": False,
+                            "related_service": self._find_related_service(after, service_map),
+                            "related_tables": self._find_related_tables(route_path, table_names),
+                        })
 
             # Rails
-            for m in _RAILS_ROUTE.finditer(content):
-                route_path = m.group(1)
-                snippet = content[max(0, m.start()-10):m.end()]
-                method = "GET"
-                for meth in ("post","put","patch","delete"):
-                    if meth in snippet.lower():
-                        method = meth.upper()
-                        break
-                key = (method, route_path)
-                if key not in seen:
-                    seen.add(key)
-                    apis.append({
-                        "method": method, "path": route_path,
-                        "purpose": self._infer_endpoint_purpose(method, route_path, ""),
-                        "handler": "", "file": path, "framework": "Ruby on Rails",
-                        "request_model": "", "response_model": "",
-                        "auth_required": False,
-                        "related_service": "",
-                        "related_tables": self._find_related_tables(route_path, table_names),
-                    })
+            if lang == "ruby" or path.endswith(".rb"):
+                for m in _RAILS_ROUTE.finditer(content):
+                    route_path = m.group(1)
+                    if " " in route_path: continue
+                    snippet = content[max(0, m.start()-10):m.end()]
+                    method = "GET"
+                    for meth in ("post","put","patch","delete"):
+                        if meth in snippet.lower():
+                            method = meth.upper()
+                            break
+                    key = (method, route_path)
+                    if key not in seen:
+                        seen.add(key)
+                        apis.append({
+                            "method": method, "path": route_path,
+                            "purpose": self._infer_endpoint_purpose(method, route_path, ""),
+                            "handler": "", "file": path, "framework": "Ruby on Rails",
+                            "request_model": "", "response_model": "",
+                            "auth_required": False,
+                            "related_service": "",
+                            "related_tables": self._find_related_tables(route_path, table_names),
+                        })
 
             # Go
-            for m in _GO_ROUTE.finditer(content):
-                route_path = m.group(1)
-                snippet = content[max(0, m.start()-15):m.end()]
-                method = "GET"
-                for meth in ("post","put","patch","delete"):
-                    if meth.upper() in snippet.upper():
-                        method = meth.upper()
-                        break
-                key = (method, route_path)
-                if key not in seen:
-                    seen.add(key)
-                    apis.append({
-                        "method": method, "path": route_path,
-                        "purpose": self._infer_endpoint_purpose(method, route_path, ""),
-                        "handler": "", "file": path, "framework": "Go",
-                        "request_model": "", "response_model": "",
-                        "auth_required": False,
-                        "related_service": "",
-                        "related_tables": self._find_related_tables(route_path, table_names),
-                    })
+            if lang == "go" or path.endswith(".go"):
+                for m in _GO_ROUTE.finditer(content):
+                    route_path = m.group(1)
+                    if " " in route_path: continue
+                    snippet = content[max(0, m.start()-15):m.end()]
+                    method = "GET"
+                    for meth in ("post","put","patch","delete"):
+                        if meth.upper() in snippet.upper():
+                            method = meth.upper()
+                            break
+                    key = (method, route_path)
+                    if key not in seen:
+                        seen.add(key)
+                        apis.append({
+                            "method": method, "path": route_path,
+                            "purpose": self._infer_endpoint_purpose(method, route_path, ""),
+                            "handler": "", "file": path, "framework": "Go",
+                            "request_model": "", "response_model": "",
+                            "auth_required": False,
+                            "related_service": "",
+                            "related_tables": self._find_related_tables(route_path, table_names),
+                        })
 
         return apis[:80]
 
@@ -1848,7 +1819,7 @@ class BlueprintService:
                 "title":f"{len(apis_no_auth)} Mutating Endpoints Without Auth",
                 "recommendation":"Add authentication to POST/PUT/PATCH endpoints."})
 
-        health_present = any("health" in f["path"].lower() for f in ctx["scored_files"])
+        health_present = any("health" in a["path"].lower() or "ping" in a["path"].lower() for a in apis)
         if not health_present:
             gaps.append({"category":"observability","severity":"medium",
                 "title":"No Health Check Endpoints","recommendation":"Implement /health endpoint."})
@@ -1944,10 +1915,10 @@ class BlueprintService:
         if len(arch.get("evidence", [])) < 2:
             critic_notes.append(f"Architecture '{arch.get('primary_pattern')}' has weak evidence — confidence reduced")
             arch["confidence"] = max(30, arch.get("confidence", 50) - 20)
-            if arch["confidence"] < 40 and arch.get("primary_pattern") != "Layered":
-                arch["primary_pattern"] = "Layered"
-                arch["description"] = self._arch_description("Layered")
-                critic_notes.append("Architecture downgraded to Layered due to low confidence")
+            if arch["confidence"] < 40 and arch.get("primary_pattern") not in ("Layered", "Monolithic ML/API Application"):
+                arch["primary_pattern"] = "Monolithic ML/API Application"
+                arch["description"] = self._arch_description("Monolithic ML/API Application")
+                critic_notes.append("Architecture downgraded to Monolithic due to low confidence")
 
         # --- Validate domains (need ≥1 route, service, or table) ---
         domains = draft.get("domains", [])
@@ -2016,6 +1987,20 @@ class BlueprintService:
             validated_claims += 1
             
         draft["apis"] = valid_apis
+        
+        # Cross-consistency: Remove PostgreSQL from Tech if DB is unknown and 0 tables
+        if ctx.get("db_type") == "Unknown" and len(ctx.get("tables", [])) == 0:
+            original_dbs = len(tech.get("databases", []))
+            tech["databases"] = [db for db in tech.get("databases", []) if "postgres" not in db["name"].lower()]
+            tech["database"] = [t["name"] for t in tech["databases"]]
+            if len(tech.get("databases", [])) < original_dbs:
+                rejected_claims += 1
+                critic_notes.append("Rejected PostgreSQL from tech stack due to 0 database tables and unknown DB type")
+        
+        # Cross-consistency: Framework sanity check
+        if any(a.get("framework") == "FastAPI" for a in valid_apis):
+            tech["backend_frameworks"] = [f for f in tech.get("backend_frameworks", []) if "rails" not in f["name"].lower()]
+            tech["backend"] = [t["name"] for t in tech["backend_frameworks"]]
 
         evidence_report = {
             "total_claims": total_claims,
@@ -2059,7 +2044,7 @@ Return JSON:
   "architecture_description": "1-2 sentence technical architecture description",
   "rebuild_summary": "3-4 sentence summary of how to rebuild this system"
 }"""
-        raw = provider.answer(system_prompt, user_prompt).strip()
+        raw = provider.answer(system_prompt, user_prompt, json_mode=True, timeout=90.0).strip()
         if raw.startswith("```"):
             raw = re.sub(r"^```[a-z]*\n?", "", raw)
             raw = re.sub(r"\n?```$", "", raw)
@@ -2071,9 +2056,9 @@ Return JSON:
 
     def _assemble(self, repository: Repository, ctx: dict, draft: dict,
                   evidence_report: dict, llm: dict, risks: list, gaps: list,
-                  generation_mode: str, llm_model: str | None) -> dict:
+                  generation_mode: str, llm_model: str | None, llm_status: dict | None) -> dict:
         """Assemble final blueprint, sanitizing all string values for JSON safety."""
-        result = self._assemble_raw(repository, ctx, draft, evidence_report, llm, risks, gaps, generation_mode, llm_model)
+        result = self._assemble_raw(repository, ctx, draft, evidence_report, llm, risks, gaps, generation_mode, llm_model, llm_status)
         return self._sanitize_for_json(result)
 
     @staticmethod
@@ -2090,7 +2075,7 @@ Return JSON:
 
     def _assemble_raw(self, repository: Repository, ctx: dict, draft: dict,
                   evidence_report: dict, llm: dict, risks: list, gaps: list,
-                  generation_mode: str, llm_model: str | None) -> dict:
+                  generation_mode: str, llm_model: str | None, llm_status: dict | None) -> dict:
         repo_id  = repository.id
         repo_type = draft["repo_type"]
         tech      = draft["tech_stack"]
@@ -2145,8 +2130,67 @@ Return JSON:
         top_services = "\n".join(f"  - {s['name']}: {s['purpose']}" for s in services[:8])
         top_apis = "\n".join(f"  {a['method']:6} {a['path']}" for a in apis[:20])
         top_tables = "\n".join(f"  - {t['name']}" for t in database.get("tables",[])[:8])
+        top_collections = "\n".join(f"  - {c['name']}" for c in database.get("collections",[])[:8])
         top_env = "\n".join(f"  {e['name']}=<{e.get('category','config')}>" for e in env_vars[:15])
         rebuild_summary = llm.get("rebuild_summary", f"Rebuild this {repo_type.get('type','system')} with {be} backend.")
+
+        if top_tables:
+            schema_section = f"## Database Schema\n{top_tables}"
+        elif top_collections:
+            schema_section = f"## Database Schema (Collections)\n{top_collections}"
+        elif db:
+            schema_section = f"## Database Schema\n  (Dynamic/Unstructured Schema for {db})"
+        else:
+            schema_section = ""
+
+        api_section = f"## API Endpoints\n```\n{top_apis}\n```" if apis else ""
+
+        steps = [f"1. Set up project scaffold with {be}"]
+        step_num = 2
+        
+        if db:
+            if database.get("db_paradigm") == "Relational":
+                steps.append(f"{step_num}. Configure database ({db}) and run migrations")
+            else:
+                steps.append(f"{step_num}. Configure database ({db})")
+            step_num += 1
+            
+        if services:
+            steps.append(f"{step_num}. Implement service layer: {', '.join(s['name'] for s in services[:4])}")
+            step_num += 1
+            
+        if apis:
+            steps.append(f"{step_num}. Implement API endpoints (see above)")
+            step_num += 1
+            
+        if fe:
+            steps.append(f"{step_num}. Build frontend with {fe}")
+            step_num += 1
+            
+        if env_vars:
+            steps.append(f"{step_num}. Configure environment variables")
+            step_num += 1
+            
+        if test_ratio > 0:
+            steps.append(f"{step_num}. Write tests targeting {max(int(test_ratio*100), 20)}% coverage")
+        else:
+            steps.append(f"{step_num}. Initialize testing framework")
+        step_num += 1
+        
+        steps.append(f"{step_num}. Containerize with Docker")
+        steps_str = "\n".join(steps)
+
+        ac = []
+        if apis:
+            ac.append(f"- All {len(apis)} API endpoints respond correctly")
+        if db:
+            ac.append("- Database schema matches entity model")
+        if fe:
+            ac.append("- Frontend builds and calls APIs")
+        elif services:
+            ac.append("- All service tests pass")
+        ac.append("- Health check returns 200")
+        ac_str = "\n".join(ac)
 
         base_prompt = f"""# Rebuild Prompt: {repository.name or repository.repo_url.split('/')[-1]}
 
@@ -2159,7 +2203,7 @@ Return JSON:
 ## Technology Stack
 - Backend: {be}
 {f'- Frontend: {fe}' if fe else ''}
-- Database: {db}
+{f'- Database: {db}' if db else ''}
 {f'- AI/ML: {ai}' if ai else ''}
 
 ## Business Domains
@@ -2168,13 +2212,9 @@ Return JSON:
 ## Services to Implement
 {top_services}
 
-## API Endpoints
-```
-{top_apis}
-```
+{api_section}
 
-## Database Schema
-{top_tables or '  (Infer from service layer)'}
+{schema_section}
 
 ## Environment Variables
 ```
@@ -2185,21 +2225,13 @@ Return JSON:
 {rebuild_summary}
 
 ## Steps
-1. Set up project scaffold with {be}
-2. Configure database ({db}) and run migrations
-3. Implement service layer: {', '.join(s['name'] for s in services[:4])}
-4. Implement API endpoints (see above)
-5. {'Build frontend with ' + fe if fe else 'Add CLI or consumer layer'}
-6. Configure environment variables
-7. Write tests targeting {max(int(test_ratio*100), 20)}% coverage
-8. Containerize with Docker
+{steps_str}
 
 ## Acceptance Criteria
-- All {len(apis)} API endpoints respond correctly
-- Database schema matches entity model
-- {'Frontend builds and calls APIs' if fe else 'All service tests pass'}
-- Health check returns 200
+{ac_str}
 """
+        import re
+        base_prompt = re.sub(r'\n{3,}', '\n\n', base_prompt)
         rebuild_prompts = {
             "base_prompt": base_prompt,
             "cursor_prompt": f"@workspace\n\n{base_prompt}",
@@ -2255,6 +2287,7 @@ Return JSON:
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "generation_mode": generation_mode,
             "llm_model": llm_model,
+            "llm_status": llm_status,
 
             # v3 sections
             "repository_overview": {
@@ -2461,10 +2494,4 @@ Return JSON:
 
         return steps
 
-    def _is_entrypoint(self, path: str) -> bool:
-        n = path.lower()
-        keywords = ["main.py","__main__.py","app.py","server.py","index.js","index.ts",
-                    "main.ts","main.js","cli.py","manage.py","run.py","wsgi.py","asgi.py"]
-        if any(n.endswith(k) for k in keywords): return True
-        if "/cmd/" in n or "/bin/" in n: return True
-        return False
+

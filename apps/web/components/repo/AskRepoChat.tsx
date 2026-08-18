@@ -12,8 +12,15 @@ import type { AskRepoResponse } from "@/lib/types";
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 type Message = {
+  id: string;
   role: "user" | "assistant";
   content: string;
+  claims?: Array<{
+    text: string;
+    verified: boolean;
+    confidence: number;
+    evidence: Array<{ file: string }>;
+  }>;
   mode?: string;
   confidence_label?: string | null;
   citations?: Array<{
@@ -27,6 +34,12 @@ type Message = {
   brain_used?: boolean;
   brain_context_types?: string[];
   debug?: any;
+  /** "llm" | "deterministic_fallback" — distinguishes real generation from fallback */
+  generation_source?: string | null;
+  /** e.g. "ollama", "gemini", "nvidia" */
+  llm_provider?: string | null;
+  /** model name shown in the UI badge */
+  llm_model?: string | null;
 };
 
 type Props = {
@@ -134,6 +147,26 @@ function EvidencePanel({ msg, repoId }: { msg: Message; repoId: string }) {
           >
             {confMeta.label}
           </span>
+          {/* ── Generation source badge (LLM vs. Fallback) ────────────────── */}
+          {msg.generation_source === "llm" ? (
+            <span className="flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded border bg-emerald-500/10 text-emerald-400 border-emerald-500/25">
+              ✦ LLM GENERATED
+              {msg.llm_provider && (
+                <span className="opacity-70 font-normal">
+                  · {msg.llm_provider}{msg.llm_model ? ` · ${msg.llm_model}` : ""}
+                </span>
+              )}
+            </span>
+          ) : msg.generation_source === "deterministic_fallback" ? (
+            <span className="flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded border bg-amber-500/10 text-amber-400 border-amber-500/25" title="LLM unavailable — showing structured repository data">
+              ⚠ DEGRADED MODE
+              {msg.llm_provider && (
+                <span className="opacity-70 font-normal">
+                  · {msg.llm_provider} unavailable
+                </span>
+              )}
+            </span>
+          ) : null}
           {/* Brain badge */}
           {msg.brain_used && (
             <span className="flex items-center gap-1 text-[9px] text-violet-400">
@@ -200,7 +233,7 @@ function EvidencePanel({ msg, repoId }: { msg: Message; repoId: string }) {
 
 // ─── Message body renderer ────────────────────────────────────────────────────
 
-function MessageBody({ content }: { content: string }) {
+function MessageBody({ content, claims }: { content: string, claims?: Message['claims'] }) {
   const lines = content.split("\n");
   const nodes: React.ReactNode[] = [];
   let codeLines: string[] = [];
@@ -263,7 +296,34 @@ function MessageBody({ content }: { content: string }) {
     }
   }
 
-  return <div className="space-y-1">{nodes}</div>;
+  return (
+    <div className="space-y-1">
+      {nodes}
+      {claims && claims.length > 0 && (
+        <div className="mt-4 space-y-2 border-t border-border/20 pt-3">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary">Verified Claims</p>
+          {claims.map((claim, idx) => (
+            <div key={idx} className="flex flex-col gap-1 rounded bg-black/10 p-2 border border-border/10">
+              <div className="flex items-start gap-2">
+                <Check size={12} className={claim.verified ? "text-success mt-0.5" : "text-muted mt-0.5"} />
+                <span className="text-[11px] text-foreground/90">{claim.text}</span>
+              </div>
+              {claim.evidence && claim.evidence.length > 0 && (
+                <div className="pl-5 flex items-center gap-2 flex-wrap">
+                  <span className="text-[9px] text-muted">Evidence:</span>
+                  {claim.evidence.map((ev, eIdx) => (
+                    <span key={eIdx} className="text-[9px] font-mono bg-white/[0.05] px-1 py-0.5 rounded text-info/80">
+                      {ev.file}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
@@ -284,7 +344,7 @@ export function AskRepoChat({ repoId }: Props) {
       if (!q || loading) return;
 
       setInput("");
-      setMessages(prev => [...prev, { role: "user", content: q }]);
+      setMessages(prev => [...prev, { id: crypto.randomUUID(), role: "user", content: q }]);
       setLoading(true);
 
       try {
@@ -292,8 +352,10 @@ export function AskRepoChat({ repoId }: Props) {
         setMessages(prev => [
           ...prev,
           {
+            id: crypto.randomUUID(),
             role: "assistant",
             content: result.answer || "No answer available.",
+            claims: result.claims,
             mode: result.mode,
             confidence_label: result.confidence_label ?? null,
             citations: result.citations ?? [],
@@ -301,12 +363,15 @@ export function AskRepoChat({ repoId }: Props) {
             brain_used: result.brain_used ?? false,
             brain_context_types: result.brain_context_types ?? [],
             debug: result.debug,
+            generation_source: result.generation_source ?? null,
+            llm_provider: result.provider ?? null,
+            llm_model: result.llm_model ?? null,
           },
         ]);
       } catch {
         setMessages(prev => [
           ...prev,
-          { role: "assistant", content: "Something went wrong. Please try again." },
+          { id: crypto.randomUUID(), role: "assistant", content: "Something went wrong. Please try again." },
         ]);
       } finally {
         setLoading(false);
@@ -351,9 +416,9 @@ export function AskRepoChat({ repoId }: Props) {
 
       {/* Message thread */}
       <div className="min-h-[200px] max-h-[560px] overflow-y-auto space-y-4 pr-1">
-        {messages.map((msg, i) => (
+        {messages.map((msg) => (
           <div
-            key={i}
+            key={msg.id}
             className={`flex gap-3 ${msg.role === "user" ? "flex-row-reverse" : "flex-row"}`}
           >
             <div
@@ -374,7 +439,7 @@ export function AskRepoChat({ repoId }: Props) {
                   : "bg-white/[0.02] border border-border/40 text-foreground"
               }`}
             >
-              <MessageBody content={msg.content} />
+              <MessageBody content={msg.content} claims={msg.claims} />
               {msg.role === "assistant" && (
                 <>
                   <EvidencePanel msg={msg} repoId={repoId} />

@@ -176,84 +176,64 @@ class RepoIntelligenceService:
             logger.warning(f"[IntelligenceService] importance_score update skipped: {_score_err}")
             self.db.rollback()
 
-        # ── Step 4: Build context bundle for Gemini ───────────────────────────
+        # ── Step 4 & 5: Deterministic Metadata Extraction ────────────────────────
         key_files_paths = [f.path for f in key_files_records[:30]]
-
-        context_blocks: list[str] = []
-
-        # Manifests first (README, package.json, requirements.txt, etc.)
+        
+        intel_data: dict = {
+            "frameworks": [],
+            "build_tools": [],
+            "test_frameworks": [],
+            "entrypoints": entrypoints,
+            "detected_services": [],
+            "detected_apps": [],
+            "api_routes_summary": None,
+            "db_summary": None,
+            "auth_summary": None,
+            "deployment_summary": None,
+            "repo_summary_text": None,
+            "architecture_summary_text": None,
+            "module_map_text": None,
+            "workflow_summary_text": None,
+        }
+        
+        # Simple heuristic extraction from manifests and paths
         manifests = [
             f for f in source_files
-            if any(k in f.path.lower() for k in ["readme", "package.json", "requirements.txt", "pyproject.toml", "cargo.toml", ".env.example"])
+            if any(k in f.path.lower() for k in ["package.json", "requirements.txt", "pyproject.toml", "cargo.toml", "pom.xml"])
         ]
-        for m in manifests[:5]:
-            snippet = (m.content or "")[:3000]
-            context_blocks.append(f"=== MANIFEST: {m.path} ===\n{snippet}")
-
-        # Key source files
-        for f in key_files_records[:20]:
-            if f in manifests:
-                continue
-            snippet = (f.content or "")[:2000]
-            context_blocks.append(f"=== SOURCE FILE: {f.path} ===\n{snippet}")
-
-        file_list_text = "\n".join(f"- {f.path} ({f.language}, {f.line_count}L)" for f in source_files[:100])
-
-        full_context = "\n\n".join(context_blocks)[:40000]
-
-        # ── Step 5: Call Gemini for structured intelligence ───────────────────
-        intel_data: dict = {}
-        chat_provider = get_chat_provider()
-        if chat_provider:
-            system_prompt = (
-                "You are a senior software architect analyzing a code repository. "
-                "Return a JSON object with EXACTLY these keys (no markdown fences, raw JSON only):\n"
-                "frameworks, build_tools, test_frameworks, entrypoints, backend_summary, frontend_summary, "
-                "api_routes_summary, db_summary, auth_summary, deployment_summary, "
-                "repo_summary_text, architecture_summary_text, module_map_text, workflow_summary_text, detected_services, detected_apps.\n\n"
-                "Rules:\n"
-                "- frameworks: list of framework names (e.g. [\"FastAPI\", \"Next.js\"])\n"
-                "- build_tools: list of tools (e.g. [\"pnpm\", \"Docker\"])\n"
-                "- test_frameworks: list (e.g. [\"pytest\"])\n"
-                "- entrypoints: list of file paths that are the main entry points\n"
-                "- backend_summary: 2-3 sentences describing backend architecture\n"
-                "- frontend_summary: 2-3 sentences describing frontend if present, else null\n"
-                "- api_routes_summary: list or description of main API routes/endpoints found\n"
-                "- db_summary: Describe database models/engines/ORMs found. ONLY if evidence exists. If no DB found, state 'No database detected'.\n"
-                "- auth_summary: describe authentication mechanism if found\n"
-                "- deployment_summary: describe deployment setup (Docker, CI, etc.) if found\n"
-                "- repo_summary_text: 3-4 paragraph executive summary of what this repo does\n"
-                "- architecture_summary_text: technical description of the architecture pattern\n"
-                "- module_map_text: bullet list of major modules and what they do\n"
-                "- workflow_summary_text: describe the 2-3 main execution workflows or user journeys in the system\n"
-                "- detected_services: list of microservices or major logical services\n"
-                "- detected_apps: list of distinct apps (e.g. [\"api\", \"web\"])\n"
-                "Return ONLY valid JSON. No explanation outside the JSON."
-            )
-            user_prompt = (
-                f"Repository: {repository.full_name}\n"
-                f"Languages: {repository.detected_languages or 'unknown'}\n"
-                f"Detected frameworks: {repository.detected_frameworks or 'unknown'}\n\n"
-                f"FILE INVENTORY (top 100 source files):\n{file_list_text}\n\n"
-                f"FILE CONTENTS (key files):\n{full_context}"
-            )
-            try:
-                raw = chat_provider.answer(system_prompt, user_prompt).strip()
-                # Strip markdown fences if Gemini adds them
-                if raw.startswith("```"):
-                    raw = raw.split("```", 2)[1]
-                    if raw.startswith("json"):
-                        raw = raw[4:]
-                    raw = raw.rsplit("```", 1)[0]
-                intel_data = json.loads(raw)
-                logger.info(f"[IntelligenceService] Gemini produced structured intelligence for {repository.full_name}")
-                
-                # Additional timing logs for LLM completion
-                logger.info(f"[IntelligenceService] Architecture Detection Finished for {repository.full_name}")
-                logger.info(f"[IntelligenceService] Repository Type Detection Finished for {repository.full_name}")
-            except Exception as e:
-                logger.warning(f"[IntelligenceService] Gemini failed, using fallback: {e}")
-                intel_data = {}
+        
+        manifest_text = ""
+        for m in manifests:
+            manifest_text += (m.content or "") + "\n"
+            
+        manifest_text_lower = manifest_text.lower()
+        all_paths_lower = [f.path.lower() for f in source_files]
+        
+        # Frameworks
+        if "react" in manifest_text_lower: intel_data["frameworks"].append("React")
+        if "next" in manifest_text_lower or "next.js" in manifest_text_lower: intel_data["frameworks"].append("Next.js")
+        if "fastapi" in manifest_text_lower: intel_data["frameworks"].append("FastAPI")
+        if "django" in manifest_text_lower: intel_data["frameworks"].append("Django")
+        if "flask" in manifest_text_lower: intel_data["frameworks"].append("Flask")
+        if "spring" in manifest_text_lower: intel_data["frameworks"].append("Spring Boot")
+        
+        # Build Tools
+        if "docker" in manifest_text_lower or any("dockerfile" in p for p in all_paths_lower):
+            intel_data["build_tools"].append("Docker")
+            intel_data["deployment_summary"] = "Docker containerization detected."
+        if "webpack" in manifest_text_lower: intel_data["build_tools"].append("Webpack")
+        if "vite" in manifest_text_lower: intel_data["build_tools"].append("Vite")
+        
+        # Test Frameworks
+        if "pytest" in manifest_text_lower: intel_data["test_frameworks"].append("pytest")
+        if "jest" in manifest_text_lower: intel_data["test_frameworks"].append("Jest")
+        if "mocha" in manifest_text_lower: intel_data["test_frameworks"].append("Mocha")
+        
+        # Databases
+        if "sqlalchemy" in manifest_text_lower or "prisma" in manifest_text_lower or "typeorm" in manifest_text_lower or "mongoose" in manifest_text_lower:
+            intel_data["db_summary"] = "Database ORM detected (SQLAlchemy/Prisma/TypeORM/Mongoose)."
+        
+        logger.info(f"[IntelligenceService] Deterministic Architecture Detection Finished for {repository.full_name}")
 
         # ── Step 6: Upsert RepoIntelligence ──────────────────────────────────
         existing = self.db.scalar(

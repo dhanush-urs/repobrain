@@ -30,10 +30,7 @@ class AnalyzerRegistry:
             JavaAnalyzer(),
             JavaScriptAnalyzer(),
             HTMLAnalyzer(),
-            # TODO: Add more analyzers
-            # GoAnalyzer(),
-            # RustAnalyzer(),
-            # ConfigAnalyzer(),
+            # Future analyzers: Go, Rust, Config, etc.
         ]
         
         for analyzer in analyzers:

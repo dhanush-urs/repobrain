@@ -1,0 +1,56 @@
+[
+  {
+    "id": "FA-001",
+    "repository": "tiangolo/fastapi",
+    "category": "file/location",
+    "question": "Where is the FastAPI main application class defined?",
+    "ground_truth_evidence": ["fastapi/applications.py"],
+    "expected_entities": [],
+    "notes": "Main FastAPI class is in applications.py"
+  },
+  {
+    "id": "FA-002",
+    "repository": "tiangolo/fastapi",
+    "category": "dependency",
+    "question": "What modules does fastapi.routing depend on?",
+    "ground_truth_evidence": ["fastapi/routing.py"],
+    "expected_entities": ["fastapi.dependencies.models", "fastapi.utils", "starlette.routing"],
+    "notes": "Routing relies on starlette and fastapi utils/dependencies."
+  },
+  {
+    "id": "FA-003",
+    "repository": "tiangolo/fastapi",
+    "category": "symbol/function",
+    "question": "Which file implements the get_request_handler function?",
+    "ground_truth_evidence": ["fastapi/routing.py"],
+    "expected_entities": ["get_request_handler"],
+    "notes": "get_request_handler is a core function in routing.py"
+  },
+  {
+    "id": "FL-001",
+    "repository": "pallets/flask",
+    "category": "architecture",
+    "question": "How does Flask handle the request context lifecycle?",
+    "ground_truth_evidence": ["src/flask/ctx.py", "src/flask/app.py"],
+    "expected_entities": ["RequestContext", "Flask.wsgi_app"],
+    "notes": "Request context is pushed in wsgi_app and managed in ctx.py"
+  },
+  {
+    "id": "FL-002",
+    "repository": "pallets/flask",
+    "category": "call graph",
+    "question": "What functions are called by Flask.run()?",
+    "ground_truth_evidence": ["src/flask/app.py"],
+    "expected_entities": ["werkzeug.serving.run_simple"],
+    "notes": "Flask.run ultimately delegates to werkzeug's run_simple"
+  },
+  {
+    "id": "EX-001",
+    "repository": "expressjs/express",
+    "category": "cross-file reasoning",
+    "question": "How does an Express app handle a GET request from routing to the final handler?",
+    "ground_truth_evidence": ["lib/application.js", "lib/router/index.js", "lib/router/route.js"],
+    "expected_entities": ["app.get", "Router.handle", "Route.dispatch"],
+    "notes": "Request flows from application to router to specific route dispatch."
+  }
+]

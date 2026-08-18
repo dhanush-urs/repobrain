@@ -1,0 +1,53 @@
+{
+  "payload": {
+    "question": "What happens after that?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What happens after that?",
+    "answer": "Not found: No relevant context for 'What happens after that?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+    "citations": [],
+    "mode": "not_found",
+    "llm_model": null,
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": null,
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "df8379fd-2e1a-46af-b281-3a455f3d3bc4",
+    "timestamp": "2026-08-12T17:31:13.034249",
+    "repo": "tiangolo/fastapi",
+    "category": "E. MULTI-TURN CONVERSATION",
+    "question": "What happens after that?",
+    "expected_mode": null,
+    "expect_not_found": false,
+    "status": "FAIL",
+    "failure_reason": "Missing citations for an evidence-backed answer",
+    "actual_answer": "Not found: No relevant context for 'What happens after that?' was found in the indexed repository. The answer cannot be grounded in the available code.",
+    "intent": null,
+    "retrieval_path": "not_found",
+    "confidence": null,
+    "citations": [],
+    "latency_ms": 831.53,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

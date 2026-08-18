@@ -1,13 +1,15 @@
 import logging
+import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
+from app.core.rate_limit import rate_limit_middleware
 from app.db.init_db import init_db
 
 logger = logging.getLogger(__name__)
@@ -28,7 +30,7 @@ async def lifespan(app: FastAPI):
     logger.info(f"SERVICE STARTUP: API Version {settings.APP_VERSION}")
     logger.info(f"SERVICE STARTUP: Schema Version {compat.schema_version}")
     logger.info(f"SERVICE STARTUP: Git Revision {git_rev}")
-
+    
     # 1.6) Runtime method validation — detect ghost methods before serving requests
     try:
         from pathlib import Path as _Path
@@ -61,6 +63,30 @@ async def lifespan(app: FastAPI):
                     logger.info("STARTUP RUNTIME OK: SemanticService has deprecated compatibility methods: %s", _found_deprecated)
     except Exception as _rv_err:
         logger.warning("STARTUP: runtime validation failed (non-fatal): %s", _rv_err)
+
+    # 1.7) LLM Provider Validation
+    try:
+        from app.llm.providers import get_chat_provider, check_ollama_health
+        from app.core.config import get_settings
+        
+        provider = get_chat_provider()
+        _s = get_settings()
+        
+        if provider:
+            logger.info(f"STARTUP LLM: Selected Provider: {provider.__class__.__name__}, Model: {provider.model_name}")
+            if _s.LLM_PROVIDER == "ollama":
+                health = check_ollama_health(_s.OLLAMA_BASE_URL)
+                if health.get("status") == "healthy":
+                    logger.info(f"STARTUP LLM: Ollama is healthy. Available models: {len(health.get('models', []))}")
+                    # Check if the requested model is actually pulled
+                    if not any(m.get("name", "").startswith(_s.OLLAMA_MODEL) for m in health.get("models", [])):
+                        logger.warning(f"STARTUP LLM: Model '{_s.OLLAMA_MODEL}' not found in Ollama! Retrieval may fail.")
+                else:
+                    logger.error(f"STARTUP LLM: Ollama health check failed: {health.get('error')}")
+        else:
+            logger.error("STARTUP LLM: No LLM Provider configured or available!")
+    except Exception as llm_err:
+        logger.error(f"STARTUP LLM: Validation crashed: {llm_err}")
 
     # Version guard (informational — relaxed in dev, strict in prod)
     if settings.APP_VERSION != compat.version:
@@ -162,6 +188,8 @@ async def lifespan(app: FastAPI):
     logger.info("RepoBrain API shutting down...")
 
 
+from app.core.input_validation import input_validation_middleware
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
@@ -175,6 +203,23 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Add rate limiting middleware
+app.middleware("http")(rate_limit_middleware)
+
+# Add input validation middleware
+app.middleware("http")(input_validation_middleware)
+
+
+# Add request ID middleware
+@app.middleware("http")
+async def add_request_id(request: Request, call_next):
+    request_id = str(uuid.uuid4())
+    request.state.request_id = request_id
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    return response
+
 
 register_exception_handlers(app)
 app.include_router(api_router)

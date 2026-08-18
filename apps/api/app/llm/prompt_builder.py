@@ -9,7 +9,7 @@ def build_system_prompt(intent: str = "") -> str:
         "STRICT RULES — you MUST follow all of these:\n"
         "1. Answer ONLY using the provided code context below. Do NOT use general programming knowledge.\n"
         "2. If the answer is not explicitly present in the provided context, return exactly: "
-        "'Not found in repository context'\n"
+        "'Insufficient repository evidence to answer this confidently.'\n"
         "3. Do NOT invent file names, function names, variable names, or behaviors.\n"
         "4. Do NOT say 'typically', 'usually', 'generally', 'in most systems', 'this code likely', "
         "'probably', 'might', 'could be', or any speculative language.\n"
@@ -17,7 +17,7 @@ def build_system_prompt(intent: str = "") -> str:
         "6. If multiple snippets are relevant, synthesize them — but only from what is shown.\n"
         "7. Never invent functions, files, or behaviors not present in the context.\n"
         "8. Do not repeat the question. Start directly with the answer.\n"
-        "9. If context is insufficient, say: 'Not found in repository context' — nothing else.\n"
+        "9. If context is insufficient, say: 'Insufficient repository evidence to answer this confidently.' — nothing else.\n"
         "10. Never generate explanations based on the programming language or framework in general.\n"
     )
 
@@ -43,7 +43,7 @@ def build_system_prompt(intent: str = "") -> str:
         base += (
             "\nFor this impact question: state the direct consequence based ONLY on what the "
             "provided context shows. Name the exact files and lines. "
-            "If the context does not show the impact, return 'Not found in repository context'. "
+            "If the context does not show the impact, return 'Insufficient repository evidence to answer this confidently.' "
             "2-5 sentences maximum."
         )
     elif intent in ("repo_summary", "architecture_explanation"):
@@ -57,7 +57,7 @@ def build_system_prompt(intent: str = "") -> str:
         base += (
             "\nFor this flow question: describe the execution path ONLY as shown in the provided "
             "dependency edges and file content. Name the exact files involved. "
-            "If the graph does not show a clear path, say 'Not found in repository context'."
+            "If the graph does not show a clear path, say 'Insufficient repository evidence to answer this confidently'."
         )
     elif intent in ("symbol_lookup",):
         base += (
@@ -85,7 +85,7 @@ def build_user_prompt(question: str, retrieved_chunks: list[dict], intent: str =
         f"{intent_hint}"
         "IMPORTANT: Answer ONLY from the repository context above. "
         "If the answer is not present in the context, return exactly: "
-        "'Not found in repository context'"
+        "'Insufficient repository evidence to answer this confidently.'"
     )
 
 

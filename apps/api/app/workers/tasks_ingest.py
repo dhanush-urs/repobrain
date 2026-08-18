@@ -115,12 +115,21 @@ def stage_clone_and_scan(self, repository_id: str, job_id: str, **kwargs) -> dic
             _safe_commit(db, "classify", repo_id=repository_id, status="classifying")
             
             # Persist checkpoint metrics
-            orchestrator.mark_stage_completed(run, "clone", duration_ms=_elapsed(), metrics={
+            import copy
+            current_metrics = copy.deepcopy(run.stage_metrics) if run.stage_metrics else {}
+            stage_data = current_metrics.get("clone", {})
+            stage_data["duration_ms"] = _elapsed()
+            stage_data.update({
                 "local_path": str(local_path),
                 "commit_sha": commit_sha,
                 "primary_language": primary_language,
                 "detected_frameworks": detected_frameworks
             })
+            current_metrics["clone"] = stage_data
+            run.stage_metrics = current_metrics
+            run.stage_status = "completed"
+            flag_modified(run, "stage_metrics")
+            db.commit()
 
             return {
                 "status": "success",
@@ -339,14 +348,12 @@ def stage_semantic_enrichment(self, prev_result: dict) -> dict:
             # FAST PATH: build early architecture and business domains
             RepoIntelligenceService(db).build_repo_intelligence(repository)
             
-            # FAST PATH: Set ready immediately before background graph generation
-            repository.status = "ready"
-            if job:
-                job.status = "completed"
-                job.message = "Fast indexing complete. Ask Repo is ready. Graph and Embeddings running in background."
-                job.completed_at = utc_now()
-                
-            _safe_commit(db, "stage:ready", repo_id=repository_id, status="ready")
+            if repository.total_files > 50000:
+                repository.status = "indexing_graph"
+                _safe_commit(db, "stage:fast_indexing_completed", repo_id=repository_id, status="indexing_graph")
+            else:
+                repository.status = "indexing_graph"
+                _safe_commit(db, "stage:indexing_graph", repo_id=repository_id, status="indexing_graph")
             orchestrator.mark_stage_completed(run, "semantic", duration_ms=(time.monotonic() - t0) * 1000)
         except Exception as e:
             logger.error("[SEMANTIC][ERROR] enrichment failed: %s", e)
@@ -423,7 +430,53 @@ def stage_graph_generation(self, prev_result: dict) -> dict:
         db.close()
 
 # ---------------------------------------------------------------------------
-# Stage 5: Finalize Indexing
+# Stage 5: Embedding Generation
+# ---------------------------------------------------------------------------
+
+@celery_app.task(name="app.workers.tasks_ingest.stage_embed_generation", bind=True)
+def stage_embed_generation(self, prev_result: dict) -> dict:
+    if prev_result.get("status") in ("failed", "cancelled"): return prev_result
+    
+    total_files = prev_result.get("total_files", 0)
+    if total_files > 50000:
+        return prev_result
+
+    t0 = time.monotonic()
+    repository_id = prev_result["repository_id"]
+    job_id = prev_result["job_id"]
+    db = WorkerSessionLocal()
+    orchestrator = PipelineOrchestrator(db)
+    
+    if not orchestrator.acquire_lock(repository_id):
+        db.close()
+        return {"status": "failed", "error": "Concurrent execution blocked by advisory lock"}
+
+    try:
+        repository = db.get(Repository, repository_id)
+        run = orchestrator.get_or_create_pipeline_run(repository_id, job_id)
+        if orchestrator.should_skip_stage(run, "embed"):
+            return prev_result
+
+        orchestrator.mark_stage_started(run, "embed", worker_id=self.request.hostname)
+        
+        try:
+            from app.workers.tasks_embed import embed_repository
+            # We call it synchronously within this stage
+            embed_repository(repository_id, job_id)
+            orchestrator.mark_stage_completed(run, "embed", duration_ms=(time.monotonic() - t0) * 1000)
+        except Exception as e:
+            logger.error("[EMBED][ERROR] embedding failed: %s", e)
+            orchestrator.mark_stage_failed(run, "embed", str(e), degraded=True)
+            prev_result["indexing_tier"] = "partial"
+            
+        prev_result["elapsed_ms"] = prev_result.get("elapsed_ms", 0) + (time.monotonic() - t0) * 1000
+        return prev_result
+    finally:
+        orchestrator.release_lock(repository_id)
+        db.close()
+
+# ---------------------------------------------------------------------------
+# Stage 6: Finalize Indexing
 # ---------------------------------------------------------------------------
 
 @celery_app.task(name="app.workers.tasks_ingest.stage_finalize_indexing", bind=True)
@@ -455,7 +508,6 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
         
         if total_files > 50000:
             if job and job.status != "completed":
-                job.status = "completed"
                 job.message = (
                     f"SAFE MODE: {total_files} files discovered, {analyzed_files} analyzed. "
                     "Embeddings disabled for large repository."
@@ -464,13 +516,8 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
             if job and job.message == "Fast indexing complete. Ask Repo is ready. Graph and Embeddings running in background.":
                 job.message = (
                     f"Repository indexed: {total_files} files discovered, "
-                    f"{analyzed_files} files analyzed. Embeddings backgrounding."
+                    f"{analyzed_files} files analyzed."
                 )
-            try:
-                from app.workers.tasks_embed import embed_repository
-                embed_repository.apply_async(args=[repository_id, job_id], countdown=2)
-            except Exception:
-                pass
 
         if job:
             repository.retry_count = 0
@@ -495,25 +542,45 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
         if job and not job.completed_at:
             job.completed_at = utc_now()
         run.completed_at = utc_now()
-        _safe_commit(db, "finalize_pipeline", repo_id=repository_id, status="ready")
         
+        # ── Atomic Readiness Check ──────────────────────
+        from app.services.ingestion_service import IngestionService
+        ingestion_service = IngestionService(db)
+        is_ready = ingestion_service.is_repository_ready(repository_id)
+        
+        if is_ready:
+            repository.status = "ready"
+            repository.ready_at = utc_now()
+            if job:
+                job.status = "completed"
+            logger.info("[finalize] pipeline ready for repo=%s", repository_id)
+        else:
+            repository.status = "failed"
+            repository.failure_reason = "Finalization failed: Missing required ingestion artifacts (AST, Graph, or Embeddings)."
+            if job:
+                job.status = "failed"
+            logger.info("[finalize] pipeline failed for repo=%s", repository_id)
+
         elapsed = (time.monotonic() - t0) * 1000
+        # This will commit the pipeline run, the repository status, and the job status in one transaction.
         orchestrator.mark_stage_completed(run, "finalize", duration_ms=elapsed, metrics={
             "peak_memory_mb": peak_mb,
-            "total_duration_sec": repository.indexing_duration_sec
+            "total_duration_sec": repository.indexing_duration_sec,
+            "is_ready": is_ready
         })
         
         # ── Build Repository Brain summaries (non-fatal) ──────────────────────
-        try:
-            from app.services.repo_brain_service import RepoBrainService
-            brain = RepoBrainService(db)
-            brain.build_brain(repository_id)
-            logger.info("[finalize] Repository brain built for repo=%s", repository_id)
-        except Exception as _brain_err:
-            # Brain build failure must NOT fail the pipeline
-            logger.warning("[finalize] Brain build failed (non-fatal): %s", _brain_err)
+        if is_ready:
+            try:
+                from app.services.repo_brain_service import RepoBrainService
+                brain = RepoBrainService(db)
+                brain.build_brain(repository_id)
+                logger.info("[finalize] Repository brain built for repo=%s", repository_id)
+            except Exception as _brain_err:
+                # Brain build failure must NOT fail the pipeline
+                logger.warning("[finalize] Brain build failed (non-fatal): %s", _brain_err)
 
-        prev_result["status"] = "completed"
+        prev_result["status"] = "completed" if is_ready else "failed"
         prev_result["elapsed_ms"] = prev_result.get("elapsed_ms", 0) + elapsed
         return prev_result
     finally:
@@ -540,6 +607,7 @@ def index_repository(repository_id: str, job_id: str, **kwargs) -> dict:
         stage_ast_discovery_and_parse.s(),
         stage_semantic_enrichment.s(),
         stage_graph_generation.s(),
+        stage_embed_generation.s(),
         stage_finalize_indexing.s()
     )
     

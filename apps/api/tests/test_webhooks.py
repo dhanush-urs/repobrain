@@ -82,7 +82,7 @@ def test_webhook_duplicate_delivery_no_crash(client):
         json={"zen": "Simplicity is a feature."},
         headers=headers,
     )
-    assert r1.status_code in (200, 201)
+    assert r1.status_code in (200, 201, 202)
     # Duplicate should be gracefully handled — not 500
     assert r2.status_code != 500, f"Got 500 on duplicate: {r2.text}"
 

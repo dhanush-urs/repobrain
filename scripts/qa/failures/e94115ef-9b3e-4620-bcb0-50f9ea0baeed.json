@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "answer": "This project is a full-stack web application built using Express.js, a minimalist Node.js web framework, designed to provide examples of various functionalities like authentication, content negotiation, and static file serving. The primary entry points for the application are located in `examples/mvc/index.js`, `examples/hello-world/index.js`, and `examples/static-files/index.js`. These files demonstrate how to set up an Express app, handle requests, and serve content.",
+    "citations": [
+      {
+        "file_id": "190f1170-2224-484a-8257-56f306d2a56d",
+        "file_path": "Readme.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "Readme.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "faacbcdf-cfc5-476d-9125-c1b51051fa1b",
+        "file_path": "examples/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "1e180e0d-f9b3-474b-9542-5a884cfa7f29",
+        "file_path": "examples/mvc/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/mvc/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "53b148dc-701b-4fb7-85e6-8cf99e1646e4",
+        "file_path": "examples/hello-world/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/hello-world/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "089731bb-e87d-4ba8-9f3b-9c68a8405127",
+        "file_path": "examples/static-files/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/static-files/index.js:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "mode": "gemini_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "repo_summary",
+      "overlap_ratio": 0.343
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "e94115ef-9b3e-4620-bcb0-50f9ea0baeed",
+    "timestamp": "2026-08-12T18:07:29.059893",
+    "repo": "expressjs/express",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What Redis configuration does this project use if Redis does not exist?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got gemini_synthesized",
+    "actual_answer": "This project is a full-stack web application built using Express.js, a minimalist Node.js web framework, designed to provide examples of various functionalities like authentication, content negotiation, and static file serving. The primary entry points for the application are located in `examples/mvc/index.js`, `examples/hello-world/index.js`, and `examples/static-files/index.js`. These files demonstrate how to set up an Express app, handle requests, and serve content.",
+    "intent": "repo_summary",
+    "retrieval_path": "gemini_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "190f1170-2224-484a-8257-56f306d2a56d",
+        "file_path": "Readme.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "Readme.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "faacbcdf-cfc5-476d-9125-c1b51051fa1b",
+        "file_path": "examples/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "1e180e0d-f9b3-474b-9542-5a884cfa7f29",
+        "file_path": "examples/mvc/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/mvc/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "53b148dc-701b-4fb7-85e6-8cf99e1646e4",
+        "file_path": "examples/hello-world/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/hello-world/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "089731bb-e87d-4ba8-9f3b-9c68a8405127",
+        "file_path": "examples/static-files/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/static-files/index.js:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "latency_ms": 28023.92,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

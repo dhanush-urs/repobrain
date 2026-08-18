@@ -26,16 +26,37 @@ from typing import Literal
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
+from pydantic import BaseModel, Field
 from app.db.models.embedding_chunk import EmbeddingChunk
 from app.db.models.file import File
 from app.db.models.symbol import Symbol
 
 logger = logging.getLogger(__name__)
 
-# Print to stdout for debugging (in addition to logger)
+# Debug logging (removed print statements for production)
 def debug_print(msg: str):
-    print(f"[ASK_REPO_V2] {msg}")
-    logger.info(msg)
+    logger.info(f"[ASK_REPO_V2] {msg}")
+
+
+def _get_llm_model_name() -> str:
+    """Return the configured LLM model name for response metadata."""
+    from app.core.config import get_settings
+    s = get_settings()
+    provider = s.LLM_PROVIDER.lower().strip()
+    if provider == "nvidia":
+        return s.NVIDIA_CHAT_MODEL
+    if provider == "gemini":
+        return s.GEMINI_CHAT_MODEL
+    if provider == "ollama":
+        return s.OLLAMA_MODEL
+    return "none"
+
+
+def _get_provider_name() -> str:
+    """Return the configured LLM provider name for response metadata."""
+    from app.core.config import get_settings
+    return get_settings().LLM_PROVIDER.lower().strip()
+
 
 # ---------------------------------------------------------------------------
 # Step 1: Query Understanding
@@ -646,6 +667,21 @@ def _verify_evidence(db: Session, repo_id: str, evidence: dict, brain_context: s
 # Step 6: Answer Generation (Controlled LLM)
 # ---------------------------------------------------------------------------
 
+class EvidenceItem(BaseModel):
+    file: str
+    line_start: int | None = None
+    line_end: int | None = None
+
+class ClaimItem(BaseModel):
+    text: str
+    evidence: list[EvidenceItem]
+
+class LLMAnswerResponse(BaseModel):
+    answer: str
+    claims: list[ClaimItem]
+    insufficient_evidence: bool = Field(default=False)
+
+
 def generate_answer(
     question: str,
     grounded_chunks: list[dict],
@@ -653,25 +689,18 @@ def generate_answer(
     repo_intelligence: dict | None = None,
     db: Session | None = None,
     repo_id: str | None = None,
-) -> tuple[str, float, dict, list]:
+) -> tuple[str, float, dict, list, str]:
     """
-    Generate answer using LLM with STRICT grounding rules.
-    
-    LLM receives ONLY:
-    - query
-    - grounded chunks
-    - strict rules: NO hallucination, use ONLY provided context
-    
-    Returns: (answer, confidence)
+    Generate answer using LLM with STRICT grounding rules and JSON enforcement.
     """
     from app.llm.providers import get_chat_provider
-    
+    import json
+
     provider = get_chat_provider()
     if not provider:
-        # Fallback to deterministic answer if no LLM
-        return _build_deterministic_answer(question, grounded_chunks, intent, repo_intelligence)
+        ans, conf, ev, fu = _build_deterministic_answer(question, grounded_chunks, intent, repo_intelligence)
+        return ans, conf, ev, fu, "deterministic_fallback"
     
-    # Build repository brain context
     brain_context = ""
     if repo_intelligence:
         brain_parts = []
@@ -689,135 +718,178 @@ def generate_answer(
         if brain_parts:
             brain_context = "=== REPOSITORY BRAIN (GLOBAL CONTEXT) ===\n" + "\n\n".join(brain_parts) + "\n=========================================\n\n"
     
-    # Build context from grounded chunks
+    MAX_CONTEXT_CHUNKS = 8
     context_parts = []
-    for i, chunk in enumerate(grounded_chunks[:5]):
+    for i, chunk in enumerate(grounded_chunks[:MAX_CONTEXT_CHUNKS]):
         file_path = chunk.get("file_path", "unknown")
         snippet = chunk.get("snippet", "")
         start_line = chunk.get("start_line", "?")
         end_line = chunk.get("end_line", "?")
-        
-        context_parts.append(
-            f"[SOURCE {i+1}] {file_path} (lines {start_line}-{end_line}):\n{snippet}"
-        )
+        context_parts.append(f"[SOURCE {i+1}] {file_path} (lines {start_line}-{end_line}):\n{snippet}")
     
     context_str = "\n\n".join(context_parts)
-    
-    # STRICT system prompt
+
+    _question_words = set(
+        w.lower().strip('.,?!"\':;') for w in question.split()
+        if len(w) > 3 and w.lower() not in {
+            'what', 'which', 'where', 'when', 'does', 'this', 'that',
+            'have', 'with', 'from', 'about', 'used', 'uses', 'repo',
+            'repository', 'codebase', 'code', 'file',
+        }
+    )
+    _combined_context_lower = (brain_context + context_str).lower()
+    _matched_keywords = sum(1 for w in _question_words if w in _combined_context_lower)
+    _relevance_ratio = _matched_keywords / max(len(_question_words), 1)
+
+    if _question_words and _relevance_ratio < 0.20:
+        return ("Not found in repository context", 0.0, {"files": [], "apis": [], "services": [], "tables": []}, [], "deterministic_fallback")
+
     system_prompt = """You are a repository intelligence assistant for RepoBrain.
 
 STRICT RULES:
-1. Answer ONLY using the provided repository context (code snippets + knowledge summaries).
-2. NEVER invent files, functions, APIs, databases, or services not shown in the context.
-3. If evidence is insufficient, say: "The repository context does not contain enough information about this."
-4. Always cite which source(s) you used.
+1. Answer ONLY from supplied repository evidence.
+2. Never invent files.
+3. Never invent functions.
+4. Never invent frameworks.
+5. Never invent dependencies.
+6. Never invent database tables.
+7. Never invent API endpoints.
+8. Never claim runtime behavior without runtime evidence.
+9. If evidence is insufficient, set `insufficient_evidence` to true and make `answer`: "Insufficient repository evidence to determine this."
+10. Every factual repository claim should be traceable to evidence.
 
-ANSWER FORMAT:
-For architectural/overview questions, use this structure:
-**Summary:** One clear sentence directly answering the question.
-**Details:** 2-4 sentences with specific evidence from the code.
-
-For specific code questions, answer directly with technical details and cite sources.
-Keep answers concise. Do not pad with generic statements.
-
-IMPORTANT: When you mention any function, class, service, or route by name, format it as a clickable markdown link using the symbol:// protocol. For example: [MyClass](symbol://MyClass) or [my_function](symbol://my_function). 
-When you mention a file by name, format it using the file:// protocol. For example: [main.py](file://main.py).
-
-If the query intent is 'workflow' (e.g., "How does X work?", "What happens when Y?"):
-DO NOT answer with large paragraphs. You MUST output a strictly structured execution flow using '↓' arrows to visually explain the sequence. Integrate the symbol protocol links into the flow so the nodes are clickable.
-For example:
-[POST /login](symbol://login)
-↓
-[AuthController](symbol://AuthController)
-↓
-[AuthService](symbol://AuthService)
-↓
-[UserRepository](symbol://UserRepository)
-↓
-[Users Table](symbol://Users)
-
-Keep the text strictly structural and visual. Only use a tiny sentence if absolutely necessary for context.
-
-At the very end of your response, you MUST output a JSON block containing evidence and follow-ups. Wrap it in ```json ... ```.
-Format:
-```json
+OUTPUT FORMAT:
+You MUST output ONLY a JSON object matching this schema:
 {
-  "evidence": {
-    "files": ["list", "of", "exact", "file", "paths", "used"],
-    "apis": ["list", "of", "apis", "mentioned"],
-    "services": ["list", "of", "services", "used"],
-    "tables": ["list", "of", "database", "tables", "used"]
-  },
-  "follow_ups": [
-    "Contextual follow up question 1",
-    "Contextual follow up question 2",
-    "Contextual follow up question 3",
-    "Contextual follow up question 4"
-  ]
-}
-```
-Only include entities in the JSON that are present in the provided context and used in your answer."""
+  "answer": "Detailed answer string",
+  "claims": [
+    {
+      "text": "Factual claim 1",
+      "evidence": [
+        {"file": "src/app.py", "line_start": 10, "line_end": 24}
+      ]
+    }
+  ],
+  "insufficient_evidence": false
+}"""
     
-    user_prompt = f"""Question: {question}
-
-Context from repository:
-{brain_context}{context_str}
-
-Answer the question using ONLY the provided context. Cite sources by number [SOURCE N]. Ensure the final JSON block is present."""
+    user_prompt = f"Question: {question}\n\nContext:\n{brain_context}{context_str}"
     
+    def generate_and_parse(sys_prompt: str, usr_prompt: str) -> LLMAnswerResponse | None:
+        raw_response = provider.answer(sys_prompt, usr_prompt, json_mode=True)
+        # Attempt to strip markdown backticks if model ignored json_mode format wrapper
+        clean_json = re.sub(r'^```json\s*', '', raw_response)
+        clean_json = re.sub(r'\s*```$', '', clean_json).strip()
+        try:
+            return LLMAnswerResponse.model_validate_json(clean_json)
+        except Exception:
+            return None
+
     try:
-        answer = provider.answer(system_prompt, user_prompt)
+        parsed = generate_and_parse(system_prompt, user_prompt)
         
-        # Validate answer is grounded (not a generic response)
-        if not answer or len(answer.strip()) < 10:
-            return _build_deterministic_answer(question, grounded_chunks, intent, repo_intelligence)
+        # Retry with repair prompt
+        if not parsed:
+            repair_prompt = f"{system_prompt}\n\nWARNING: Your previous response was invalid JSON. You MUST return valid JSON."
+            parsed = generate_and_parse(repair_prompt, user_prompt)
+            
+        if not parsed:
+            return "Failed to parse generated answer.", 0.0, {"files": [], "apis": [], "services": [], "tables": []}, [], "error"
+
+        if parsed.insufficient_evidence:
+            return "Insufficient repository evidence to determine this.", 0.0, {"files": [], "apis": [], "services": [], "tables": []}, [], "llm"
+
+        answer = parsed.answer
         
-        # Parse JSON block for evidence and follow-ups
-        import json
-        evidence = {"files": [], "apis": [], "services": [], "tables": []}
-        follow_ups = []
-        
-        json_match = re.search(r'```json\s*(.*?)\s*```', answer, re.DOTALL)
-        if json_match:
-            try:
-                json_data = json.loads(json_match.group(1))
-                if "evidence" in json_data:
-                    evidence = json_data["evidence"]
-                if "follow_ups" in json_data:
-                    follow_ups = json_data["follow_ups"]
-                # Remove JSON block from the final answer text
-                answer = answer.replace(json_match.group(0), "").strip()
-            except json.JSONDecodeError:
-                pass
-        
+        # Build evidence dict
+        evidence_dict = {"files": [], "apis": [], "services": [], "tables": []}
+        files_set = set()
+        for claim in parsed.claims:
+            for ev in claim.evidence:
+                if ev.file not in files_set:
+                    files_set.add(ev.file)
+                    evidence_dict["files"].append(ev.file)
+                    
+        # Add markdown sources to answer
+        for claim in parsed.claims:
+            sources_str = ", ".join([f"[{ev.file}](file://{ev.file})" for ev in claim.evidence])
+            if sources_str:
+                answer += f"\n- {claim.text} (Source: {sources_str})"
+                
         # Verify evidence against context and DB
         dropped_count = 0
-        total_claimed = sum(len(v) for v in evidence.values() if isinstance(v, list))
-        
+        total_claimed = len(files_set)
+
         if db and repo_id:
-            evidence, dropped_count = _verify_evidence(db, repo_id, evidence, brain_context, context_str)
-        
-        # Check if LLM refused to answer
-        if "not found in repository context" in answer.lower():
-            return "Not found in repository context", 0.0, {"files": [], "apis": [], "services": [], "tables": []}, []
-        
+            evidence_dict, dropped_count = _verify_evidence(db, repo_id, evidence_dict, brain_context, context_str)
+        answer_lower = answer.lower()
+        if (
+            "not_enough_evidence" in answer_lower
+            or "not enough evidence" in answer_lower
+            or "not found in repository context" in answer_lower
+            or "does not contain enough information" in answer_lower
+        ):
+            logger.info("[ASK_REPO] LLM correctly refused to answer — returning not_found")
+            return "Not found in repository context", 0.0, {"files": [], "apis": [], "services": [], "tables": []}, [], "llm"
+
         # Compute confidence based on source citations and extracted evidence
-        citation_count = len(re.findall(r"\[SOURCE \d+\]", answer))
-        evidence_count = sum(len(v) for v in evidence.values() if isinstance(v, list))
+        citation_count = len(parsed.claims)
+        evidence_count = total_claimed
         confidence = min(0.95, 0.5 + (citation_count * 0.10) + (evidence_count * 0.05))
-        
+
         # Penalize confidence if hallucination rate is high (> 50%)
         if total_claimed > 0:
             hallucination_rate = dropped_count / total_claimed
-            if hallucination_rate > 0.5:
+            if hallucination_rate >= 1.0:
+                # 100% hallucination — every claim was fabricated. Override with not_found.
+                logger.warning(
+                    f"[ASK_REPO] 100%% hallucination detected "
+                    f"(dropped={dropped_count}/{total_claimed}) — overriding with not_found"
+                )
+                return (
+                    "Not found in repository context",
+                    0.0,
+                    {"files": [], "apis": [], "services": [], "tables": []},
+                    [],
+                    "deterministic_fallback",
+                )
+            elif hallucination_rate > 0.5:
                 confidence = max(0.1, confidence - 0.30)
                 answer += "\n\n> **Note:** Some details mentioned could not be definitively verified in the repository context."
-        
-        return answer, confidence, evidence, follow_ups
-        
+
+        from app.core.config import get_settings
+        _s = get_settings()
+        _provider_name = _s.LLM_PROVIDER.lower().strip()
+        _model = _get_llm_model_name()
+        logger.info(
+            f"[LLM] provider={_provider_name} model={_model} "
+            f"generation=success evidence_count={evidence_count} citations={citation_count}"
+        )
+        return answer, confidence, evidence_dict, [], "llm"
+
     except Exception as e:
-        logger.error(f"LLM generation failed: {e}")
-        return _build_deterministic_answer(question, grounded_chunks, intent, repo_intelligence)
+        err_str = str(e)
+        # Classify the error type for structured reporting
+        if '401' in err_str or 'unauthorized' in err_str.lower() or ('invalid' in err_str.lower() and 'key' in err_str.lower()):
+            err_category = 'llm_auth_error'
+        elif '429' in err_str or 'rate_limit' in err_str.lower() or 'quota' in err_str.lower():
+            err_category = 'llm_rate_limit'
+        elif 'timeout' in err_str.lower() or 'timed out' in err_str.lower() or 'ReadTimeout' in err_str:
+            err_category = 'llm_timeout'
+        elif '404' in err_str:
+            err_category = 'llm_model_not_found'
+        elif err_str[:3] in ('500', '502', '503') or 'server_error' in err_str.lower():
+            err_category = 'llm_server_error'
+        else:
+            err_category = 'llm_unknown_error'
+        logger.error(f"LLM generation failed [{err_category}]: {err_str[:200]}")
+        det_answer, det_conf, det_evidence, det_followups = _build_deterministic_answer(
+            question, grounded_chunks, intent, repo_intelligence
+        )
+        # Append error category to the deterministic answer so callers can surface it
+        if det_answer and det_answer != "Not found in repository context":
+            det_answer += f"\n\n> *Note: LLM synthesis unavailable ({err_category}). Showing deterministic fallback.*"
+        return det_answer, det_conf, det_evidence, det_followups, "deterministic_fallback"
 
 
 def _build_deterministic_answer(
@@ -1047,7 +1119,7 @@ class AskRepoV2:
             )
         
         # Step 6: Answer Generation
-        answer, confidence, evidence, follow_ups = generate_answer(query, grounded_chunks, intent, repo_intel_dict, db, repo_id)
+        answer, confidence, evidence, follow_ups, generation_source = generate_answer(query, grounded_chunks, intent, repo_intel_dict, db, repo_id)
         debug_print(f"ANSWER_LENGTH: {len(answer)}")
         debug_print(f"CONFIDENCE: {confidence:.2f}")
         
@@ -1101,13 +1173,15 @@ class AskRepoV2:
             "retrieval_source": retrieval_source,
             "query_type": intent,
             "answer_mode": "grounded",
+            "generation_source": generation_source,  # "llm" | "deterministic_fallback"
             "evidence": evidence,
             "follow_ups": follow_ups,
             "sources": sources,
             "citations": citations,
-            "llm_model": "gemini",
+            "llm_model": _get_llm_model_name(),
             "snippet_found": True,
             "notes": [f"Retrieved {len(results)} chunks, {len(grounded_chunks)} passed grounding filter"],
+            "provider": _get_provider_name(),
             "debug": {
                 "query": query,
                 "normalized_queries": normalize_query(query),
@@ -1147,6 +1221,8 @@ class AskRepoV2:
             "confidence": 0.0,
             "confidence_label": "none",
             "mode": "not_found",
+            "generation_source": "not_found",
+            "provider": _get_provider_name(),
             "evidence": {"files": [], "apis": [], "services": [], "tables": []},
             "follow_ups": [],
             "sources": [],
@@ -1154,7 +1230,7 @@ class AskRepoV2:
             "retrieval_source": "none",
             "query_type": "not_found",
             "answer_mode": "not_found",
-            "llm_model": None,
+            "llm_model": _get_llm_model_name(),
             "snippet_found": False,
             "notes": [reason],
             "debug": {

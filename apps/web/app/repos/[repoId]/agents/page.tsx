@@ -1,5 +1,5 @@
 import { getAgents, runAgents, getRepository, getOverviewInsights } from "@/lib/api";
-import { AgentsCommandCenter } from "@/components/repo/AgentsCommandCenter";
+import AgentsCommandCenterV2 from "@/components/repo/AgentsCommandCenterV2";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Bot } from "lucide-react";
 
@@ -62,15 +62,6 @@ export default async function AgentsPage({ params }: Props) {
   }
 
   return (
-    <AgentsCommandCenter
-      repoId={repoId}
-      repoName={
-        repo?.name ??
-        repo?.repo_url?.split("/").pop() ??
-        "Repository"
-      }
-      initialData={initialData}
-      initialClassifierData={classifierData}
-    />
+    <AgentsCommandCenterV2 repoId={repoId} />
   );
 }

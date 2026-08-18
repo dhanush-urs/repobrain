@@ -2,6 +2,7 @@ FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV HF_HOME=/app/data/tmp/hf_cache
 
 WORKDIR /app
 
@@ -19,6 +20,7 @@ RUN groupadd -r repobrain && useradd -r -g repobrain repobrain
 COPY requirements.txt .
 COPY requirements-dev.txt .
 
+RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements-dev.txt
 
 COPY alembic.ini pyproject.toml ./

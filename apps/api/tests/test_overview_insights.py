@@ -272,7 +272,7 @@ def test_stack_detection_deduplication_next(client, db_session):
     data = resp.json()
 
     frontend = data["stack"].get("Frontend", [])
-    next_entries = [t for t in frontend if t == "Next.js"]
+    next_entries = [t for t in frontend if t.get("name") == "Next.js"]
     assert len(next_entries) == 1, f"Expected exactly one 'Next.js', got: {frontend}"
 
 
@@ -290,7 +290,7 @@ def test_stack_detection_deduplication_postgres(client, db_session):
     data = resp.json()
 
     database = data["stack"].get("Database", [])
-    pg_entries = [t for t in database if t == "Postgres"]
+    pg_entries = [t for t in database if t.get("name") == "Postgres"]
     assert len(pg_entries) == 1, f"Expected exactly one 'Postgres', got: {database}"
 
 
@@ -311,7 +311,8 @@ def test_stack_detection_alphabetical_sort(client, db_session):
     data = resp.json()
 
     backend = data["stack"].get("Backend", [])
-    assert backend == sorted(backend), f"Backend not alphabetically sorted: {backend}"
+    backend_names = [b["name"] for b in backend if isinstance(b, dict)]
+    assert backend_names == sorted(backend_names), f"Backend not alphabetically sorted: {backend_names}"
 
 
 def test_stack_detection_config_file_signals(client, db_session):
@@ -326,8 +327,10 @@ def test_stack_detection_config_file_signals(client, db_session):
 
     infra = data["stack"].get("Infra", [])
     frontend = data["stack"].get("Frontend", [])
-    assert "Docker" in infra, f"Expected Docker in Infra, got: {infra}"
-    assert "Next.js" in frontend, f"Expected Next.js in Frontend, got: {frontend}"
+    infra_names = [t.get("name") for t in infra]
+    frontend_names = [t.get("name") for t in frontend]
+    assert "Docker" in infra_names, f"Expected Docker in Infra, got: {infra_names}"
+    assert "Next.js" in frontend_names, f"Expected Next.js in Frontend, got: {frontend_names}"
 
 
 # ---------------------------------------------------------------------------

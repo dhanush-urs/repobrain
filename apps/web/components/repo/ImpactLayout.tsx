@@ -20,7 +20,9 @@ import { SystemSignals } from "@/components/repo/SystemSignals";
 import type { SystemSignal } from "@/components/repo/SystemSignals";
 
 type ImpactResult = {
+  status?: string;
   summary?: string;
+  impact_summary?: string;
   total_impacted?: number;
   high_impact?: ImpactNode[];
   medium_impact?: ImpactNode[];
@@ -32,6 +34,14 @@ type ImpactResult = {
   likely_breakages?: string[];
   next_steps?: string[];
   confidence?: number;
+  blast_radius?: {
+    direct_dependents: number;
+    transitive_dependents: number;
+    affected_files: number;
+    affected_symbols: number;
+    affected_endpoints: number;
+    affected_tests: number;
+  };
 };
 
 type ImpactNode = {
@@ -50,13 +60,42 @@ type Props = {
   signals?: SystemSignal[];
   signalHint?: string;
   signalHintHref?: string;
+  repoStatus?: string;
+  repoStage?: string;
 };
 
-export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, signalHintHref }: Props) {
+export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, signalHintHref, repoStatus, repoStage }: Props) {
   const [simulating, setSimulating] = useState(false);
   const [result, setResult] = useState<ImpactResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState(initialTarget);
+  const [repoFiles, setRepoFiles] = useState<{ path: string }[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const wrapperRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    fetch(`/api/v1/repos/${repoId}/files`)
+      .then(r => r.ok ? r.json() : { items: [] })
+      .then(data => { console.log("DATA:", data); setRepoFiles(data?.items || []); })
+      .catch(() => {});
+  }, [repoId]);
+
+  const isReady = !repoStatus || ["ready", "embedded", "analyzed"].includes(repoStatus);
+
+  React.useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
+        setShowSuggestions(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const safeRepoFiles = Array.isArray(repoFiles) ? repoFiles : [];
+  const filteredFiles = query
+    ? safeRepoFiles.filter(f => f?.path?.toLowerCase().includes(query.toLowerCase())).slice(0, 8)
+    : safeRepoFiles.slice(0, 8);
 
   async function handleSimulate() {
     if (!query.trim()) return;
@@ -70,7 +109,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           target: {
-            type: query.includes("/") ? "file" : "function",
+            type: (query.includes("/") || query.trim().match(/\.[a-zA-Z0-9]+$/)) ? "file" : "function",
             value: query.trim(),
           },
         }),
@@ -114,6 +153,13 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
           <SystemSignals signals={signals} hint={signalHint} hintHref={signalHintHref} />
         )}
 
+        {!isReady && (
+          <div className="flex items-center gap-3 rounded-[4px] border border-warning/20 bg-warning/5 px-4 py-3 text-meta text-warning mb-4">
+            <AlertTriangle size={14} className="shrink-0" />
+            Impact analysis unavailable until repository analysis is complete ({repoStage || repoStatus}).
+          </div>
+        )}
+
         {/* INPUT */}
         <div
           className={cn(
@@ -123,7 +169,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
               : "secondary-focus opacity-60"
           )}
         >
-          <div className="relative flex-1">
+          <div className="relative flex-1" ref={wrapperRef}>
             <Search
               size={14}
               className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
@@ -132,17 +178,40 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
               type="text"
               placeholder="Enter file path or function name..."
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setShowSuggestions(true);
+              }}
+              onFocus={() => setShowSuggestions(true)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) handleSimulate();
+                if (e.key === "Enter" && !e.shiftKey) {
+                  setShowSuggestions(false);
+                  handleSimulate();
+                }
               }}
               className="w-full bg-white/[0.03] border border-border rounded-[4px] px-8 py-1.5 text-meta outline-none focus:border-white/10 transition-minimal"
             />
+            {showSuggestions && filteredFiles.length > 0 && (
+              <div className="absolute top-full left-0 right-0 mt-1 bg-[#1a1a1a] border border-border rounded-[4px] overflow-hidden z-50 shadow-xl max-h-48 overflow-y-auto">
+                {filteredFiles.map(f => (
+                  <div
+                    key={f.path}
+                    className="px-3 py-1.5 text-meta cursor-pointer hover:bg-white/5 truncate"
+                    onClick={() => {
+                      setQuery(f.path);
+                      setShowSuggestions(false);
+                    }}
+                  >
+                    {f.path}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           <Button
             variant="primary"
             onClick={handleSimulate}
-            disabled={simulating || !query.trim()}
+            disabled={simulating || !query.trim() || !isReady}
             className="px-4 h-8 text-meta font-medium"
           >
             {simulating ? (
@@ -166,14 +235,18 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
         {result && (
           <div className="space-y-6 animate-in slide-in-from-top-4 duration-500">
             {/* SUMMARY */}
-            <Card className="border-warning/20 bg-warning/5 p-8 primary-focus mb-10 shadow-none">
+            <Card className={cn("border bg-opacity-5 p-8 primary-focus mb-10 shadow-none",
+              result.status === "TARGET_NOT_FOUND" ? "border-critical/20 bg-critical text-critical" :
+              result.status === "TARGET_FOUND_NO_IMPACT" || result.total_impacted === 0 ? "border-success/20 bg-success text-success" :
+              "border-warning/20 bg-warning text-warning"
+            )}>
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
                 <div className="space-y-2">
                   <p className="text-[16px] font-medium tracking-tight text-foreground leading-snug">
                     {result.summary ||
                       `Changing ${query} affects ${result.total_impacted ?? 0} component${(result.total_impacted ?? 0) !== 1 ? "s" : ""}.`}
                   </p>
-                  <div className="flex items-center gap-4 text-meta text-secondary">
+                  <div className="flex items-center gap-4 text-meta text-secondary flex-wrap">
                     <span className="flex items-center gap-1.5">
                       <FileCode size={12} />
                       {result.total_impacted ?? 0} component
@@ -187,13 +260,23 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                       </span>
                     )}
                     {criticalFlows.length > 0 && (
-                      <span className="text-warning font-medium ml-2">
+                      <span className="font-medium ml-2 opacity-80">
                         — {criticalFlows.slice(0, 2).join(", ")}
                       </span>
                     )}
                   </div>
+                  {result.blast_radius && result.total_impacted !== 0 && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted mt-2">
+                      <span>Direct: {result.blast_radius.direct_dependents}</span>
+                      <span>Transitive: {result.blast_radius.transitive_dependents}</span>
+                      <span>Files: {result.blast_radius.affected_files}</span>
+                      <span>Symbols: {result.blast_radius.affected_symbols}</span>
+                      <span>Endpoints: {result.blast_radius.affected_endpoints}</span>
+                      <span>Tests: {result.blast_radius.affected_tests}</span>
+                    </div>
+                  )}
                   {result.confidence !== undefined && (
-                    <p className="text-meta text-muted">
+                    <p className="text-meta text-muted mt-2">
                       Confidence:{" "}
                       {Math.round(result.confidence * 100)}% — derived from
                       static analysis
@@ -207,6 +290,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                   <span
                     className={cn(
                       "text-2xl font-medium tracking-tighter",
+                      result.status === "TARGET_NOT_FOUND" ? "text-critical" :
                       (result.high_impact?.length ?? 0) > 0
                         ? "text-critical"
                         : (result.medium_impact?.length ?? 0) > 0
@@ -214,7 +298,8 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                         : "text-success"
                     )}
                   >
-                    {(result.high_impact?.length ?? 0) > 0
+                    {result.status === "TARGET_NOT_FOUND" ? "NOT FOUND" :
+                     (result.high_impact?.length ?? 0) > 0
                       ? "HIGH"
                       : (result.medium_impact?.length ?? 0) > 0
                       ? "MEDIUM"
@@ -373,7 +458,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                   Likely Breakages
                 </h2>
                 <ul className="space-y-1.5">
-                  {result.likely_breakages!.map((b, i) => (
+                  {(result.likely_breakages ?? []).map((b, i) => (
                     <li
                       key={i}
                       className="flex items-start gap-2 text-body text-secondary"
@@ -396,7 +481,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                   Next Steps
                 </h2>
                 <ol className="space-y-1.5">
-                  {result.next_steps!.map((s, i) => (
+                  {(result.next_steps ?? []).map((s, i) => (
                     <li
                       key={i}
                       className="flex items-start gap-2 text-body text-secondary"

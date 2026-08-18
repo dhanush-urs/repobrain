@@ -31,6 +31,8 @@ export type OverviewInsights = {
   totalRepositoryFiles?: number;
   analyzedSourceFiles?: number;
   excludedFiles?: number;
+  failedFiles?: number;
+  excludedFilesDetails?: Array<{path: string, reason: string}>;
   primaryFramework?: string | null;
   architectureMode?: string | null;
   analysisConfidence?: "HIGH" | "MEDIUM" | "LOW" | null;
@@ -119,6 +121,12 @@ export type RenameAnalysis = {
 export type AskRepoResponse = {
   question: string;
   answer: string;
+  claims?: Array<{
+    text: string;
+    verified: boolean;
+    confidence: number;
+    evidence: Array<{ file: string }>;
+  }>;
   citations: Array<{
     file_id?: string | null;
     file_path?: string | null;
@@ -153,6 +161,12 @@ export type AskRepoResponse = {
   brain_used?: boolean;
   brain_context_types?: string[];
   debug?: any;
+  /** Distinguishes real LLM generation from deterministic fallback.
+   * "llm" = Gemma / Gemini / NVIDIA actually generated the text.
+   * "deterministic_fallback" = LLM unavailable, showing structured data. */
+  generation_source?: "llm" | "deterministic_fallback" | "not_found" | null;
+  /** The configured LLM provider (e.g. "ollama", "gemini", "nvidia") */
+  provider?: string | null;
   // New: answer confidence and evidence breakdown
   answer_confidence?: "high" | "medium" | "low" | null;
   evidence_breakdown?: {
@@ -512,7 +526,7 @@ export type FlowData = {
 // Multi-Agent Repo Intelligence Types
 // ---------------------------------------------------------------------------
 
-export type AgentStatus = "idle" | "running" | "completed" | "failed" | "timeout" | "error" | "empty";
+export type AgentStatus = "idle" | "running" | "completed" | "failed" | "timeout" | "error" | "empty" | "partial";
 
 export type ArchitectureAgentResult = {
   status?: AgentStatus;

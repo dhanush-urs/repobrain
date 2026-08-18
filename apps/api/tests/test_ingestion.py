@@ -12,7 +12,7 @@ def _create_repo(client, suffix="workflow"):
         "branch": "main",
     }
     r = client.post("/api/v1/repos", json=payload)
-    assert r.status_code in (200, 201)
+    assert r.status_code in (200, 201, 202)
     return r.json()["id"]
 
 

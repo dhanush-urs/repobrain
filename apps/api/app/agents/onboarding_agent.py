@@ -63,16 +63,15 @@ class OnboardingAgent:
         ).all()
         fan_in_map = {row[0]: row[1] for row in fan_in_rows}
 
-        # Get entrypoint files
-        entrypoints = db.scalars(
-            select(File)
-            .where(
-                File.repository_id == repo_id,
-                File.file_kind == "entrypoint",
-                File.is_generated.is_(False),
-            )
-            .limit(5)
-        ).all()
+        # Get entrypoint files via EntrypointService
+        from app.services.entrypoint_service import EntrypointService
+        ep_result = EntrypointService(db).detect_entrypoints(repo_id, limit=50)
+        entrypoints = [
+            db.get(File, ep["file_id"]) 
+            for ep in ep_result.get("candidate_entrypoints", [])[:5]
+            if ep.get("file_id")
+        ]
+        entrypoints = [f for f in entrypoints if f is not None]
 
         # Get config files
         configs = db.scalars(
@@ -90,11 +89,23 @@ class OnboardingAgent:
             select(File)
             .where(
                 File.repository_id == repo_id,
-                File.file_kind.in_(["model", "schema"]),
+                File.file_kind == "source",
+                File.path.ilike("%model%"),
                 File.is_generated.is_(False),
             )
             .limit(8)
         ).all()
+        if not models:
+            models = db.scalars(
+                select(File)
+                .where(
+                    File.repository_id == repo_id,
+                    File.file_kind == "source",
+                    File.path.ilike("%schema%"),
+                    File.is_generated.is_(False),
+                )
+                .limit(8)
+            ).all()
 
         # Build a recommended reading path
         reading_path = []

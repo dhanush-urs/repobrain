@@ -70,9 +70,9 @@ def _risk_color(risk_score: float) -> str:
 @router.get("/repos/{repo_id}/graph")
 def get_repo_knowledge_graph(
     repo_id: str,
-    view: str = Query(default="clusters", regex="^(clusters|files|hotspots|impact)$"),
-    graph_type: str = Query(default="all", regex="^(compile|runtime|all)$"),
-    filter: Optional[str] = Query(default=None, regex="^(all|flow|imports|symbols|api)$", description="UI filter: all, flow, imports, symbols, api"),
+    view: str = Query(default="clusters", pattern="^(clusters|files|hotspots|impact)$"),
+    graph_type: str = Query(default="all", pattern="^(compile|runtime|all)$"),
+    filter: Optional[str] = Query(default=None, pattern="^(all|flow|imports|symbols|api)$", description="UI filter: all, flow, imports, symbols, api"),
     changed: Optional[str] = Query(default=None, description="Comma-separated changed file paths for impact mode"),
     max_nodes: int = Query(default=80, ge=1, le=300),
     edge_types: str = Query(default="import,from_import,call,require,export"),

@@ -175,7 +175,7 @@ class RepoBrainService:
             select(File.path, File.content, File.file_kind)
             .where(
                 File.repository_id == repo_id,
-                File.file_kind.in_(["route", "controller", "entrypoint", "source"]),
+                File.file_kind.in_(["source"]),
                 File.content.isnot(None),
                 File.is_generated.is_(False),
             )
@@ -400,21 +400,16 @@ class RepoBrainService:
 
     def _build_workflow_summary(self, repo_id: str) -> str:
         """Build workflow summary from entrypoints."""
-        entrypoints = self.db.execute(
-            select(File.path, File.file_kind)
-            .where(
-                File.repository_id == repo_id,
-                File.file_kind == "entrypoint",
-                File.is_generated.is_(False),
-            )
-            .limit(5)
-        ).all()
+        from app.services.entrypoint_service import EntrypointService
+        ep_result = EntrypointService(self.db).detect_entrypoints(repo_id, limit=50)
+        entrypoints = ep_result.get("candidate_entrypoints", [])[:5]
 
         if not entrypoints:
             return ""
 
         lines = ["Application Entry Points:"]
-        for path, _ in entrypoints:
+        for ep in entrypoints:
+            path = ep.get("path")
             if path:
                 lines.append(f"  - {path}")
         return "\n".join(lines)

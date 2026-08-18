@@ -147,7 +147,7 @@ def extract_call_edges_javascript(source: str, file_id: str) -> list[dict]:
         if '.' in call_name or (call_name and call_name[0].isupper()):
             edges.append({
                 "edge_type": "call",
-                "source_ref": None,  # TODO: track current function context
+                "source_ref": None,  # Future: track current function context for better precision
                 "target_ref": call_name,
             })
     
@@ -246,7 +246,7 @@ def extract_symbol_edges(db: Session, repository_id: str) -> list[dict]:
             DependencyEdge.edge_type,
         ).where(
             DependencyEdge.repository_id == repository_id,
-            DependencyEdge.edge_type.in_(["import", "from_import"]),
+            DependencyEdge.edge_type == "AST_IMPORT",
             DependencyEdge.target_ref.isnot(None),
         )
     ).all())
@@ -439,16 +439,14 @@ class GraphBuilderV2:
             file_edges = []
             
             try:
-                # Python files
+                # Python files: AST_IMPORT and AST_CALL are already extracted by SemanticService.
+                # We only extract framework-specific API edges here.
                 if file.language == "Python" or file.path.endswith(".py"):
-                    file_edges.extend(extract_call_edges_python(file.content, file.id))
-                    file_edges.extend(extract_import_edges_python(file.content, file.id))
                     file_edges.extend(extract_api_edges_python(file.content, file.id, file.path))
                 
                 # JavaScript/TypeScript files
                 elif file.language in ("JavaScript", "TypeScript") or file.path.endswith((".js", ".ts", ".jsx", ".tsx")):
                     file_edges.extend(extract_call_edges_javascript(file.content, file.id))
-                    # TODO: Add JS import extraction
             except Exception as e:
                 logger.warning(f"Failed to extract edges from file {file.path}: {e}")
                 continue
@@ -466,28 +464,41 @@ class GraphBuilderV2:
             edge["repository_id"] = repository_id
         all_edges.extend(symbol_edges)
         
-        # Resolve target_file_id for import/call edges
-        all_edges = self._resolve_target_files(repository_id, all_edges)
-        
-        # Save edges to database
+        # Save newly extracted edges (API, JS, Symbol)
         self._save_edges(all_edges)
+
+        # Now resolve target_file_id for all edges in the DB (including those inserted by semantic_service)
+        unresolved_edges = list(self.db.scalars(
+            select(DependencyEdge).where(
+                DependencyEdge.repository_id == repository_id,
+                DependencyEdge.target_file_id.is_(None),
+                DependencyEdge.target_ref.isnot(None)
+            )
+        ).all())
+
+        resolved_count = self._resolve_db_edges(repository_id, unresolved_edges)
         
-        # Count edges by type
-        edge_counts = defaultdict(int)
-        for edge in all_edges:
-            edge_counts[edge["edge_type"]] += 1
+        # Count all edges in DB
+        from sqlalchemy import func
+        edge_counts_query = self.db.execute(
+            select(DependencyEdge.edge_type, func.count(DependencyEdge.id))
+            .where(DependencyEdge.repository_id == repository_id)
+            .group_by(DependencyEdge.edge_type)
+        ).all()
+        edge_counts = {r[0]: r[1] for r in edge_counts_query}
+        total_edges = sum(edge_counts.values())
         
         logger.info(f"[GRAPH_V2] Built graph: {dict(edge_counts)}")
         
         return {
             "repository_id": repository_id,
             "total_files": len(files),
-            "call_edges": edge_counts.get("call", 0),
-            "import_edges": edge_counts.get("import", 0) + edge_counts.get("from_import", 0),
+            "call_edges": edge_counts.get("AST_CALL", 0) + edge_counts.get("call", 0),
+            "import_edges": edge_counts.get("AST_IMPORT", 0) + edge_counts.get("import", 0),
             "symbol_edges": edge_counts.get("symbol", 0) + edge_counts.get("uses_symbol", 0),
             "api_edges": edge_counts.get("api", 0) + edge_counts.get("route_to_service", 0),
-            "total_edges": len(all_edges),
-            "edge_counts": dict(edge_counts),
+            "total_edges": total_edges,
+            "edge_counts": edge_counts,
         }
     
     def _resolve_target_files(self, repository_id: str, edges: list[dict]) -> list[dict]:
@@ -560,6 +571,63 @@ class GraphBuilderV2:
         
         return edges
     
+    def _resolve_db_edges(self, repository_id: str, db_edges: list[DependencyEdge]) -> int:
+        """
+        Resolve target_ref to target_file_id directly on DB models.
+        """
+        files = list(self.db.execute(
+            select(File.id, File.path).where(File.repository_id == repository_id)
+        ).all())
+        
+        path_to_id = {path: fid for fid, path in files}
+        module_to_id: dict[str, str] = {}
+        for fid, path in files:
+            if path.endswith(".py"):
+                module_name = path[:-3].replace("/", ".")
+                module_to_id[module_name] = fid
+            elif path.endswith((".js", ".ts")):
+                module_name = path[:-3].replace("/", ".")
+                module_to_id[module_name] = fid
+        
+        resolved = 0
+        for edge in db_edges:
+            target_ref = edge.target_ref
+            if not target_ref:
+                continue
+            
+            if target_ref in module_to_id:
+                edge.target_file_id = module_to_id[target_ref]
+                resolved += 1
+                continue
+            
+            parts = target_ref.split(".")
+            found = False
+            for i in range(len(parts), 0, -1):
+                module_name = ".".join(parts[:i])
+                if module_name in module_to_id:
+                    edge.target_file_id = module_to_id[module_name]
+                    resolved += 1
+                    found = True
+                    break
+            
+            if not found:
+                if target_ref.startswith("@/") or target_ref.startswith("~/"):
+                    bare = target_ref[2:]
+                elif target_ref.startswith("$"):
+                    bare = target_ref[1:]
+                else:
+                    bare = target_ref
+                
+                if bare != target_ref:
+                    for path, fid in path_to_id.items():
+                        if bare in path:
+                            edge.target_file_id = fid
+                            resolved += 1
+                            break
+        
+        self.db.commit()
+        return resolved
+    
     def _save_edges(self, edges: list[dict]):
         """
         Save edges to database, including evidence fields (line numbers, snippets, verification).
@@ -582,6 +650,7 @@ class GraphBuilderV2:
                 seen.add(key)
                 unique_edges.append(edge)
 
+        db_edges = []
         for edge in unique_edges:
             db_edge = DependencyEdge(
                 repository_id=edge["repository_id"],
@@ -601,9 +670,12 @@ class GraphBuilderV2:
                 verified=edge.get("verified", False),
                 basis=edge.get("basis"),
             )
-            self.db.add(db_edge)
+            db_edges.append(db_edge)
 
-        self.db.commit()
+        if db_edges:
+            self.db.add_all(db_edges)
+            self.db.commit()
+        
         logger.info(f"[GRAPH_V2] Saved {len(unique_edges)} unique edges")
 
 

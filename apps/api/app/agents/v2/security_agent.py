@@ -1,0 +1,322 @@
+"""
+agents/v2/security_agent.py — Agent 6
+
+Scans File.content for concrete security issues using regex patterns.
+Every finding includes file + line + snippet evidence.
+
+RULE: Never invent a vulnerability. Only report findings with
+direct evidence from file content stored in the DB.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.agents.v2.evidence import Evidence, Finding, count_by_severity
+from app.db.models.file import File
+
+logger = logging.getLogger(__name__)
+
+SeverityLevel = Literal["critical", "high", "medium", "low", "info"]
+
+
+@dataclass
+class SecurityPattern:
+    name: str
+    pattern: re.Pattern
+    severity: SeverityLevel
+    reason: str
+    recommendation: str
+    impact: str
+    tags: list[str]
+    # If True, skip test files and vendor dirs
+    skip_tests: bool = True
+    # Minimum match length to avoid false positives
+    min_match_len: int = 0
+    # Negative lookahead patterns — skip if line matches any of these
+    allowlist_patterns: list[str] | None = None
+    # Must have one of these strings in the same line or immediately surrounding
+    require_patterns: list[str] | None = None
+
+
+_SECURITY_PATTERNS: list[SecurityPattern] = [
+    # ── Critical: Hardcoded secrets ──────────────────────────────────────────
+    SecurityPattern(
+        name="Hardcoded password",
+        pattern=re.compile(
+            r'(?:password|passwd|pwd)\s*=\s*["\'][^"\']{4,}["\']',
+            re.IGNORECASE,
+        ),
+        severity="critical",
+        reason="Password literal assigned to a variable",
+        recommendation="Move to environment variable: `os.environ.get('DB_PASSWORD')` or a secrets manager",
+        impact="Credential exposure in version control — attackers can access the system with this password",
+        tags=["security", "hardcoded-secret", "credential"],
+        allowlist_patterns=["os.environ", "getenv", "SECRET", "placeholder", "example", "test"],
+    ),
+    SecurityPattern(
+        name="Hardcoded API key",
+        pattern=re.compile(
+            r'(?:api_key|apikey|api_secret|secret_key|access_token|auth_token)\s*=\s*["\'][A-Za-z0-9+/=_\-]{10,}["\']',
+            re.IGNORECASE,
+        ),
+        severity="critical",
+        reason="API key or secret literal assigned to a variable",
+        recommendation="Use environment variables or a secrets manager. Never commit API keys to version control.",
+        impact="Full API access for any attacker who reads this file from the repository",
+        tags=["security", "hardcoded-secret", "api-key"],
+        allowlist_patterns=["os.environ", "getenv", "process.env", "your_", "YOUR_", "placeholder", "example"],
+    ),
+    SecurityPattern(
+        name="Hardcoded JWT secret",
+        pattern=re.compile(
+            r'(?:jwt_secret|jwt_key|jwt_private_key|SECRET_KEY)\s*=\s*["\'][^"\']{8,}["\']',
+            re.IGNORECASE,
+        ),
+        severity="critical",
+        reason="JWT signing secret hardcoded — all tokens can be forged",
+        recommendation="Load from environment: `SECRET_KEY = os.environ['JWT_SECRET']`",
+        impact="An attacker can forge any JWT token and impersonate any user",
+        tags=["security", "hardcoded-secret", "jwt"],
+        allowlist_patterns=["os.environ", "getenv", "process.env", "settings.", "config."],
+    ),
+
+    # ── High: Auth/authz issues ───────────────────────────────────────────────
+    SecurityPattern(
+        name="DEBUG mode enabled",
+        pattern=re.compile(r'DEBUG\s*=\s*True', re.IGNORECASE),
+        severity="high",
+        reason="DEBUG=True enables detailed error pages that expose stack traces and configuration",
+        recommendation="Set `DEBUG = os.environ.get('DEBUG', 'False') == 'True'`",
+        impact="Stack traces, environment variables, and internal paths exposed to users in error responses",
+        tags=["security", "debug-mode"],
+        allowlist_patterns=["#", "os.environ", "getenv", "os.getenv"],
+    ),
+    SecurityPattern(
+        name="CORS allow all origins",
+        pattern=re.compile(
+            r'(?:allow_origins|origins)\s*=\s*\[?\s*["\*]["\*]?\s*\]?',
+            re.IGNORECASE,
+        ),
+        severity="high",
+        reason="CORS wildcard allows any origin to make authenticated requests",
+        recommendation="Specify explicit allowed origins: `allow_origins=['https://yourdomain.com']`",
+        impact="Cross-origin attacks from any website can access this API with user credentials",
+        tags=["security", "cors"],
+        allowlist_patterns=["#", "localhost", "127.0.0.1"],
+    ),
+    SecurityPattern(
+        name="SQL string interpolation",
+        pattern=re.compile(
+            r'(?:execute|query|raw)\s*\(\s*f["\']|(?:execute|query|raw)\s*\(\s*["\'][^"\']*%s.*%\s*\(',
+            re.IGNORECASE,
+        ),
+        severity="high",
+        reason="SQL query built with string interpolation or % formatting — SQL injection risk",
+        recommendation="Use parameterized queries: `session.execute(text('SELECT...'), {'id': user_id})`",
+        impact="SQL injection — attacker can read, modify, or delete any database record",
+        tags=["security", "sql-injection"],
+    ),
+    SecurityPattern(
+        name="Shell injection risk (os.system)",
+        pattern=re.compile(r'os\.system\s*\(|subprocess\.(?:call|run|Popen)\s*\([^)]*shell\s*=\s*True'),
+        severity="high",
+        reason="Shell command execution with potential for injection if user input reaches here",
+        recommendation="Avoid `shell=True`. Pass commands as a list: `subprocess.run(['cmd', arg])`",
+        impact="Command injection if any user-controlled data reaches this call",
+        tags=["security", "shell-injection", "command-injection"],
+        skip_tests=False,
+    ),
+
+    # ── Medium: Auth weaknesses ───────────────────────────────────────────────
+    SecurityPattern(
+        name="JWT with no expiry",
+        pattern=re.compile(r'jwt\.encode\s*\([^)]*\)', re.DOTALL),
+        severity="medium",
+        reason="JWT creation detected — verify that expiry (`exp`) claim is set",
+        recommendation="Always include `exp` in JWT payload: `{'sub': user_id, 'exp': datetime.utcnow() + timedelta(hours=1)}`",
+        impact="Without expiry, stolen tokens are valid forever",
+        tags=["security", "jwt", "auth"],
+        allowlist_patterns=["exp", "expires", "expiry"],
+    ),
+    SecurityPattern(
+        name="Password comparison with == (timing attack)",
+        pattern=re.compile(r'(?:password|passwd)\s*==\s*|==\s*(?:password|passwd)'),
+        severity="medium",
+        reason="Direct string comparison of passwords is vulnerable to timing attacks",
+        recommendation="Use `hmac.compare_digest()` or `bcrypt.checkpw()` for secure comparison",
+        impact="Timing attack could allow an attacker to guess passwords character by character",
+        tags=["security", "timing-attack", "auth"],
+        allowlist_patterns=["#", "check", "verify", "hash", "bcrypt", "argon"],
+    ),
+    SecurityPattern(
+        name="Insecure hash (MD5/SHA1 for passwords)",
+        pattern=re.compile(r'hashlib\.(md5|sha1)\s*\(|md5\(|sha1\('),
+        severity="medium",
+        reason="MD5/SHA1 are cryptographically broken and unsuitable for password hashing",
+        recommendation="Use `bcrypt`, `argon2`, or `hashlib.sha256` for security-sensitive hashing",
+        impact="Hashed passwords can be reversed with rainbow tables",
+        tags=["security", "weak-hash", "crypto"],
+    ),
+    SecurityPattern(
+        name="Sensitive data in URL",
+        pattern=re.compile(r'(?:password|token|secret|key|api_key)=[^&\s]{4,}', re.IGNORECASE),
+        severity="medium",
+        reason="Sensitive data included in URL — appears in server logs and browser history",
+        recommendation="Use request headers or POST body for sensitive data, never URL parameters",
+        impact="Credentials leak into access logs, browser history, and referrer headers",
+        tags=["security", "sensitive-url", "credential-leak"],
+        require_patterns=["http", "https", "requests.", "axios", "fetch", "urllib", "url"],
+    ),
+
+    # ── Low: Information exposure ──────────────────────────────────────────────
+    SecurityPattern(
+        name="Sensitive data in log statement",
+        pattern=re.compile(
+            r'(?:logger|logging|log|console)\.[a-z]+\s*\([^)]*(?:password|token|secret|api_key)[^)]*\)',
+            re.IGNORECASE,
+        ),
+        severity="low",
+        reason="Sensitive variable name appears in a log statement",
+        recommendation="Mask or redact sensitive values before logging",
+        impact="Sensitive data visible in log files, log aggregation services, or log monitoring dashboards",
+        tags=["security", "info-exposure", "logging"],
+    ),
+    SecurityPattern(
+        name="Exception details exposed in HTTP response",
+        pattern=re.compile(
+            r'return\s+(?:jsonify|JSONResponse|Response)\s*\([^)]*(?:str\(e\)|traceback|exception)[^)]*\)',
+            re.IGNORECASE,
+        ),
+        severity="low",
+        reason="Exception details included in API response — exposes internal implementation",
+        recommendation="Return a generic error message to clients; log the full exception server-side",
+        impact="Internal paths, library versions, and error details visible to API consumers",
+        tags=["security", "info-exposure", "error-handling"],
+    ),
+]
+
+
+def _get_snippet(content: str, line_num: int, context: int = 1) -> str:
+    """Extract a snippet around line_num (1-indexed) with context lines."""
+    lines = content.splitlines()
+    start = max(0, line_num - context - 1)
+    end = min(len(lines), line_num + context)
+    return "\n".join(lines[start:end])[:300]
+
+
+class SecurityAgent:
+    """
+    Agent 6 — Security Agent.
+    Scans File.content for concrete security issues.
+    Never invents findings — all are backed by regex match in actual file content.
+    """
+
+    AGENT_NAME = "security"
+
+    def run(self, repo_id: str, db: Session) -> dict:
+        """Analyze repository for security vulnerabilities and risks."""
+        logger.info(f"[SecurityAgent] Starting analysis for repo {repo_id}")
+        try:
+            return self._analyze(repo_id, db)
+        except Exception as e:
+            logger.error(f"SecurityAgent failed for {repo_id}: {e}", exc_info=True)
+            return {"status": "error", "error": str(e), "agent": self.AGENT_NAME, "findings": []}
+
+    def _analyze(self, repo_id: str, db: Session) -> dict:
+        files = db.execute(
+            select(File).where(File.repository_id == repo_id)
+        ).scalars().all()
+
+        findings: list[Finding] = []
+        scan_count = 0
+        skipped_count = 0
+
+        for f in files:
+            # Skip files without content, vendor dirs, binary files
+            if not f.content:
+                skipped_count += 1
+                continue
+            if f.is_vendor:
+                skipped_count += 1
+                continue
+            if f.extension in (".png", ".jpg", ".gif", ".svg", ".ico", ".woff", ".ttf", ".eot", ".mp4"):
+                skipped_count += 1
+                continue
+
+            scan_count += 1
+            lines = f.content.splitlines()
+
+            for sp in _SECURITY_PATTERNS:
+                if sp.skip_tests and f.is_test:
+                    continue
+
+                for i, line in enumerate(lines, 1):
+                    # Check allowlist
+                    if sp.allowlist_patterns:
+                        if any(al.lower() in line.lower() for al in sp.allowlist_patterns):
+                            continue
+
+                    m = sp.pattern.search(line)
+                    if not m:
+                        continue
+                    if sp.min_match_len and len(m.group(0)) < sp.min_match_len:
+                        continue
+
+                    source_excerpt = _get_snippet(f.content, i)
+
+                    # Check require_patterns within the context of the snippet
+                    if sp.require_patterns:
+                        snippet_lower = source_excerpt.lower()
+                        if not any(req.lower() in snippet_lower for req in sp.require_patterns):
+                            continue
+
+                    findings.append(Finding(
+                        agent=self.AGENT_NAME,
+                        finding=f"{sp.name} in `{f.path.rsplit('/',1)[-1]}`",
+                        severity=sp.severity,
+                        evidence=[Evidence(
+                            file=f.path,
+                            start_line=i,
+                            end_line=i,
+                            source_excerpt=source_excerpt,
+                            reason=sp.reason,
+                        )],
+                        impact=sp.impact,
+                        recommendation=sp.recommendation,
+                        tags=sp.tags,
+                    ))
+
+        # Deduplicate: if the same pattern fires many times in the same file,
+        # keep only the first 3 per file per pattern name
+        deduped: list[Finding] = []
+        seen_file_pattern: dict[tuple[str, str], int] = {}
+        for f in findings:
+            if not f.evidence:
+                continue
+            key = (f.evidence[0].file, f.finding.split(" in `")[0])
+            count = seen_file_pattern.get(key, 0)
+            if count < 3:
+                deduped.append(f)
+                seen_file_pattern[key] = count + 1
+
+        severity_counts = count_by_severity(deduped)
+        deduped.sort(key=lambda f: {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}.get(f.severity, 5))
+
+        return {
+            "status": "completed",
+            "agent": self.AGENT_NAME,
+            "findings": [f.to_dict() for f in deduped[:40]],
+            "findings_count": len(deduped),
+            "severity_counts": severity_counts,
+            "scan_stats": {
+                "files_scanned": scan_count,
+                "files_skipped": skipped_count,
+                "patterns_checked": len(_SECURITY_PATTERNS),
+            },
+        }

@@ -1,0 +1,142 @@
+{
+  "payload": {
+    "question": "What database does this repository use if there is no database?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What database does this repository use if there is no database?",
+    "answer": "The repository utilizes MongoDB as its database due to the \u201cINTEGRATIONS: mongo\u201d entry in the repository summary [REPOSITORY SUMMARY]. There is no explicit mention of another database.",
+    "citations": [
+      {
+        "file_id": "5a100846-4759-414e-9f9f-61cc244e1b37",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "47bbb415-efdd-4fc4-9058-401b0b75bb1e",
+        "file_path": "examples/celery/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/celery/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "e3087d8f-3b98-46a9-9469-0b5aafc6869e",
+        "file_path": "src/flask/app.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "src/flask/app.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "6af8de99-de29-4a6a-8297-8de725d8297a",
+        "file_path": "src/flask/sansio/app.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "src/flask/sansio/app.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "0f0a695e-a466-48d7-a32a-b5b139eb202e",
+        "file_path": "tests/test_apps/cliapp/app.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "tests/test_apps/cliapp/app.py:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "mode": "llm_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 5,
+      "rejected": false,
+      "intent": "repo_summary",
+      "confidence_basis": "unknown"
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "8dd6570b-7e9c-49b7-b194-808dae857804",
+    "timestamp": "2026-08-12T17:37:16.765514",
+    "repo": "pallets/flask",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What database does this repository use if there is no database?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got llm_synthesized",
+    "actual_answer": "The repository utilizes MongoDB as its database due to the \u201cINTEGRATIONS: mongo\u201d entry in the repository summary [REPOSITORY SUMMARY]. There is no explicit mention of another database.",
+    "intent": "repo_summary",
+    "retrieval_path": "llm_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "5a100846-4759-414e-9f9f-61cc244e1b37",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "47bbb415-efdd-4fc4-9058-401b0b75bb1e",
+        "file_path": "examples/celery/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "examples/celery/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "e3087d8f-3b98-46a9-9469-0b5aafc6869e",
+        "file_path": "src/flask/app.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "src/flask/app.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "6af8de99-de29-4a6a-8297-8de725d8297a",
+        "file_path": "src/flask/sansio/app.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "src/flask/sansio/app.py:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "0f0a695e-a466-48d7-a32a-b5b139eb202e",
+        "file_path": "tests/test_apps/cliapp/app.py",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "tests/test_apps/cliapp/app.py:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "latency_ms": 38888.31,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

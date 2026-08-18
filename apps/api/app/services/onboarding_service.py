@@ -125,6 +125,11 @@ class OnboardingService:
             ).all()
         ) if file_ids else {}
 
+        # Detect entrypoints via graph-backed EntrypointService
+        from app.services.entrypoint_service import EntrypointService
+        ep_result = EntrypointService(self.db).detect_entrypoints(repository_id)
+        ep_fids = {ep["file_id"] for ep in ep_result.get("candidate_entrypoints", [])}
+
         important_files = []
 
         for file in files:
@@ -138,7 +143,7 @@ class OnboardingService:
                 + min(outbound_counts.get(file.id, 0) * 2.5, 15.0)
             )
 
-            if self._is_likely_entrypoint(file.path):
+            if file.id in ep_fids:
                 score += 18.0
 
             important_files.append(
@@ -152,7 +157,7 @@ class OnboardingService:
                     "inbound_dependencies": int(inbound_counts.get(file.id, 0)),
                     "outbound_dependencies": int(outbound_counts.get(file.id, 0)),
                     "importance_score": round(score, 2),
-                    "is_likely_entrypoint": self._is_likely_entrypoint(file.path),
+                    "is_likely_entrypoint": file.id in ep_fids,
                 }
             )
 
@@ -386,29 +391,4 @@ class OnboardingService:
         lines.append("")
         return "\n".join(lines)
 
-    def _is_likely_entrypoint(self, path: str) -> bool:
-        normalized = path.lower()
 
-        entrypoint_keywords = [
-            "main.py",
-            "__main__.py",
-            "app.py",
-            "server.py",
-            "index.js",
-            "index.ts",
-            "main.ts",
-            "main.js",
-            "cli.py",
-            "manage.py",
-            "run.py",
-            "wsgi.py",
-            "asgi.py",
-        ]
-
-        if any(normalized.endswith(keyword) for keyword in entrypoint_keywords):
-            return True
-
-        if "/cmd/" in normalized or "/bin/" in normalized:
-            return True
-
-        return False

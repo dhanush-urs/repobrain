@@ -6,6 +6,7 @@ import {
   generateGuidedDemo,
   type GuidedDemoResult,
 } from "@/lib/api";
+import { RawDataViewer } from "@/components/common/RawDataViewer";
 import { Button } from "@/components/common/Button";
 import { cn } from "@/lib/utils";
 import {
@@ -351,6 +352,9 @@ function SummarySection({ summary }: { summary: GuidedDemoResult["summary"] }) {
           ))}
         </div>
       )}
+
+      {/* Developer Raw Data Viewer */}
+      <RawDataViewer data={summary} label="View raw intelligence data" />
     </div>
   );
 }

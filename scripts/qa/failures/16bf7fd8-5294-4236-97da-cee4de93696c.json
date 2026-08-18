@@ -1,0 +1,139 @@
+{
+  "payload": {
+    "question": "What are the main modules?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What are the main modules?",
+    "answer": "LLM synthesis unavailable (LLM_UNAVAILABLE). Please try again later.",
+    "citations": [
+      {
+        "file_id": "8f4304d2-e09a-4c63-b9fa-b4a2c0305bab",
+        "file_path": "scripts/docs.py",
+        "start_line": 374,
+        "end_line": 388,
+        "chunk_id": "token:8f4304d2-e09a-4c63-b9fa-b4a2c0305bab:374",
+        "match_type": "exact"
+      },
+      {
+        "file_id": "46568fcd-93eb-47aa-b169-827cccbc2eb9",
+        "file_path": "pyproject.toml",
+        "start_line": 2,
+        "end_line": 16,
+        "chunk_id": "token:46568fcd-93eb-47aa-b169-827cccbc2eb9:2",
+        "match_type": "exact"
+      },
+      {
+        "file_id": "2559590b-f9fd-4149-abdb-99fa622c5cee",
+        "file_path": "fastapi/applications.py",
+        "start_line": 37,
+        "end_line": 51,
+        "chunk_id": "token:2559590b-f9fd-4149-abdb-99fa622c5cee:37",
+        "match_type": "exact"
+      },
+      {
+        "file_id": "93d03225-c0cf-4f21-8612-7bdd6d188bcf",
+        "file_path": "fastapi/__init__.py",
+        "start_line": 1,
+        "end_line": 15,
+        "chunk_id": "fastapi/__init__.py:1",
+        "match_type": "graph_neighbor"
+      },
+      {
+        "file_id": "02896167-24eb-4615-a28c-7e0802e8ae1f",
+        "file_path": "fastapi/testclient.py",
+        "start_line": 1,
+        "end_line": 1,
+        "chunk_id": "fastapi/testclient.py:1",
+        "match_type": "graph_neighbor"
+      }
+    ],
+    "mode": "error",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": null,
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "16bf7fd8-5294-4236-97da-cee4de93696c",
+    "timestamp": "2026-08-12T17:50:01.049103",
+    "repo": "tiangolo/fastapi",
+    "category": "B. STRUCTURAL QUESTIONS",
+    "question": "What are the main modules?",
+    "expected_mode": [
+      "gemini_synthesized",
+      "llm_synthesized",
+      "not_found"
+    ],
+    "expect_not_found": false,
+    "status": "FAIL",
+    "failure_reason": "Expected mode ['gemini_synthesized', 'llm_synthesized', 'not_found'], got error",
+    "actual_answer": "LLM synthesis unavailable (LLM_UNAVAILABLE). Please try again later.",
+    "intent": null,
+    "retrieval_path": "error",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "8f4304d2-e09a-4c63-b9fa-b4a2c0305bab",
+        "file_path": "scripts/docs.py",
+        "start_line": 374,
+        "end_line": 388,
+        "chunk_id": "token:8f4304d2-e09a-4c63-b9fa-b4a2c0305bab:374",
+        "match_type": "exact"
+      },
+      {
+        "file_id": "46568fcd-93eb-47aa-b169-827cccbc2eb9",
+        "file_path": "pyproject.toml",
+        "start_line": 2,
+        "end_line": 16,
+        "chunk_id": "token:46568fcd-93eb-47aa-b169-827cccbc2eb9:2",
+        "match_type": "exact"
+      },
+      {
+        "file_id": "2559590b-f9fd-4149-abdb-99fa622c5cee",
+        "file_path": "fastapi/applications.py",
+        "start_line": 37,
+        "end_line": 51,
+        "chunk_id": "token:2559590b-f9fd-4149-abdb-99fa622c5cee:37",
+        "match_type": "exact"
+      },
+      {
+        "file_id": "93d03225-c0cf-4f21-8612-7bdd6d188bcf",
+        "file_path": "fastapi/__init__.py",
+        "start_line": 1,
+        "end_line": 15,
+        "chunk_id": "fastapi/__init__.py:1",
+        "match_type": "graph_neighbor"
+      },
+      {
+        "file_id": "02896167-24eb-4615-a28c-7e0802e8ae1f",
+        "file_path": "fastapi/testclient.py",
+        "start_line": 1,
+        "end_line": 1,
+        "chunk_id": "fastapi/testclient.py:1",
+        "match_type": "graph_neighbor"
+      }
+    ],
+    "latency_ms": 35828.0,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

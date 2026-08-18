@@ -43,7 +43,7 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.CORS_ORIGINS.split(",")]
 
     # Provider selection
-    LLM_PROVIDER: str = "gemini"           # gemini | none
+    LLM_PROVIDER: str = "gemini"           # gemini | nvidia | ollama | none
     EMBEDDING_PROVIDER: str = "local"      # local | gemini
 
     # Gemini
@@ -51,6 +51,16 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str | None = None
     GEMINI_CHAT_MODEL: str = "gemini-1.5-flash"
     GEMINI_EMBEDDING_MODEL: str = "models/text-embedding-004"
+
+    # NVIDIA NIM (OpenAI-compatible)
+    NVIDIA_API_KEY: str | None = None
+    NVIDIA_CHAT_MODEL: str = "meta/llama-3.3-70b-instruct"
+
+    # Ollama (local)
+    OLLAMA_BASE_URL: str = "http://host.docker.internal:11434"
+    OLLAMA_MODEL: str = "gemma3:4b"
+    OLLAMA_TIMEOUT: float = 600.0  # Generation timeout
+    OLLAMA_CONNECT_TIMEOUT: float = 5.0 # Fast connect timeout
 
     model_config = SettingsConfigDict(
         # Do NOT load a physical .env file inside the container.

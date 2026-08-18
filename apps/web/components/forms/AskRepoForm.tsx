@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import Link from "next/link";
 import type { AskRepoResponse } from "@/lib/types";
 import { Button } from "@/components/common/Button";
@@ -8,7 +8,7 @@ import { Textarea } from "@/components/common/Input";
 import { Card } from "@/components/common/Card";
 import {
   Send, Bot, User, Quote, ExternalLink, ChevronDown,
-  FileCode, GitBranch, Workflow, Info
+  FileCode, GitBranch, Workflow, Info, Trash2
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -331,10 +331,36 @@ function CitationCard({ citation, repoId }: { citation: any; repoId: string }) {
 export function AskRepoForm({ repoId }: Props) {
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<AskRepoResponse | null>(null);
+  const [chatHistory, setChatHistory] = useState<{ role: string; content: string; result?: AskRepoResponse }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+
+  // Load from sessionStorage on mount
+  useEffect(() => {
+    try {
+      const stored = sessionStorage.getItem(`ask_repo_${repoId}`);
+      if (stored) {
+        setChatHistory(JSON.parse(stored));
+      }
+    } catch (e) {
+      console.error("Failed to load history", e);
+    }
+  }, [repoId]);
+
+  // Save to sessionStorage on change
+  useEffect(() => {
+    if (chatHistory.length > 0) {
+      sessionStorage.setItem(`ask_repo_${repoId}`, JSON.stringify(chatHistory));
+    } else {
+      sessionStorage.removeItem(`ask_repo_${repoId}`);
+    }
+  }, [chatHistory, repoId]);
+
+  function clearHistory() {
+    setChatHistory([]);
+    setError(null);
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -350,13 +376,19 @@ export function AskRepoForm({ repoId }: Props) {
 
     setLoading(true);
     setError(null);
-    setResult(null);
+    setQuestion(""); // clear input early
+
+    // Provide simplified history to backend
+    const historyForApi = chatHistory.map(h => ({ role: h.role, content: h.content, evidence: h.result?.citations || [] }));
+    
+    // Optimistically add user message
+    setChatHistory(prev => [...prev, { role: "user", content: currentQuestion }]);
 
     try {
       const response = await fetch(`/api/v1/repos/${encodeURIComponent(repoId)}/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: currentQuestion, top_k: 8 }),
+        body: JSON.stringify({ question: currentQuestion, top_k: 8, history: historyForApi }),
         signal: controller.signal,
       });
 
@@ -372,11 +404,21 @@ export function AskRepoForm({ repoId }: Props) {
       const cleanAnswer = (payload?.answer || "").trim();
       if (!cleanAnswer) throw new Error("No answer was generated for this query.");
 
-      setResult({ ...payload, question: currentQuestion, answer: cleanAnswer });
+      setChatHistory(prev => [
+        ...prev,
+        { role: "assistant", content: cleanAnswer, result: { ...payload, question: currentQuestion, answer: cleanAnswer } }
+      ]);
+
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
       if (requestSeq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to ask repository");
+      
+      // Remove the optimistic user message if we failed
+      setChatHistory(prev => {
+        if (prev[prev.length - 1]?.role === "user") return prev.slice(0, -1);
+        return prev;
+      });
     } finally {
       if (requestSeq === requestSeqRef.current) setLoading(false);
     }
@@ -400,7 +442,15 @@ export function AskRepoForm({ repoId }: Props) {
             />
           </div>
           <div className="flex items-center justify-between px-4 py-2.5 border-t border-white/5 bg-white/[0.01]">
-            <span className="text-[10px] text-slate-600 hidden sm:block uppercase tracking-wider font-medium">Shift + Enter for newline</span>
+            <div className="flex items-center gap-4">
+              <span className="text-[10px] text-slate-600 hidden sm:block uppercase tracking-wider font-medium">Shift + Enter for newline</span>
+              {chatHistory.length > 0 && (
+                <button type="button" onClick={clearHistory} className="text-[10px] text-slate-500 hover:text-rose-400 flex items-center gap-1.5 transition-colors uppercase tracking-wider font-medium">
+                  <Trash2 size={11} />
+                  Clear Chat
+                </button>
+              )}
+            </div>
             <Button type="submit" disabled={loading || !question.trim()} isLoading={loading} variant="primary" size="sm" className="px-4">
               <Send size={14} className="mr-2" />
               Ask
@@ -416,7 +466,43 @@ export function AskRepoForm({ repoId }: Props) {
         </div>
       )}
 
-      {/* Loading */}
+      {/* History */}
+      {chatHistory.length > 0 && (
+        <div className="space-y-8">
+          {chatHistory.map((item, i) => (
+            <div key={i} className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
+              {item.role === "user" ? (
+                <div className="flex items-start gap-3 opacity-60">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-800 border border-white/5">
+                    <User size={16} className="text-slate-500" />
+                  </div>
+                  <div className="pt-1">
+                    <div className="text-[10px] font-semibold text-slate-500 mb-1 uppercase tracking-wider">You</div>
+                    <div className="text-sm text-slate-300 leading-relaxed">{item.content}</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+                    <Bot size={16} />
+                  </div>
+                  <div className="flex-1 pt-1 overflow-hidden">
+                    {item.result ? (
+                      <AnalystAnswer result={item.result} repoId={repoId} />
+                    ) : (
+                      <div className="rounded-lg border border-border/40 bg-slate-900/40 px-4 py-3.5">
+                        <div className="whitespace-pre-wrap leading-7 text-slate-200 text-sm">{item.content}</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Loading state appended at the end */}
       {loading && (
         <div className="flex items-start gap-3 animate-in fade-in duration-300">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
@@ -434,32 +520,6 @@ export function AskRepoForm({ repoId }: Props) {
             <div className="space-y-1.5">
               <div className="h-2 w-48 animate-pulse rounded-sm bg-white/5" />
               <div className="h-2 w-32 animate-pulse rounded-sm bg-white/5" />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Result */}
-      {result && (
-        <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
-          {/* Question echo */}
-          <div className="flex items-start gap-3 opacity-60">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-800 border border-white/5">
-              <User size={16} className="text-slate-500" />
-            </div>
-            <div className="pt-1">
-              <div className="text-[10px] font-semibold text-slate-500 mb-1 uppercase tracking-wider">You</div>
-              <div className="text-sm text-slate-300 leading-relaxed">{result.question}</div>
-            </div>
-          </div>
-
-          {/* Analyst answer */}
-          <div className="flex items-start gap-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
-              <Bot size={16} />
-            </div>
-            <div className="flex-1 pt-1">
-              <AnalystAnswer result={result} repoId={repoId} />
             </div>
           </div>
         </div>

@@ -19,3 +19,9 @@ from app.db.models.symbol import Symbol
 from app.db.models.user import User
 from app.db.models.webhook_event import WebhookEvent
 from app.db.models.repository_pipeline_run import RepositoryPipelineRun
+from app.db.models.intelligence_symbol_node import IntelligenceSymbolNode
+from app.db.models.intelligence_symbol_edge import IntelligenceSymbolEdge
+from app.db.models.intelligence_workflow import IntelligenceWorkflow
+from app.db.models.intelligence_workflow_step import IntelligenceWorkflowStep
+from app.db.models.intelligence_brain_summary import IntelligenceBrainSummary
+from app.db.models.intelligence_version import IntelligenceVersion

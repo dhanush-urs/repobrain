@@ -88,7 +88,8 @@ class PipelineOrchestrator:
         run.stage_status = "completed"
         
         # Merge metrics immutably for JSON column update
-        current_metrics = run.stage_metrics or {}
+        import copy
+        current_metrics = copy.deepcopy(run.stage_metrics) if run.stage_metrics else {}
         stage_data = current_metrics.get(stage_name, {})
         stage_data["duration_ms"] = duration_ms
         if metrics:
@@ -144,3 +145,17 @@ class PipelineOrchestrator:
             "degraded_reason": run.degraded_reason,
             "stage_metrics": run.stage_metrics or {}
         }
+
+    def update_stage_progress(self, run: RepositoryPipelineRun, stage: str, progress_dict: dict):
+        """Update live progress metrics for a running stage."""
+        if not run.stage_metrics:
+            run.stage_metrics = {}
+        if stage not in run.stage_metrics:
+            run.stage_metrics[stage] = {}
+            
+        # SQLAlchemy JSON mutations require re-assignment or flag_modified
+        from sqlalchemy.orm.attributes import flag_modified
+        
+        run.stage_metrics[stage].update(progress_dict)
+        flag_modified(run, "stage_metrics")
+        self.db.commit()

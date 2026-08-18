@@ -456,21 +456,43 @@ class GraphRAG:
         return context_items, [ContextSource.VECTOR_SEARCH]
     
     def _generate_answer(self, question: str, retrieval_result: RetrievalResult) -> str:
-        """Generate answer from retrieved context."""
+        """Generate answer from retrieved context, using the LLM when available."""
         if not retrieval_result.context_items:
             return "UNKNOWN - Insufficient evidence to answer this question."
-        
-        # Format context into answer
-        context_parts = []
-        for item in retrieval_result.context_items:
-            context_parts.append(item.content)
-        
-        # In a real implementation, this would call an LLM
-        # For now, return formatted context
-        answer = f"Based on the repository intelligence:\n\n"
-        answer += "\n".join(context_parts)
-        
+
+        # Format context
+        context_parts = [item.content for item in retrieval_result.context_items]
+        context_str = "\n\n".join(context_parts)
+
+        # Try to call the configured LLM provider
+        try:
+            from app.llm.providers import get_chat_provider
+            provider = get_chat_provider()
+        except Exception:
+            provider = None
+
+        if provider:
+            system_prompt = (
+                "You are a repository intelligence assistant.\n"
+                "Answer the question using ONLY the provided repository context.\n"
+                "Do NOT invent files, functions, or services that are not shown.\n"
+                "If evidence is insufficient, reply with: "
+                "\"UNKNOWN - Insufficient evidence to answer this question.\"\n"
+                "Be concise and cite sources where possible."
+            )
+            user_prompt = f"Question: {question}\n\nRepository context:\n{context_str}"
+            try:
+                answer = provider.answer(system_prompt, user_prompt)
+                if answer and len(answer.strip()) >= 10:
+                    return answer.strip()
+            except Exception as exc:
+                logger.warning("GraphRAG LLM call failed, using deterministic fallback: %s", exc)
+
+        # Deterministic fallback: concatenate context
+        answer = "Based on the repository intelligence:\n\n"
+        answer += context_str
         return answer
+
     
     def _extract_evidence(self, answer: str, retrieval_result: RetrievalResult) -> EvidenceSet:
         """Extract evidence from answer and retrieval result."""

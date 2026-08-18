@@ -1,0 +1,126 @@
+{
+  "payload": {
+    "question": "What database does this repository use if there is no database?",
+    "top_k": 5,
+    "strict_grounding": true
+  },
+  "response": {
+    "question": "What database does this repository use if there is no database?",
+    "answer": "This repository is a Cal.diy API project built using NestJS for local development and potentially production deployment. The core functionality revolves around managing configurations and data processing, likely related to billing and verification tokens as indicated by the service names and integrations with Stripe. The project utilizes Node.js and integrates with external services like Stripe, as evidenced by the `index.ts` files and the use of `connect` and `http-proxy-middleware`.\n\nFiles Involved:\n*   `apps/api/index.js`: This file establishes the HTTP server using Node.js and NestJS.\n*   `packages/trpc/react/index.ts`: This file defines the TRPC router inputs, outputs, and trpc module.\n\nHow It Works:\nThe repository sets up a basic HTTP server using Node.js and NestJS, likely serving as an API endpoint for Cal.diy. The `createProxyMiddleware` suggests that it may be acting as a proxy to another service or application.",
+    "citations": [
+      {
+        "file_id": "585da1c8-97aa-4400-8a0b-a50631bc15ce",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "776c533d-8bf1-4348-a1ef-b41b4c3465bb",
+        "file_path": "apps/api/v2/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/api/v2/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "09234059-dec5-4fd5-b6df-6dda3e642d17",
+        "file_path": "apps/api/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/api/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "150b2e55-b855-48e4-8498-6924b4c71501",
+        "file_path": "packages/trpc/react/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/trpc/react/index.ts:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "mode": "gemini_synthesized",
+    "llm_model": "gemma3:4b",
+    "confidence": "low",
+    "evidence": null,
+    "follow_ups": null,
+    "notes": [],
+    "query_type": "general",
+    "answer_mode": "general",
+    "snippet_found": false,
+    "reason": null,
+    "debug_trace": {
+      "retrieval_mode": "repo_wide",
+      "top_score": 1.0,
+      "chunk_count": 4,
+      "rejected": false,
+      "intent": "repo_summary",
+      "overlap_ratio": 0.219
+    },
+    "provider_status": null,
+    "generation_status": null,
+    "fallback_reason": null,
+    "retrieval_status": null,
+    "resolved_file": null,
+    "resolved_line_number": null,
+    "matched_line": null,
+    "enclosing_scope": null,
+    "line_type": null,
+    "rename_analysis": null
+  },
+  "result": {
+    "test_id": "5069897a-c86f-4ec8-a8f3-3f359830772e",
+    "timestamp": "2026-08-12T14:32:30.663091",
+    "repo": "calcom/cal.com",
+    "category": "F. HALLUCINATION TESTING",
+    "question": "What database does this repository use if there is no database?",
+    "expected_mode": null,
+    "expect_not_found": true,
+    "status": "FAIL",
+    "failure_reason": "Expected not_found, got gemini_synthesized",
+    "actual_answer": "This repository is a Cal.diy API project built using NestJS for local development and potentially production deployment. The core functionality revolves around managing configurations and data processing, likely related to billing and verification tokens as indicated by the service names and integrations with Stripe. The project utilizes Node.js and integrates with external services like Stripe, as evidenced by the `index.ts` files and the use of `connect` and `http-proxy-middleware`.\n\nFiles Involved:\n*   `apps/api/index.js`: This file establishes the HTTP server using Node.js and NestJS.\n*   `packages/trpc/react/index.ts`: This file defines the TRPC router inputs, outputs, and trpc module.\n\nHow It Works:\nThe repository sets up a basic HTTP server using Node.js and NestJS, likely serving as an API endpoint for Cal.diy. The `createProxyMiddleware` suggests that it may be acting as a proxy to another service or application.",
+    "intent": "repo_summary",
+    "retrieval_path": "gemini_synthesized",
+    "confidence": null,
+    "citations": [
+      {
+        "file_id": "585da1c8-97aa-4400-8a0b-a50631bc15ce",
+        "file_path": "README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "776c533d-8bf1-4348-a1ef-b41b4c3465bb",
+        "file_path": "apps/api/v2/README.md",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/api/v2/README.md:None",
+        "match_type": "readme"
+      },
+      {
+        "file_id": "09234059-dec5-4fd5-b6df-6dda3e642d17",
+        "file_path": "apps/api/index.js",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "apps/api/index.js:None",
+        "match_type": "entrypoint"
+      },
+      {
+        "file_id": "150b2e55-b855-48e4-8498-6924b4c71501",
+        "file_path": "packages/trpc/react/index.ts",
+        "start_line": null,
+        "end_line": null,
+        "chunk_id": "packages/trpc/react/index.ts:None",
+        "match_type": "entrypoint"
+      }
+    ],
+    "latency_ms": 52805.46,
+    "llm_model": "unknown",
+    "generation_status": "SUCCESS",
+    "session_id": null
+  }
+}

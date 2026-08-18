@@ -29,7 +29,91 @@ router = APIRouter(tags=["search"])
 logger = logging.getLogger(__name__)
 
 # Initialize Ask Repo V2
-ask_repo_v2_service = AskRepoV2()
+from app.services.ask_repo_pipeline import AskRepoPipeline
+
+
+# ---------------------------------------------------------------------------
+# LLM Health Endpoint
+# ---------------------------------------------------------------------------
+import time
+from app.llm.providers import get_chat_provider
+
+@router.get("/llm/health")
+def llm_health():
+    """
+    Test LLM provider connection and basic generation.
+    Used by the frontend to detect if Ollama / Gemma 3 4B is actually alive.
+    """
+    try:
+        from app.core.config import get_settings
+        settings = get_settings()
+        provider_name = settings.LLM_PROVIDER.lower().strip()
+        model_name = "unknown"
+        base_url = "unknown"
+        
+        if provider_name == "ollama":
+            model_name = settings.OLLAMA_MODEL or "gemma3:4b"
+            base_url = settings.OLLAMA_BASE_URL or "http://host.docker.internal:11434"
+        elif provider_name == "nvidia":
+            model_name = settings.NVIDIA_CHAT_MODEL
+            base_url = "https://integrate.api.nvidia.com/v1"
+        elif provider_name == "gemini":
+            model_name = settings.GEMINI_CHAT_MODEL
+            base_url = "gemini-api"
+
+        start_time = time.time()
+        provider = get_chat_provider()
+        
+        if not provider:
+            return {
+                "status": "unavailable",
+                "provider": provider_name,
+                "base_url": base_url,
+                "model": model_name,
+                "reachable": False,
+                "model_available": False,
+                "generation_test": False,
+                "error": "Failed to initialize provider (e.g. Ollama unreachable or model missing)"
+            }
+            
+        model_name = provider.model_name
+        
+        # Test basic generation
+        result = provider.answer(
+            system_prompt="Return exactly: OLLAMA_WORKS",
+            user_prompt="Status check",
+            json_mode=False
+        )
+        
+        latency_ms = int((time.time() - start_time) * 1000)
+        
+        return {
+            "status": "ready",
+            "provider": provider_name,
+            "base_url": base_url,
+            "model": model_name,
+            "reachable": True,
+            "model_available": True,
+            "generation_test": "OLLAMA_WORKS" in result or bool(result),
+            "latency_ms": latency_ms
+        }
+    except Exception as e:
+        status = "unavailable"
+        if "LLM_BUSY" in str(e):
+            status = "busy"
+        elif "model" in str(e).lower() and "not found" in str(e).lower():
+            status = "model_missing"
+            
+        return {
+            "status": status,
+            "provider": provider_name if "provider_name" in locals() else "unknown",
+            "base_url": base_url if "base_url" in locals() else "unknown",
+            "model": model_name if "model_name" in locals() else "unknown",
+            "reachable": status != "unavailable",
+            "model_available": status != "model_missing",
+            "generation_test": False,
+            "error": str(e)
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -117,6 +201,10 @@ def search_repository(
         items=items,
     )
 
+import uuid
+
+# In-memory session store for /ask endpoint (session_id -> list of AskRepoHistoryItem dicts)
+_ask_session_store: dict[str, list[dict]] = {}
 
 @router.post("/repos/{repo_id}/ask", response_model=AskRepoResponse)
 def ask_repository(
@@ -201,30 +289,23 @@ def ask_repository(
             }
         )
 
-    rag_service = RAGService(db)
-    try:
-        # Resolve file_id from file_path if provided
-        resolved_file_id = payload.file_id
-        if not resolved_file_id and payload.file_path:
-            from app.db.models.file import File as _FileModel
-            _f = db.scalar(
-                _select(_FileModel).where(
-                    _FileModel.repository_id == repo_id,
-                    _FileModel.path == payload.file_path,
-                )
-            )
-            if _f:
-                resolved_file_id = _f.id
+    session_id = payload.session_id or str(uuid.uuid4())
+    if session_id not in _ask_session_store:
+        _ask_session_store[session_id] = []
+        
+    history = _ask_session_store[session_id].copy()
 
-        result = rag_service.ask_repo(
-            repository_id=repo_id,
-            question=question,
-            top_k=payload.top_k,
-            file_id=resolved_file_id,
-            strict_grounding=payload.strict_grounding,
+    try:
+        pipeline = AskRepoPipeline(db)
+        result = pipeline.ask(
+            repo_id=repo_id,
+            query=question,
+            history=history,
+            top_k=payload.top_k or 8
         )
 
-        # ── Post-process: synthesize with Gemini if answer is raw chunk text ──
+
+        # ── Post-process: synthesize with configured LLM if answer is raw chunk text ──
         # This catches the fallback case where the LLM provider is None inside
         # RAGService and _explain_from_evidence returns verbatim code/JSON text.
         _answer_raw = result.get("answer") or ""
@@ -234,55 +315,84 @@ def ask_repository(
             or "Surrounding context" in _answer_raw
             or "this line performs" in _answer_raw
             or _answer_raw.startswith("In `")
-        ) and _mode not in ("not_found", "no_context") and len(_answer_raw) > 20
+        ) and _mode not in ("not_found", "no_context") and len(_answer_raw) > 20 and "LLM synthesis unavailable" not in _answer_raw
         _citations = result.get("citations") or []
 
         if _is_raw_chunk and _answer_raw and _answer_raw != "Not found in repository context":
             try:
-                import google.generativeai as genai
-                from app.core.config import settings
-                if settings.GEMINI_API_KEY:
-                    genai.configure(api_key=settings.GEMINI_API_KEY)
-                    _model = genai.GenerativeModel("gemini-1.5-flash")
+                from app.llm.providers import get_chat_provider as _get_chat_provider
+                _provider = _get_chat_provider()
+                if _provider:
                     _context = _answer_raw[:2000]
-                    _prompt = f"""You are a code analyst for a software repository. Answer the user's question using the code context below.
-
-Question: {question}
-
-Code Context:
-{_context}
-
-Give a clear, direct answer. Mention specific files and functions when relevant. Use bullet points for multiple points. Do not say 'based on the context provided'."""
-                    _synth = _model.generate_content(_prompt)
-                    _synthesized = (_synth.text or "").strip()
+                    _sys_prompt = "You are a code analyst for a software repository. Answer concisely and cite specific files/functions."
+                    _user_prompt = f"Question: {question}\n\nCode Context:\n{_context}\n\nGive a clear, direct answer. Use bullet points for multiple points."
+                    _synthesized = _provider.answer(_sys_prompt, _user_prompt).strip()
                     if _synthesized and len(_synthesized) > 30:
                         result = dict(result)
                         result["answer"] = _synthesized
-                        result["mode"] = "gemini_synthesized"
-                        result["llm_model"] = "gemini-1.5-flash"
+                        result["mode"] = "llm_synthesized"
+                        result["llm_model"] = _provider.model_name
             except Exception as _synth_err:
                 logger.warning(f"Ask Repo synthesis fallback failed: {_synth_err}")
                 # Keep the original answer — better than crashing
     except Exception as e:
         logger.error(f"AskRepo API Crash: {e}")
+        
+        # Differentiate explicit LLM failures
+        err_msg = str(e)
+        answer = "The repository intelligence system encountered an internal error for this query. Please retry with a slightly simpler wording."
+        mode = "error"
+        
+        if "LLM_BUSY" in err_msg:
+            answer = "The local AI model is currently busy processing another request. Please wait a few seconds and try again."
+            mode = "degraded_busy"
+        elif "LLM_TIMEOUT" in err_msg:
+            answer = "The local AI model took too long to respond. The model may be loading into memory or the host machine is under heavy load."
+            mode = "degraded_timeout"
+        elif "LLM_UNAVAILABLE" in err_msg:
+            answer = "The local AI model (Ollama) is unreachable. Ensure Ollama is running on your host machine."
+            mode = "degraded_unavailable"
+
         # Return a safe, grounded error response instead of 500
         return AskRepoResponse(
             question=question,
-            answer="The repository intelligence system encountered an internal error for this query. Please retry with a slightly simpler wording.",
+            answer=answer,
             citations=[],
-            mode="error",
+            mode=mode,
             confidence="low",
             query_type="error",
             answer_mode="general",
             llm_model=None,
             snippet_found=False,
-            notes=[str(e)]
+            notes=[err_msg]
         )
+
+    # Update session history
+    final_answer = result.get("answer") or "Not found in repository context"
+    citations_data = [c for c in (result.get("citations") or [])]
+    
+    _ask_session_store[session_id].append({"role": "user", "content": question})
+    _ask_session_store[session_id].append({"role": "assistant", "content": final_answer, "evidence": citations_data})
+    
+    # Prune history to last 10 turns (20 messages)
+    if len(_ask_session_store[session_id]) > 20:
+        _ask_session_store[session_id] = _ask_session_store[session_id][-20:]
 
     return AskRepoResponse(
         question=question,
-        answer=result.get("answer") or "Not found in repository context",
-        citations=result.get("citations") or [],
+        answer=final_answer,
+        session_id=session_id,
+        claims=result.get("claims") or [],
+        citations=[
+            {
+                "file_id": None,
+                "file_path": c,
+                "start_line": None,
+                "end_line": None,
+                "chunk_id": "synthesized"
+            }
+            for c in (result.get("citations") or [])
+        ],
         mode=result.get("mode", "general"),
         llm_model=result.get("llm_model"),
         confidence=result.get("confidence", "low"),
@@ -362,24 +472,12 @@ def ask_repository_v2(
     
     # Call Graph-RAG Fusion or Ask Repo V2
     try:
-        if use_graph:
-            # Use Graph-RAG Fusion (intelligent routing)
-            from app.services.graph_rag_fusion import GraphRAGFusion
-            fusion_service = GraphRAGFusion(db)
-            result = fusion_service.ask(
-                repository_id=repo_id,
-                query=question,
-                file_scope=file_scope,
-            )
-        else:
-            # Use pure RAG (backward compatibility)
-            result = ask_repo_v2_service.ask_repo(
-                db=db,
-                repo_id=repo_id,
-                query=question,
-                file_scope=file_scope,
-                top_k=8,
-                strict_grounding=False,
+        pipeline = AskRepoPipeline(db)
+        result = pipeline.ask(
+            repo_id=repo_id,
+            query=question,
+            history=[],
+            top_k=8
         )
         return result
     except Exception as e:

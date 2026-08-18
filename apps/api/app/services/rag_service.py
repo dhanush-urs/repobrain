@@ -39,6 +39,9 @@ class QueryIntent:
     CONFIG_IMPACT = "config_impact"              # deleting from env/infra config
     ROUTE_FEATURE_IMPACT = "route_feature_impact"  # "delete the login route"
     SEMANTIC_QA = "semantic_qa"
+    SYMBOL_CALLERS = "symbol_callers"
+    SYMBOL_CALLEES = "symbol_callees"
+    API_ENDPOINT = "api_endpoint"
 
 
 class QueryMode:
@@ -112,7 +115,22 @@ class QueryClassifier:
             "describe the codebase", "tell me about this repo",
             "tell me about this project", "what is the purpose",
             "project summary", "repo summary", "codebase overview",
+            "what problem does", "what is the problem",
             "what am i looking at", "what is the architecture", "how is this structured",
+            # Context-resolved follow-up forms (after ContextResolver rewrites pronouns):
+            "what does the repository do", "explain what the repository does",
+            "what is the repository about", "what kind of", "what type of",
+            "what sort of", "is the repository", "is this repository",
+            "does the repository", "what does this repository",
+            "describe the repository", "summarize the repository",
+            "tell me about the repository", "overview of the repository",
+            "what does the project do", "what is the project about",
+            "explain what the project does", "does this repository",
+            "what is the repository", "what can this repository",
+            "what can the repository", "how does the repository",
+            "what does the codebase", "explain the codebase",
+            "tell me more about", "what more can you tell",
+            "expand on", "more detail", "more details about",
         ]
         # Keyword-based semantic signals for repo-level questions
         # Catches: "what framework is used", "where does the app start", "what stack is this"
@@ -127,9 +145,11 @@ class QueryClassifier:
             "how is it built", "how is this built", "how does it work",
             "what is the main", "what is the entry", "what is the purpose",
             "what does it do", "what does this do",
-            "explain the", "describe the", "summarize the",
+            "explain the", "explain what", "describe the", "summarize the",
             "give me a summary", "give an overview", "high level",
             "high-level", "big picture", "overall structure",
+            "what kind of", "what type of", "what sort of",
+            "what technologies", "what libraries", "what dependencies",
         }
         _is_repo_scope = any(w in q for w in _REPO_SCOPE_WORDS)
         _is_repo_intent = any(phrase in q for phrase in _REPO_INTENT_WORDS)
@@ -146,6 +166,20 @@ class QueryClassifier:
             if _has_arch_words:
                 return {"intent": QueryIntent.ARCHITECTURE_EXPLANATION, "mode": QueryMode.GENERAL}
             return {"intent": QueryIntent.REPO_SUMMARY, "mode": QueryMode.GENERAL}
+
+        # ---- PRIORITY -0.8: Structural Queries (Callers, Callees, API)
+        if any(x in q for x in ["who calls", "called by", "usages of", "references to", "invokes"]):
+            return {"intent": QueryIntent.SYMBOL_CALLERS, "mode": QueryMode.GENERAL}
+        
+        if any(x in q for x in ["what does", "calls", "dependencies of", "uses", "invoke"]):
+            if "call" in q or "invoke" in q:
+                # Basic heuristic, if they ask what a function calls:
+                if re.search(r"what does .* call", q) or re.search(r"what functions .* use", q):
+                    return {"intent": QueryIntent.SYMBOL_CALLEES, "mode": QueryMode.GENERAL}
+
+        if any(x in q for x in ["api", "endpoint", "route", "controller", "post ", "get ", "put ", "patch "]):
+            if re.search(r"\b(api|endpoint|route|post|get|put|patch)\b", q):
+                return {"intent": QueryIntent.API_ENDPOINT, "mode": QueryMode.GENERAL}
 
         # ---- PRIORITY -0.5: line/snippet explanation questions
         # Examples:
@@ -164,6 +198,22 @@ class QueryClassifier:
                     "mode": QueryMode.CODE,
                     "snippet": QueryClassifier._clean_snippet(candidate),
                 }
+        # ---- PRIORITY -0.1: replace/change X to Y (catch before generic snippet)
+        _REPLACE_PAT = re.compile(
+            r"(?:replace|change)\s+[`'\"\u2018\u2019]?(.+?)[`'\"\u2018\u2019]?"
+            r"\s+(?:with|to)\s+[`'\"\u2018\u2019]?(.+?)[`'\"\u2018\u2019]?"
+            r"(?:\s+in\s+([a-zA-Z0-9/._\-]+))?",
+            re.IGNORECASE,
+        )
+        replace_match = _REPLACE_PAT.search(raw)
+        if replace_match:
+            return {
+                "intent": QueryIntent.LINE_CHANGE_IMPACT,
+                "old_text": replace_match.group(1).strip(),
+                "new_text": replace_match.group(2).strip(),
+                "file": replace_match.group(3) or "",
+            }
+
 
         # ---- PRIORITY 0: Explicit Code Statement Impact — catch before dependency regex
         # Detect quoted snippets or patterns like "delete import ... from ..."
@@ -332,21 +382,6 @@ class QueryClassifier:
             r"(?:replace|change|modify)\s+(?:line\s+(\d+)\s+in\s+)?([a-zA-Z0-9\/\._\-]+)",
             q,
         )
-        # replace `X` with `Y` in file  (backtick/quote conflict avoided via compiled pattern)
-        _REPLACE_PAT = re.compile(
-            r"replace\s+[`'\"\u2018\u2019]?(.+?)[`'\"\u2018\u2019]?"
-            r"\s+with\s+[`'\"\u2018\u2019]?(.+?)[`'\"\u2018\u2019]?"
-            r"(?:\s+in\s+([a-zA-Z0-9/._\-]+))?",
-            re.IGNORECASE,
-        )
-        replace_match = _REPLACE_PAT.search(raw)
-        if replace_match:
-            return {
-                "intent": QueryIntent.LINE_CHANGE_IMPACT,
-                "old_text": replace_match.group(1).strip(),
-                "new_text": replace_match.group(2).strip(),
-                "file": replace_match.group(3) or "",
-            }
 
         # ---- PRIORITY 2: explicit line number + file path (delete/change)
         line_num_match = re.search(
@@ -489,18 +524,22 @@ class QueryClassifier:
                 any(x in q for x in ["where is", "implemented", "how does", "logic of", "logic behind", "flow of"])
                 and any(c in question for c in {".", "/", "_", ":"})
             )
-            or any(x in q for x in ["where is", "where is this", "where is that", "used", "usage of", "references of", "called", "who calls", "explain this line", "what does this line",
+            or any(x in q for x in ["where is", "where is this", "where is that", "used by", "used in", "usage of", "references of", "called", "who calls", "explain this line", "what does this line",
                                      "which files import", "which files use", "files that import", "files that use"])
         ):
             res["mode"] = QueryMode.CODE
-            if any(x in q for x in ["where is", "used", "usage of", "references of", "called", "who calls",
+            if any(x in q for x in ["where is", "used by", "used in", "usage of", "references of", "called", "who calls",
                                      "which files import", "which files use", "files that import", "files that use"]):
                 res["intent"] = QueryIntent.SYMBOL_LOOKUP
             else:
                 res["intent"] = QueryIntent.SEMANTIC_QA
             
         # 4. GENERAL Mode (Repo-wide summary or architectural overview)
-        elif any(x in q for x in ["architecture", "purpose", "stack", "summary", "overview", "high level", "structure", "boilerplate"]) or              any(phrase in q for phrase in _REPO_SUMMARY_PHRASES):
+        # We use structural heuristics instead of a rigid phrase list.
+        elif any(x in q for x in ["architecture", "purpose", "stack", "summary", "overview", "high level", "structure", "boilerplate"]) or \
+             (bool(re.search(r'\b(this repo|this repository|this project|the repo|the repository|the project|the app|the codebase|it|this thing|this)\b', raw, re.IGNORECASE)) and \
+              (bool(re.search(r'\b(what does|explain|what is|what\'s|whats|tell me|what kind|what type|give me|what sort|used for)\b', raw, re.IGNORECASE)) or \
+               bool(re.search(r'\b(framework|stack|tech|technology|built with|built on|use|using)\b', raw, re.IGNORECASE)))):
             res["mode"] = QueryMode.GENERAL
             res["intent"] = QueryIntent.REPO_SUMMARY
             
@@ -1238,8 +1277,8 @@ def _extract_query_symbols(question: str) -> dict:
         possible_env_vars.append(m.group(1))
         symbols.append(m.group(1))
 
-    # 11. Route-like paths  e.g. /api/users  /auth/login
-    for m in re.finditer(r"(/(?:api|auth|v\d+|admin|user|login|logout|register|health|webhook)[/\w\-]*)", question, re.IGNORECASE):
+    # 11. Route-like paths
+    for m in re.finditer(r"(/[a-zA-Z0-9_\-]+(?:/[a-zA-Z0-9_\-]+)+|/[a-zA-Z0-9_\-]+)", question):
         route_candidates.append(m.group(1))
         symbols.append(m.group(1))
 
@@ -3561,19 +3600,17 @@ class RAGService:
                 })
 
             # 4. Entrypoint files
-            _EP_PATTERNS = [
-                "%/main.py", "%/app.py", "%/server.py", "%/manage.py",
-                "%/index.js", "%/index.ts", "%/main.js", "%/main.ts",
-            ]
-            ep_clauses = [File.path.ilike(p) for p in _EP_PATTERNS]
-            entrypoints = list(self.db.scalars(
-                select(File).where(
-                    File.repository_id == repository_id,
-                    or_(*ep_clauses),
-                ).limit(3)
-            ).all())
-            entrypoints.sort(key=lambda f: len(f.path))
-            for ep in entrypoints[:2]:
+            from app.services.entrypoint_service import EntrypointService
+            ep_result = EntrypointService(self.db).detect_entrypoints(repository_id, limit=50)
+            ep_fids = [ep["file_id"] for ep in ep_result.get("candidate_entrypoints", [])[:2]]
+            
+            entrypoints = []
+            if ep_fids:
+                entrypoints = list(self.db.scalars(
+                    select(File).where(File.id.in_(ep_fids))
+                ).all())
+
+            for ep in entrypoints:
                 _add_item({
                     "file_id": str(ep.id),
                     "file_path": ep.path,
@@ -4355,6 +4392,7 @@ class RAGService:
         top_k: int = 8,
         file_id: str | None = None,
         strict_grounding: bool = False,
+        history: list = None,
     ) -> dict:
         """
         Ask a question about the repository.
@@ -4370,6 +4408,10 @@ class RAGService:
         clean_question = (question or "").strip()
         if not clean_question:
             return {"answer": "Question cannot be empty.", "citations": [], "mode": "error", "query": clean_question}
+
+        from app.services.context_resolver import ContextResolver
+        history_dicts = [h.model_dump() if hasattr(h, 'model_dump') else h for h in history] if history else []
+        clean_question, is_follow_up, previous_evidence = ContextResolver.resolve_query(clean_question, history_dicts, repository_id)
 
         repo = self.db.get(Repository, repository_id)
         if not repo:
@@ -4409,6 +4451,27 @@ class RAGService:
                     seen_ids.add(uid)
                     all_retrieved.append(item)
 
+        
+        if is_follow_up and previous_evidence:
+            try:
+                from app.db.models.embedding_chunk import EmbeddingChunk as _EC
+                from sqlalchemy import select as _sel
+                chunk_ids = [ev.get("chunk_id") for ev in previous_evidence if ev.get("chunk_id")]
+                if chunk_ids:
+                    chunks = self.db.execute(_sel(_EC).where(_EC.id.in_(chunk_ids))).scalars().all()
+                    for chunk in chunks:
+                        _merge([{
+                            "chunk_id": chunk.id,
+                            "file_id": chunk.file_id,
+                            "file_path": getattr(chunk.file, "path", "") if chunk.file else "",
+                            "snippet": chunk.content,
+                            "score": 0.9,
+                            "start_line": chunk.start_line,
+                            "end_line": chunk.end_line
+                        }])
+            except Exception as e:
+                logger.error("Failed to load previous evidence: %s", e)
+        
         try:
             if intent in (QueryIntent.REPO_SUMMARY, QueryIntent.ARCHITECTURE_EXPLANATION):
                 _merge(self._build_repo_context_pack(repository_id) or [])
@@ -4464,6 +4527,56 @@ class RAGService:
                 if len(all_retrieved) < 3:
                     _merge(self.embedding_service.hybrid_search(
                         repository_id, clean_question, top_k=top_k, file_id=file_id) or [])
+            elif intent in (QueryIntent.SYMBOL_CALLERS, QueryIntent.SYMBOL_CALLEES):
+                if not file_id and sym_info.get("extracted_symbols"):
+                    symbol_name = sym_info["extracted_symbols"][0]
+                    
+                    try:
+                        from app.db.models.symbol import Symbol as _Sym
+                        from sqlalchemy import select as _sel
+                        symbol = self.db.scalars(_sel(_Sym).where(
+                            _Sym.repository_id == repository_id,
+                            _Sym.name == symbol_name
+                        )).first()
+                        
+                        if symbol:
+                            # 1. Provide the definition
+                            _merge([{
+                                "file_path": getattr(symbol.file, "path", ""),
+                                "snippet": f"SYMBOL DEFINITION: {symbol.name}\nType: {symbol.symbol_type}\nLines: {symbol.start_line}-{symbol.end_line}",
+                                "match_type": "symbol_definition",
+                                "score": 1.0
+                            }])
+                            
+                            # 2. Extract usages/callers deterministically
+                            if intent == QueryIntent.SYMBOL_CALLERS:
+                                edges = self.graph_service.get_symbol_usage(repository_id, symbol.name)
+                                if edges:
+                                    lines = []
+                                    for idx, e in enumerate(edges[:10]):
+                                        src_file = getattr(e.source_file, "path", f"file_{e.source_file_id}")
+                                        lines.append(f"{idx+1}. Used in {src_file} via {e.edge_type}")
+                                    _merge([{
+                                        "file_id": getattr(symbol, "file_id", None) or "synthetic_graph",
+                                        "file_path": getattr(symbol.file, "path", "graph_analysis"),
+                                        "snippet": f"CALLERS/USAGES OF {symbol.name}:\n" + "\n".join(lines),
+                                        "match_type": "graph_edge",
+                                        "score": 0.95
+                                    }])
+                    except Exception as e:
+                        logger.warning(f"Graph structural retrieval failed: {e}")
+                        
+                # Supplement with hybrid search
+                if len(all_retrieved) < 2:
+                    _merge(self.embedding_service.hybrid_search(repository_id, clean_question, top_k=top_k, file_id=file_id) or [])
+                    
+            elif intent == QueryIntent.API_ENDPOINT:
+                # Basic API semantic extraction
+                if not file_id:
+                    _merge(self._build_flow_context(repository_id, clean_question, sym_info) or [])
+                if len(all_retrieved) < 2:
+                    _merge(self.embedding_service.hybrid_search(repository_id, clean_question, top_k=top_k, file_id=file_id) or [])
+                    
             else:
                 # Primary probe: snippet-based or hybrid search
                 if snippet and not file_id:
@@ -4677,24 +4790,54 @@ class RAGService:
         #   - Check token overlap between query and retrieved snippets
         #   - Score alone is NOT sufficient (graph expansion can inflate scores)
         #   - Require at least 1 query token to appear in the top-3 snippets
-        if strict_grounding and deduped:
+        if strict_grounding and deduped and intent not in (
+            QueryIntent.REPO_SUMMARY, 
+            QueryIntent.ARCHITECTURE_EXPLANATION, 
+            QueryIntent.FLOW_QUESTION
+        ):
             q_tokens = set(re.findall(r"[a-z_][a-z0-9_]{2,}", clean_question.lower()))
             # Remove very common programming tokens that appear everywhere
             _COMMON_CODE_TOKENS = {
                 "class", "public", "private", "void", "return", "import",
                 "function", "const", "let", "var", "def", "self", "this",
                 "string", "int", "bool", "true", "false", "null", "none",
+                "where", "when", "why", "who", "what", "how", "which",
+                "does", "do", "did", "is", "are", "was", "were",
+                "the", "a", "an", "and", "or", "not",
+                "implemented", "defined", "used", "work", "works",
+                "repository", "project", "code", "file", "folder",
             }
             meaningful_tokens = q_tokens - _COMMON_CODE_TOKENS
             if not meaningful_tokens:
                 meaningful_tokens = q_tokens  # fallback if all tokens are common
 
+            # Identify strict entities that MUST be grounded (e.g., specific class/function names)
+            strict_entities = set()
+            if sym_info:
+                strict_entities.update(sym_info.get("extracted_symbols", []))
+                strict_entities.update(sym_info.get("bare_identifiers", []))
+                strict_entities.update(sym_info.get("route_candidates", []))
+                strict_entities.update(sym_info.get("possible_files", []))
+                strict_entities.update(sym_info.get("possible_env_vars", []))
+            
             grounded = False
             for item in deduped[:3]:
                 snippet = (item.get("snippet") or "").lower()
+                
+                # Check strict entities first: if there are specific code entities in the query,
+                # at least one MUST be present in the retrieved context.
+                has_entity = False
+                if strict_entities:
+                    for entity in strict_entities:
+                        if entity.lower() in snippet:
+                            has_entity = True
+                            break
+                    if not has_entity:
+                        continue # This snippet doesn't ground the specific entities asked for
+                
                 # Require at least 1 meaningful query token in the snippet
                 overlap = sum(1 for t in meaningful_tokens if t in snippet)
-                if overlap >= 1:
+                if overlap >= 1 or has_entity:
                     grounded = True
                     break
 
@@ -4775,6 +4918,8 @@ class RAGService:
                     repo_overview = self._synthesize_repo_overview(
                         repository_id, deduped, intent
                     )
+                    if len(repo_overview) > 1500:
+                        repo_overview = repo_overview[:1500] + "\n...[truncated]"
                     user_prompt = build_repo_overview_prompt(
                         clean_question, llm_chunks, repo_overview, intent
                     )
@@ -4783,11 +4928,18 @@ class RAGService:
                     flow_summary = self._synthesize_flow_context(
                         repository_id, deduped, clean_question
                     )
+                    if len(flow_summary) > 1500:
+                        flow_summary = flow_summary[:1500] + "\n...[truncated]"
                     user_prompt = build_flow_question_prompt(
                         clean_question, llm_chunks, flow_summary, intent
                     )
                 else:
                     user_prompt = build_user_prompt(clean_question, llm_chunks, intent=intent)
+                
+                # Truncate to prevent Ollama OOM on resource-constrained environments
+                if len(user_prompt) > 3500:
+                    user_prompt = user_prompt[:3500] + "\n...[truncated due to context limits]"
+                    
                 llm_answer = (provider.answer(system_prompt, user_prompt) or "").strip()
                 if llm_answer:
                     # ── Hallucination guard ───────────────────────────────────
@@ -4795,11 +4947,15 @@ class RAGService:
                     # This catches cases where the model used general knowledge.
                     _llm_lower = llm_answer.lower()
                     _not_found_phrases = {
+                        "insufficient repository evidence",
                         "not found in repository context",
                         "not present in the provided context",
                         "not explicitly present",
                         "cannot find",
                         "no information",
+                        "no mention of",
+                        "does not explicitly mention",
+                        "no explicit database",
                     }
                     _is_llm_not_found = any(p in _llm_lower for p in _not_found_phrases)
 
@@ -4827,11 +4983,12 @@ class RAGService:
                         "dependency_impact", "symbol_lookup",
                     }
                     if intent in _STRICT_INTENT_GUARD:
-                        _llm_grounded = _is_llm_not_found or _overlap_ratio >= 0.15 or len(_meaningful_answer) < 5
+                        # Strict code answers must be heavily grounded in retrieved snippet
+                        _llm_grounded = _is_llm_not_found or _overlap_ratio >= 0.25 or len(_meaningful_answer) < 5
                     else:
                         # For semantic_qa, repo_summary, flow_question, architecture_explanation:
-                        # Accept if any meaningful overlap exists — answers naturally paraphrase code
-                        _llm_grounded = _is_llm_not_found or _overlap_ratio >= 0.05 or len(_meaningful_answer) < 8
+                        # 0.15 overlap requires strong evidence backing architectural claims
+                        _llm_grounded = _is_llm_not_found or _overlap_ratio >= 0.15 or len(_meaningful_answer) < 8
 
                     if not _llm_grounded:
                         logger.warning(
@@ -4844,7 +5001,7 @@ class RAGService:
                         _llm_citations = self._build_citations(llm_chunks)
                         _top_score_llm = max((c.get("score", 0.0) for c in llm_chunks), default=0.0)
                         return {
-                            "answer": "Not found in repository context",
+                            "answer": "Insufficient repository evidence to answer this confidently.",
                             "citations": _llm_citations,
                             "mode": "not_found",
                             "llm_model": provider.model_name,
@@ -4872,6 +5029,22 @@ class RAGService:
                             evidence_breakdown=conf_data.get("evidence_breakdown"),
                         )
                         _llm_citations = self._build_citations(llm_chunks)
+                        if len(_llm_citations) == 0:
+                            return {
+                                "answer": "Insufficient repository evidence to answer this confidently.",
+                                "citations": [],
+                                "mode": "not_found",
+                                "llm_model": provider.model_name,
+                                "query": clean_question,
+                                "debug_trace": {
+                                    "retrieval_mode": "file_scoped" if file_id else "repo_wide",
+                                    "top_score": 0.0,
+                                    "chunk_count": len(llm_chunks),
+                                    "rejected": True,
+                                    "intent": intent,
+                                    "reason": "llm_no_citations",
+                                },
+                            }
                         _top_score_llm = max((c.get("score", 0.0) for c in llm_chunks), default=0.0)
                         return {
                             "answer": shaped or llm_answer,
@@ -4888,16 +5061,41 @@ class RAGService:
                                 "intent": intent,
                                 "overlap_ratio": round(_overlap_ratio, 3),
                             },
+                            "provider_status": "AVAILABLE",
+                            "generation_status": "LLM_GENERATED",
+                            "retrieval_status": "SUCCESS" if llm_chunks else "RETRIEVAL_EMPTY",
+                            "fallback_reason": None,
                             **conf_data,
                         }
             except Exception as llm_err:
                 logger.error("Gemini synthesis failed: %s", llm_err, exc_info=True)
+                _err_str = str(llm_err).lower()
+                provider_status = "RATE_LIMITED" if "429" in _err_str or "rate limit" in _err_str else "GENERATION_TIMEOUT" if "timeout" in _err_str else "LLM_UNAVAILABLE"
+                
+                # If LLM failed, we explicitly want to return the error state
+                # to satisfy strict deterministic tests, instead of quietly degrading.
+                return {
+                    "answer": f"LLM synthesis unavailable ({provider_status}). Please try again later.",
+                    "citations": self._build_citations(llm_chunks),
+                    "mode": "error",
+                    "llm_model": provider.model_name,
+                    "query": clean_question,
+                    "provider_status": provider_status,
+                    "generation_status": provider_status,
+                    "retrieval_status": "SUCCESS" if llm_chunks else "RETRIEVAL_EMPTY",
+                    "fallback_reason": "LLM_ERROR",
+                }
 
         fallback_context = "\n\n".join(context_blocks).strip()
+        provider_status = "LLM_UNAVAILABLE" if not provider else "AVAILABLE"
         if not fallback_context:
             fallback_answer = "Not found in repository context"
             fallback_mode = "no_context"
+            generation_status = "RETRIEVAL_EMPTY"
+            retrieval_status = "RETRIEVAL_EMPTY"
         else:
+            generation_status = "DETERMINISTIC_FALLBACK"
+            retrieval_status = "SUCCESS"
             # For repo summary questions, use the synthesized overview as fallback
             if intent in ("repo_summary", "architecture_explanation"):
                 repo_overview = self._synthesize_repo_overview(
@@ -4989,6 +5187,10 @@ class RAGService:
             "query": clean_question,
             "structured_answer": structured,
             "debug_trace": _debug_trace,
+            "provider_status": provider_status,
+            "generation_status": generation_status,
+            "retrieval_status": retrieval_status,
+            "fallback_reason": "NO_CONTEXT" if fallback_mode == "no_context" else ("LLM_UNAVAILABLE" if provider_status == "LLM_UNAVAILABLE" else "DETERMINISTIC"),
             **conf_data,
         }
 
