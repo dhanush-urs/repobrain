@@ -1,0 +1,487 @@
+{
+  "repositories": [
+    {
+      "name": "koa",
+      "indexing_time": 0.6912291049957275,
+      "files": 82,
+      "symbols": 124,
+      "edges": {
+        "CALLS": {
+          "total": 3651,
+          "resolved": 0
+        },
+        "IMPORTS": {
+          "total": 0,
+          "resolved": 0
+        },
+        "HANDLES": {
+          "total": 0,
+          "resolved": 0
+        }
+      }
+    },
+    {
+      "name": "starlette",
+      "indexing_time": 2.6740498542785645,
+      "files": 84,
+      "symbols": 2051,
+      "edges": {
+        "CALLS": {
+          "total": 6515,
+          "resolved": 0
+        },
+        "IMPORTS": {
+          "total": 0,
+          "resolved": 0
+        },
+        "HANDLES": {
+          "total": 0,
+          "resolved": 0
+        }
+      }
+    },
+    {
+      "name": "retrofit",
+      "indexing_time": 18.504865884780884,
+      "files": 340,
+      "symbols": 4330,
+      "edges": {
+        "CALLS": {
+          "total": 22319,
+          "resolved": 0
+        },
+        "IMPORTS": {
+          "total": 0,
+          "resolved": 0
+        },
+        "HANDLES": {
+          "total": 425,
+          "resolved": 0
+        }
+      }
+    },
+    {
+      "name": "kysely",
+      "indexing_time": 5.604820013046265,
+      "files": 523,
+      "symbols": 2470,
+      "edges": {
+        "CALLS": {
+          "total": 19897,
+          "resolved": 0
+        },
+        "IMPORTS": {
+          "total": 0,
+          "resolved": 0
+        },
+        "HANDLES": {
+          "total": 6,
+          "resolved": 0
+        }
+      }
+    },
+    {
+      "name": "sqlmodel",
+      "indexing_time": 2.244720935821533,
+      "files": 335,
+      "symbols": 1182,
+      "edges": {
+        "CALLS": {
+          "total": 5264,
+          "resolved": 0
+        },
+        "IMPORTS": {
+          "total": 0,
+          "resolved": 0
+        },
+        "HANDLES": {
+          "total": 57,
+          "resolved": 0
+        }
+      }
+    },
+    {
+      "name": "passport",
+      "indexing_time": 0.6974430084228516,
+      "files": 34,
+      "symbols": 139,
+      "edges": {
+        "CALLS": {
+          "total": 4127,
+          "resolved": 0
+        },
+        "IMPORTS": {
+          "total": 0,
+          "resolved": 0
+        },
+        "HANDLES": {
+          "total": 0,
+          "resolved": 0
+        }
+      }
+    },
+    {
+      "name": "nest",
+      "indexing_time": 14.932526111602783,
+      "files": 1973,
+      "symbols": 8323,
+      "edges": {
+        "CALLS": {
+          "total": 55483,
+          "resolved": 0
+        },
+        "IMPORTS": {
+          "total": 0,
+          "resolved": 0
+        },
+        "HANDLES": {
+          "total": 448,
+          "resolved": 0
+        }
+      }
+    },
+    {
+      "name": "javalin",
+      "indexing_time": 0.6469912528991699,
+      "files": 69,
+      "symbols": 361,
+      "edges": {
+        "CALLS": {
+          "total": 1540,
+          "resolved": 0
+        },
+        "IMPORTS": {
+          "total": 0,
+          "resolved": 0
+        },
+        "HANDLES": {
+          "total": 0,
+          "resolved": 0
+        }
+      }
+    }
+  ],
+  "queries": [
+    {
+      "repository": "koa",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "Based on the repository intelligence:\n\nArchitecture: Unknown\nPatterns: Unknown\nLayer Structure: {'utils': ['test-helpers']}\nKey Components: \nData Flow: Data flow not detected",
+      "status": "SUCCESS",
+      "latency": 13.782593011856079
+    },
+    {
+      "repository": "koa",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.0002930164337158203
+    },
+    {
+      "repository": "koa",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "Based on the repository intelligence:\n\nDatabase Type: Unknown\nTotal Tables: 0\nORM: None\nMigration System: None",
+      "status": "SUCCESS",
+      "latency": 0.7800908088684082
+    },
+    {
+      "repository": "koa",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.00017309188842773438
+    },
+    {
+      "repository": "koa",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.0001518726348876953
+    },
+    {
+      "repository": "starlette",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "Based on the repository intelligence:\n\nArchitecture: Unknown\nPatterns: Unknown\nLayer Structure: {}\nKey Components: \nData Flow: Data flow not detected",
+      "status": "SUCCESS",
+      "latency": 1.0053420066833496
+    },
+    {
+      "repository": "starlette",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.0006659030914306641
+    },
+    {
+      "repository": "starlette",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "Based on the repository intelligence:\n\nDatabase Type: Unknown\nTotal Tables: 0\nORM: None\nMigration System: None",
+      "status": "SUCCESS",
+      "latency": 0.1986989974975586
+    },
+    {
+      "repository": "starlette",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "Based on the repository intelligence:\n\nWorkflow: Authentication: test_url_from_scope_with_authority_in_path\nType: authentication\nSteps: test_url_from_scope_with_authority_in_path \u2192 URL\nEntry: test_url_from_scope_with_authority_in_path\n\nWorkflow: Authentication: test_authentication_required\nType: authentication\nSteps: test_authentication_required \u2192 test_client_factory \u2192 get \u2192 json \u2192 JSONResponse \u2192 body \u2192 stream \u2192 append\nEntry: test_authentication_required\n\nWorkflow: Authentication: test_websocket_authentication_required\nType: authentication\nSteps: test_websocket_authentication_required \u2192 test_client_factory \u2192 websocket_connect \u2192 receive_json \u2192 get \u2192 setdefault \u2192 receive \u2192 _raise_on_close\nEntry: test_websocket_authentication_required\n\nWorkflow: Authentication: test_authentication_redirect\nType: authentication\nSteps: test_authentication_redirect \u2192 test_client_factory \u2192 get \u2192 json \u2192 JSONResponse \u2192 body \u2192 stream \u2192 append\nEntry: test_authentication_redirect\n\nWorkflow: Authentication: on_auth_error\nType: authentication\nSteps: on_auth_error \u2192 JSONResponse\nEntry: on_auth_error\n\nWorkflow: Authentication: authenticate\nType: authentication\nSteps: authenticate \u2192 AuthCredentials \u2192 SimpleUser \u2192 AuthenticationError\nEntry: authenticate\n\nWorkflow: Notification: test_websocket_endpoint_decode_text_rejects_message_without_text\nType: notification\nSteps: test_websocket_endpoint_decode_text_rejects_message_without_text \u2192 Echo \u2192 WebSocket \u2192 decode \u2192 get \u2192 close\nEntry: test_websocket_endpoint_decode_text_rejects_message_without_text\n\nWorkflow: Notification: test_websocket_endpoint_decode_bytes_rejects_message_without_bytes\nType: notification\nSteps: test_websocket_endpoint_decode_bytes_rejects_message_without_bytes \u2192 Echo \u2192 WebSocket \u2192 decode \u2192 get \u2192 close\nEntry: test_websocket_endpoint_decode_bytes_rejects_message_without_bytes\n\nWorkflow: Notification: test_send_wrong_message_type\nType: notification\nSteps: test_send_wrong_message_type \u2192 test_client_factory \u2192 websocket_connect \u2192 get \u2192 setdefault \u2192 mark_modified\nEntry: test_send_wrong_message_type\n\nWorkflow: Notification: test_receive_wrong_message_type\nType: notification\nSteps: test_receive_wrong_message_type \u2192 test_client_factory \u2192 websocket_connect \u2192 send \u2192 get \u2192 setdefault\nEntry: test_receive_wrong_message_type",
+      "status": "SUCCESS",
+      "latency": 0.2835080623626709
+    },
+    {
+      "repository": "starlette",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.0007669925689697266
+    },
+    {
+      "repository": "retrofit",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "Based on the repository intelligence:\n\nArchitecture: Unknown\nPatterns: Unknown\nLayer Structure: {}\nKey Components: \nData Flow: Data flow not detected",
+      "status": "SUCCESS",
+      "latency": 13.982491970062256
+    },
+    {
+      "repository": "retrofit",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.0008020401000976562
+    },
+    {
+      "repository": "retrofit",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "Based on the repository intelligence:\n\nDatabase Type: Unknown\nTotal Tables: 0\nORM: None\nMigration System: None",
+      "status": "SUCCESS",
+      "latency": 5.139361143112183
+    },
+    {
+      "repository": "retrofit",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "Based on the repository intelligence:\n\nWorkflow: Payment: multipartPartsShouldBeInOrder\nType: payment\nSteps: multipartPartsShouldBeInOrder \u2192 body \u2192 writeTo \u2192 indexOf \u2192 equals\nEntry: multipartPartsShouldBeInOrder\n\nWorkflow: Notification: getMessage\nType: notification\nSteps: getMessage \u2192 code \u2192 message\nEntry: getMessage\n\nWorkflow: Worker: networkError\nType: background_worker\nSteps: networkError \u2192 getMessage\nEntry: networkError\n\nWorkflow: Worker: interruptTask\nType: background_worker\nSteps: interruptTask \u2192 cancel\nEntry: interruptTask\n\nWorkflow: Queue: bodyEnqueue\nType: queue\nSteps: bodyEnqueue \u2192 response \u2192 enqueue \u2192 body \u2192 get\nEntry: bodyEnqueue\n\nWorkflow: Queue: responseEnqueue\nType: queue\nSteps: responseEnqueue \u2192 success \u2192 response \u2192 isExecuted \u2192 enqueue \u2192 get\nEntry: responseEnqueue\n\nWorkflow: Queue: enqueueNullThrows\nType: queue\nSteps: enqueueNullThrows \u2192 response \u2192 enqueue\nEntry: enqueueNullThrows\n\nWorkflow: Queue: responseCancelEnqueue\nType: queue\nSteps: responseCancelEnqueue \u2192 response \u2192 success \u2192 isCanceled \u2192 cancel \u2192 enqueue\nEntry: responseCancelEnqueue\n\nWorkflow: Queue: failureEnqueue\nType: queue\nSteps: failureEnqueue \u2192 failure \u2192 isExecuted \u2192 enqueue \u2192 get \u2192 completable\nEntry: failureEnqueue\n\nWorkflow: Queue: deferredReturnEnqueue\nType: queue\nSteps: deferredReturnEnqueue \u2192 defer \u2192 clone \u2192 enqueue \u2192 body \u2192 get\nEntry: deferredReturnEnqueue",
+      "status": "SUCCESS",
+      "latency": 6.7477569580078125
+    },
+    {
+      "repository": "retrofit",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "Based on the repository intelligence:\n\nSymbol: service\nType: method\nFile: retrofit/src/main/java/retrofit2/Invocation.java\nLine: 101\nSignature: method service(...)",
+      "status": "SUCCESS",
+      "latency": 5.744259834289551
+    },
+    {
+      "repository": "kysely",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "Based on the repository intelligence:\n\nArchitecture: Unknown\nPatterns: Unknown\nLayer Structure: {}\nKey Components: \nData Flow: Data flow not detected",
+      "status": "SUCCESS",
+      "latency": 10.258411884307861
+    },
+    {
+      "repository": "kysely",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.0032460689544677734
+    },
+    {
+      "repository": "kysely",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "Based on the repository intelligence:\n\nDatabase Type: PostgreSQL\nTotal Tables: 0\nORM: None\nMigration System: Knex",
+      "status": "SUCCESS",
+      "latency": 10.254372119903564
+    },
+    {
+      "repository": "kysely",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "Based on the repository intelligence:\n\nWorkflow: Authentication: createPasswordSignInMethod\nType: authentication\nSteps: createPasswordSignInMethod \u2192 createAuthHeaders\nEntry: createPasswordSignInMethod\n\nWorkflow: Authentication: findPasswordSignInMethod\nType: authentication\nSteps: findPasswordSignInMethod \u2192 executeTakeFirst \u2192 where \u2192 selectAll \u2192 innerJoin \u2192 selectFrom\nEntry: findPasswordSignInMethod\n\nWorkflow: Authentication: insertPasswordSignInMethod\nType: authentication\nSteps: insertPasswordSignInMethod \u2192 execute \u2192 values \u2192 insertInto \u2192 with\nEntry: insertPasswordSignInMethod\n\nWorkflow: Authentication: addPasswordSignInMethod\nType: authentication\nSteps: addPasswordSignInMethod \u2192 lockUserById \u2192 insertPasswordSignInMethod \u2192 encryptPassword \u2192 setUserEmail \u2192 userRowToUser \u2192 lockUser \u2192 execute\nEntry: addPasswordSignInMethod\n\nWorkflow: Authentication: signInMethodController\nType: authentication\nSteps: signInMethodController \u2192 execute \u2192 transaction \u2192 addPasswordSignInMethod \u2192 singInUsingPassword \u2192 deleteRefreshToken \u2192 lockUserById \u2192 insertPasswordSignInMethod\nEntry: signInMethodController\n\nWorkflow: Authentication: authenticateUser\nType: authentication\nSteps: authenticateUser \u2192 verifyAuthToken \u2192 findRefreshToken \u2192 verifyToken \u2192 executeTakeFirst \u2192 where \u2192 innerJoin \u2192 selectAll\nEntry: authenticateUser\n\nWorkflow: Authentication: insertRefreshToken\nType: authentication\nSteps: insertRefreshToken \u2192 execute \u2192 returningAll \u2192 values \u2192 insertInto\nEntry: insertRefreshToken\n\nWorkflow: Authentication: findRefreshToken\nType: authentication\nSteps: findRefreshToken \u2192 executeTakeFirst \u2192 where \u2192 innerJoin \u2192 selectAll \u2192 selectFrom\nEntry: findRefreshToken\n\nWorkflow: Authentication: updateRefreshToken\nType: authentication\nSteps: updateRefreshToken \u2192 execute \u2192 where \u2192 set \u2192 updateTable\nEntry: updateRefreshToken\n\nWorkflow: Authentication: createRefreshToken\nType: authentication\nSteps: createRefreshToken \u2192 insertRefreshToken \u2192 signRefreshToken \u2192 execute \u2192 returningAll \u2192 values \u2192 insertInto\nEntry: createRefreshToken",
+      "status": "SUCCESS",
+      "latency": 2.6847939491271973
+    },
+    {
+      "repository": "kysely",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "Based on the repository intelligence:\n\nSymbol: where\nType: method\nFile: src/schema/create-index-builder.ts\nLine: 306\nSignature: method where(...)",
+      "status": "SUCCESS",
+      "latency": 1.1772801876068115
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "Based on the repository intelligence:\n\nArchitecture: Unknown\nPatterns: Unknown\nLayer Structure: {'data': ['sqlmodel']}\nKey Components: \nData Flow: Data flow not detected",
+      "status": "SUCCESS",
+      "latency": 5.821305751800537
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.0003001689910888672
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "Based on the repository intelligence:\n\nDatabase Type: Unknown\nTotal Tables: 0\nORM: None\nMigration System: Alembic",
+      "status": "SUCCESS",
+      "latency": 0.49365878105163574
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "Based on the repository intelligence:\n\nWorkflow: Event: Event\nType: event\nSteps: Event \u2192 Field \u2192 FieldInfo \u2192 FieldInfoMetadata\nEntry: Event\n\nWorkflow: Event: EventBase\nType: event\nSteps: EventBase \u2192 Field \u2192 FieldInfo \u2192 FieldInfoMetadata\nEntry: EventBase",
+      "status": "SUCCESS",
+      "latency": 0.8023180961608887
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "Based on the repository intelligence:\n\nSymbol: where\nType: function\nFile: sqlmodel/sql/_expression_select_cls.py\nLine: 19\nSignature: def where(self)",
+      "status": "SUCCESS",
+      "latency": 0.9491598606109619
+    },
+    {
+      "repository": "passport",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "Based on the repository intelligence:\n\nArchitecture: Unknown\nPatterns: Unknown\nLayer Structure: {}\nKey Components: \nData Flow: Data flow not detected",
+      "status": "SUCCESS",
+      "latency": 0.409898042678833
+    },
+    {
+      "repository": "passport",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.00016117095947265625
+    },
+    {
+      "repository": "passport",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "Based on the repository intelligence:\n\nDatabase Type: Unknown\nTotal Tables: 0\nORM: None\nMigration System: Knex",
+      "status": "SUCCESS",
+      "latency": 0.3379840850830078
+    },
+    {
+      "repository": "passport",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.00018978118896484375
+    },
+    {
+      "repository": "passport",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.00010991096496582031
+    },
+    {
+      "repository": "nest",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "Based on the repository intelligence:\n\nArchitecture: Unknown\nPatterns: Unknown\nLayer Structure: {}\nKey Components: \nData Flow: Data flow not detected",
+      "status": "SUCCESS",
+      "latency": 2.1600282192230225
+    },
+    {
+      "repository": "nest",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.0016498565673828125
+    },
+    {
+      "repository": "nest",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "Based on the repository intelligence:\n\nDatabase Type: MySQL\nTotal Tables: 0\nORM: TypeORM\nMigration System: None",
+      "status": "SUCCESS",
+      "latency": 1.01826810836792
+    },
+    {
+      "repository": "nest",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "Based on the repository intelligence:\n\nWorkflow: Authentication: AuthModule\nType: authentication\nSteps: AuthModule \u2192 Module \u2192 validateModuleKeys\nEntry: AuthModule\n\nWorkflow: Authentication: AuthGuard\nType: authentication\nSteps: AuthGuard \u2192 create \u2192 getAllAndOverride \u2192 getHandler \u2192 getClass \u2192 switchToHttp \u2192 extractTokenFromHeader \u2192 Body\nEntry: AuthGuard\n\nWorkflow: Authentication: AuthMiddleware\nType: authentication\nSteps: AuthMiddleware \u2192 Injectable \u2192 next \u2192 end\nEntry: AuthMiddleware\n\nWorkflow: Authentication: ServiceInjectingItselfViaCustomToken\nType: authentication\nSteps: ServiceInjectingItselfViaCustomToken \u2192 Injectable\nEntry: ServiceInjectingItselfViaCustomToken\n\nWorkflow: Authentication: AuthModule2\nType: authentication\nSteps: AuthModule2 \u2192 Module \u2192 validateModuleKeys\nEntry: AuthModule2\n\nWorkflow: Authentication: AuthModule3\nType: authentication\nSteps: AuthModule3 \u2192 Module \u2192 validateModuleKeys\nEntry: AuthModule3\n\nWorkflow: Authentication: UnauthorizedException\nType: authentication\nSteps: UnauthorizedException \u2192 extractDescriptionAndOptionsFrom \u2192 createBody\nEntry: UnauthorizedException\n\nWorkflow: Authentication: mapInjectToTokens\nType: authentication\nSteps: mapInjectToTokens \u2192 isOptionalFactoryDependency \u2192 isNil \u2192 isUndefined\nEntry: mapInjectToTokens\n\nWorkflow: Authentication: generateOptionsInjectionToken\nType: authentication\nSteps: generateOptionsInjectionToken \u2192 randomStringGenerator\nEntry: generateOptionsInjectionToken\n\nWorkflow: Authentication: AuthController\nType: authentication\nSteps: AuthController \u2192 Public \u2192 HttpCode \u2192 Post \u2192 signIn \u2192 SetMetadata \u2192 Body \u2192 isParameterDecoratorOptions\nEntry: AuthController",
+      "status": "SUCCESS",
+      "latency": 3.8165791034698486
+    },
+    {
+      "repository": "nest",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "Based on the repository intelligence:\n\nSymbol: where\nType: method\nFile: integration/file-upload/e2e/fastify.spec.ts\nLine: 38\nSignature: method where(...)\n\nCalls: UploadedFile",
+      "status": "SUCCESS",
+      "latency": 0.11561393737792969
+    },
+    {
+      "repository": "javalin",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "Based on the repository intelligence:\n\nArchitecture: Unknown\nPatterns: Unknown\nLayer Structure: {'utils': ['javalin-utils']}\nKey Components: \nData Flow: Data flow not detected",
+      "status": "SUCCESS",
+      "latency": 0.11655402183532715
+    },
+    {
+      "repository": "javalin",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.00013303756713867188
+    },
+    {
+      "repository": "javalin",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "Based on the repository intelligence:\n\nDatabase Type: Unknown\nTotal Tables: 0\nORM: None\nMigration System: None",
+      "status": "SUCCESS",
+      "latency": 0.2129349708557129
+    },
+    {
+      "repository": "javalin",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "Based on the repository intelligence:\n\nWorkflow: Worker: validateConsumerConfiguration\nType: background_worker\nSteps: validateConsumerConfiguration \u2192 create \u2192 add \u2192 get\nEntry: validateConsumerConfiguration\n\nWorkflow: Event: tryWithResourcesCallsLifecycleEvents\nType: event\nSteps: tryWithResourcesCallsLifecycleEvents \u2192 runLogLess \u2192 create \u2192 start \u2192 toString \u2192 error\nEntry: tryWithResourcesCallsLifecycleEvents",
+      "status": "SUCCESS",
+      "latency": 0.1216278076171875
+    },
+    {
+      "repository": "javalin",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "status": "SUCCESS",
+      "latency": 0.0003390312194824219
+    }
+  ],
+  "metrics": {}
+}

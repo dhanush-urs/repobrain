@@ -1,0 +1,72 @@
+[
+  {
+    "name": "koa",
+    "url": "https://github.com/koajs/koa",
+    "language": "JavaScript",
+    "framework": "Koa",
+    "used_for_development": false
+  },
+  {
+    "name": "starlette",
+    "url": "https://github.com/encode/starlette",
+    "language": "Python",
+    "framework": "Starlette",
+    "used_for_development": false
+  },
+  {
+    "name": "gin",
+    "url": "https://github.com/gin-gonic/gin",
+    "language": "Go",
+    "framework": "Gin",
+    "used_for_development": false
+  },
+  {
+    "name": "retrofit",
+    "url": "https://github.com/square/retrofit",
+    "language": "Java",
+    "framework": "Retrofit",
+    "used_for_development": false
+  },
+  {
+    "name": "kysely",
+    "url": "https://github.com/kysely-org/kysely",
+    "language": "TypeScript",
+    "framework": "Kysely",
+    "used_for_development": false
+  },
+  {
+    "name": "sqlmodel",
+    "url": "https://github.com/tiangolo/sqlmodel",
+    "language": "Python",
+    "framework": "SQLModel",
+    "used_for_development": false
+  },
+  {
+    "name": "passport",
+    "url": "https://github.com/jaredhanson/passport",
+    "language": "JavaScript",
+    "framework": "Passport",
+    "used_for_development": false
+  },
+  {
+    "name": "nest",
+    "url": "https://github.com/nestjs/nest",
+    "language": "TypeScript",
+    "framework": "NestJS",
+    "used_for_development": false
+  },
+  {
+    "name": "javalin",
+    "url": "https://github.com/javalin/javalin",
+    "language": "Java",
+    "framework": "Javalin",
+    "used_for_development": false
+  },
+  {
+    "name": "mux",
+    "url": "https://github.com/gorilla/mux",
+    "language": "Go",
+    "framework": "Mux",
+    "used_for_development": false
+  }
+]

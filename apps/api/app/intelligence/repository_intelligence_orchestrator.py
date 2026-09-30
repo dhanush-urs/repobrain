@@ -229,67 +229,82 @@ class RepositoryIntelligenceOrchestrator:
         repository_id: str,
         repository_path: Path
     ) -> Tuple[Optional[SymbolGraph], List[str]]:
-        """Build symbol graph from repository files."""
+        """Build symbol graph from existing AST nodes in DB."""
         errors = []
-        
         try:
-            # Detect primary language
-            language = self._detect_primary_language(repository_path)
-            logger.info(f"Detected primary language: {language}")
+            from app.db.models.file import File
+            from app.db.models.symbol import Symbol
+            from app.db.models.symbol_edge import SymbolEdge
+            from app.graph.symbol_graph import SymbolNode, Edge, SymbolType, Visibility, EdgeType
             
-            # Get parser for language
-            parser = get_parser_for_language(repository_id, language)
-            
-            # Parse all files
-            symbols = parser.parse_directory(repository_path)
-            
-            # Build graph
             symbol_graph = SymbolGraph(repository_id)
             
-            for symbol in symbols:
-                node_id = f"{repository_id}:{symbol.type.value}:{symbol.qualified_name}"
-                from app.graph.symbol_graph import SymbolNode, SymbolType, Visibility
+            # 1. Fetch all symbols from DB
+            db_symbols = self.db_session.query(Symbol, File.path, File.language).join(
+                File, Symbol.file_id == File.id
+            ).filter(Symbol.repository_id == repository_id).all()
+            
+            # Map symbol.id to node_id
+            sym_id_to_node_id = {}
+            for sym, fpath, lang in db_symbols:
+                stype = sym.symbol_type.upper() if sym.symbol_type else "VARIABLE"
+                try:
+                    mapped_type = SymbolType[stype]
+                except KeyError:
+                    mapped_type = SymbolType.VARIABLE
+                    
+                node_id = f"{repository_id}:{mapped_type.value}:{sym.qualified_name or sym.name}"
+                sym_id_to_node_id[sym.id] = node_id
                 
                 node = SymbolNode(
                     id=node_id,
                     repository_id=repository_id,
-                    name=symbol.name,
-                    qualified_name=symbol.qualified_name,
-                    type=symbol.type,
-                    language=language,
-                    file_path=str(symbol.file_path),
-                    line_start=symbol.line_start,
-                    line_end=symbol.line_end,
-                    signature=symbol.signature,
-                    documentation=symbol.documentation,
-                    visibility=symbol.visibility,
-                    annotations=symbol.annotations,
-                    metadata=symbol.metadata,
+                    name=sym.name,
+                    qualified_name=sym.qualified_name,
+                    type=mapped_type,
+                    language=lang,
+                    file_path=str(fpath),
+                    line_start=sym.start_line,
+                    line_end=sym.end_line,
+                    signature=sym.signature,
                 )
                 symbol_graph.add_node(node)
-            
-            # Add relationships from parser
-            for source_id, target_id, edge_type in parser.relationships:
-                from app.graph.symbol_graph import Edge, EdgeType
                 
+            # 2. Fetch all resolved dependency edges from DB
+            db_edges = self.db_session.query(SymbolEdge).filter(
+                SymbolEdge.repository_id == repository_id,
+            ).all()
+            
+            for dep in db_edges:
+                if dep.source_symbol_id not in sym_id_to_node_id or dep.target_symbol_id not in sym_id_to_node_id:
+                    continue
+                    
+                source_id = sym_id_to_node_id[dep.source_symbol_id]
+                target_id = sym_id_to_node_id[dep.target_symbol_id]
+                
+                edge_type_str = dep.edge_type.upper()
+                try:
+                    etype = EdgeType[edge_type_str]
+                except KeyError:
+                    etype = EdgeType.USES
+                    
                 edge = Edge(
                     repository_id=repository_id,
-                    source_id=f"{repository_id}:{source_id}" if ":" not in source_id else source_id,
-                    target_id=f"{repository_id}:{target_id}" if ":" not in target_id else target_id,
-                    edge_type=edge_type,
+                    source_id=source_id,
+                    target_id=target_id,
+                    edge_type=etype,
                 )
                 symbol_graph.add_edge(edge)
-            
-            logger.info(f"Built symbol graph with {len(symbol_graph.nodes)} nodes and {len(symbol_graph.edges)} edges")
-            
+                
+            logger.info(f"Built symbol graph from DB with {len(symbol_graph.nodes)} nodes and {len(symbol_graph.edges)} edges")
             return symbol_graph, []
             
         except Exception as e:
-            error_msg = f"Failed to build symbol graph: {e}"
+            import traceback
+            error_msg = f"Failed to build symbol graph: {e}\n{traceback.format_exc()}"
             logger.error(error_msg)
             errors.append(error_msg)
             return None, errors
-    
     def _detect_primary_language(self, repository_path: Path) -> str:
         """Detect primary language from repository."""
         # Check for manifest files
