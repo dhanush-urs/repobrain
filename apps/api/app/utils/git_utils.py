@@ -254,33 +254,53 @@ def clone_repository(
             # creates .git but leaves the working tree empty — a silent failure that
             # causes 0 files to be scanned downstream. --depth=1 --single-branch gives
             # reliable shallow clones without the partial-clone CDN timeout risk.
-            if branch:
+            
+            max_attempts = 3
+            last_err = None
+            for attempt in range(1, max_attempts + 1):
                 try:
-                    repo = Repo.clone_from(
-                        clone_url, target_path, branch=branch,
-                        env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
-                    )
-                except GitCommandError as e:
-                    branch_err = str(e).lower()
-                    if "not found" in branch_err or "did not match" in branch_err or "invalid" in branch_err:
-                        # Branch doesn't exist — fall back to default branch.
+                    if branch:
+                        try:
+                            repo = Repo.clone_from(
+                                clone_url, target_path, branch=branch,
+                                env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
+                            )
+                        except GitCommandError as e:
+                            branch_err = str(e).lower()
+                            if "not found" in branch_err or "did not match" in branch_err or "invalid" in branch_err:
+                                # Branch doesn't exist — fall back to default branch.
+                                try:
+                                    repo = Repo.clone_from(
+                                        clone_url, target_path,
+                                        env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
+                                    )
+                                except GitCommandError as e2:
+                                    raise ValueError(_classify_clone_error(e2, repo_url)) from e2
+                            else:
+                                raise ValueError(_classify_clone_error(e, repo_url)) from e
+                    else:
                         try:
                             repo = Repo.clone_from(
                                 clone_url, target_path,
                                 env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
                             )
-                        except GitCommandError as e2:
-                            raise ValueError(_classify_clone_error(e2, repo_url)) from e2
+                        except GitCommandError as e:
+                            raise ValueError(_classify_clone_error(e, repo_url)) from e
+                    # Success
+                    break
+                except ValueError as e:
+                    last_err = e
+                    if attempt < max_attempts and "shallow.lock" in str(e).lower():
+                        _git_logger.warning("[git] Caught shallow.lock filesystem race (attempt %d/%d). Retrying...", attempt, max_attempts)
+                        shutil.rmtree(target_path, ignore_errors=True)
+                        target_path.mkdir(parents=True, exist_ok=True)
+                        import time
+                        time.sleep(2)
                     else:
-                        raise ValueError(_classify_clone_error(e, repo_url)) from e
-            else:
-                try:
-                    repo = Repo.clone_from(
-                        clone_url, target_path,
-                        env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
-                    )
-                except GitCommandError as e:
-                    raise ValueError(_classify_clone_error(e, repo_url)) from e
+                        raise
+            
+            if repo is None and last_err:
+                raise last_err
 
             # Verify the working tree was actually populated (guards against
             # silent checkout failures from CDN timeouts or partial clones).

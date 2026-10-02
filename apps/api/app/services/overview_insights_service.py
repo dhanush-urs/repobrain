@@ -197,7 +197,7 @@ class OverviewInsightsService:
             import json as _json
             try:
                 _cached = _json.loads(repo.summary)
-                if isinstance(_cached, dict) and _cached.get("_classification_version") == 2:
+                if isinstance(_cached, dict) and _cached.get("_classification_version") == 3:
                     classification = _cached
             except Exception:
                 pass
@@ -206,7 +206,7 @@ class OverviewInsightsService:
             from app.services.repo_classifier import RepoClassifier
             try:
                 classification = RepoClassifier(self.db).classify(repository_id)
-                classification["_classification_version"] = 2
+                classification["_classification_version"] = 3
                 import json as _json
                 repo.summary = _json.dumps(classification)
                 self.db.commit()

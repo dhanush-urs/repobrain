@@ -7,7 +7,7 @@ class PRImpactRequest(BaseModel):
     diff: str | None = Field(default=None, description="Raw unified diff / patch text")
     changed_files: list[str] = Field(default_factory=list, description="Explicit list of changed file paths")
     notes: str | None = Field(default=None, description="Optional PR description or context")
-    max_depth: int = Field(default=3, ge=1, le=8)
+    max_depth: int = Field(default=3, ge=1, le=25)
 
 
 class ImpactedFileItem(BaseModel):

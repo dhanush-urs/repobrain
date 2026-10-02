@@ -1,0 +1,588 @@
+{
+  "mode": "postfix",
+  "repositories": [
+    {
+      "name": "koa",
+      "indexing_time": 0.7044999599456787,
+      "db_files": 82,
+      "db_symbols": 124,
+      "graph_nodes": 87,
+      "graph_edges": 15
+    },
+    {
+      "name": "starlette",
+      "indexing_time": 2.868320941925049,
+      "db_files": 84,
+      "db_symbols": 2051,
+      "graph_nodes": 1628,
+      "graph_edges": 4180
+    },
+    {
+      "name": "gin",
+      "indexing_time": 0.02972102165222168,
+      "db_files": 0,
+      "db_symbols": 0,
+      "graph_nodes": 0,
+      "graph_edges": 0
+    },
+    {
+      "name": "retrofit",
+      "indexing_time": 19.051892042160034,
+      "db_files": 340,
+      "db_symbols": 4330,
+      "graph_nodes": 2192,
+      "graph_edges": 7514
+    },
+    {
+      "name": "kysely",
+      "indexing_time": 5.703680038452148,
+      "db_files": 523,
+      "db_symbols": 2470,
+      "graph_nodes": 1988,
+      "graph_edges": 3306
+    },
+    {
+      "name": "sqlmodel",
+      "indexing_time": 2.1696062088012695,
+      "db_files": 335,
+      "db_symbols": 1182,
+      "graph_nodes": 370,
+      "graph_edges": 1605
+    },
+    {
+      "name": "passport",
+      "indexing_time": 0.7545788288116455,
+      "db_files": 34,
+      "db_symbols": 139,
+      "graph_nodes": 17,
+      "graph_edges": 2
+    },
+    {
+      "name": "nest",
+      "indexing_time": 15.161495923995972,
+      "db_files": 1973,
+      "db_symbols": 8323,
+      "graph_nodes": 4684,
+      "graph_edges": 9304
+    },
+    {
+      "name": "javalin",
+      "indexing_time": 0.5949339866638184,
+      "db_files": 69,
+      "db_symbols": 361,
+      "graph_nodes": 305,
+      "graph_edges": 411
+    },
+    {
+      "name": "mux",
+      "indexing_time": 0.022572040557861328,
+      "db_files": 0,
+      "db_symbols": 0,
+      "graph_nodes": 0,
+      "graph_edges": 0
+    }
+  ],
+  "queries": [
+    {
+      "repository": "koa",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 5.122384071350098
+    },
+    {
+      "repository": "koa",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0004458427429199219
+    },
+    {
+      "repository": "koa",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "None. (ORM)",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.584190845489502
+    },
+    {
+      "repository": "koa",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0004296302795410156
+    },
+    {
+      "repository": "koa",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0005331039428710938
+    },
+    {
+      "repository": "starlette",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.780919075012207
+    },
+    {
+      "repository": "starlette",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.00128173828125
+    },
+    {
+      "repository": "starlette",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "None. (ORM)",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.589489221572876
+    },
+    {
+      "repository": "starlette",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "The main execution flow is not explicitly defined. However, the repository contains several workflows, each with a defined sequence of steps. These workflows include authentication processes (e.g., `test_url_from_scope_with_authority_in_path`, `test_authentication_required`, `test_websocket_authentication_required`) and notification processes (e.g., `test_websocket_endpoint_decode_text_rejects_message_without_text`). The `test_client_factory` is a common element across many of these workflows.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 5.780014753341675
+    },
+    {
+      "repository": "starlette",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0016083717346191406
+    },
+    {
+      "repository": "gin",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.7923531532287598
+    },
+    {
+      "repository": "gin",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.00292205810546875
+    },
+    {
+      "repository": "gin",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "None. (ORM)",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.5872440338134766
+    },
+    {
+      "repository": "gin",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.00014090538024902344
+    },
+    {
+      "repository": "gin",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 9.512901306152344e-05
+    },
+    {
+      "repository": "retrofit",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.7939269542694092
+    },
+    {
+      "repository": "retrofit",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0016598701477050781
+    },
+    {
+      "repository": "retrofit",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "None. (ORM)",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.5839788913726807
+    },
+    {
+      "repository": "retrofit",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "The provided repository describes several workflows and queues with defined steps. It does not detail a single \"main execution flow.\" Instead, it outlines various processes within the system, including:\n\n*   **Payment:** `multipartPartsShouldBeInOrder \u2192 body \u2192 writeTo \u2192 indexOf \u2192 equals`\n*   **Notification:** `getMessage \u2192 code \u2192 message`\n*   **Worker:** `networkError \u2192 getMessage` and `interruptTask \u2192 cancel`\n*   **Queues:** Several queues (`bodyEnqueue`, `responseEnqueue`, `enqueueNullThrows`, `responseCancelEnqueue`, `failureEnqueue`, `deferredReturnEnqueue`) each have a sequence of steps.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 5.687701940536499
+    },
+    {
+      "repository": "retrofit",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "The payment service is located in the `retrofit` package, specifically in the `retrofit2/Invocation.java` file (Line 101) under the `service(...)` signature.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 1.7279958724975586
+    },
+    {
+      "repository": "kysely",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.7874610424041748
+    },
+    {
+      "repository": "kysely",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.00454401969909668
+    },
+    {
+      "repository": "kysely",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "None. (ORM) Knex is the migration system.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.8015191555023193
+    },
+    {
+      "repository": "kysely",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "The main execution flow involves several authentication workflows. For example, `signInMethodController` executes `addPasswordSignInMethod`, `singInUsingPassword`, and other steps. `authenticateUser` involves `verifyAuthToken`, `findRefreshToken`, and `verifyToken`. These workflows utilize functions like `insertRefreshToken`, `findRefreshToken`, and `updateRefreshToken`. \"createPasswordSignInMethod\" is an entry point for authentication. Sourced from the provided workflows.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 4.40599799156189
+    },
+    {
+      "repository": "kysely",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "The payment service is located in `src/schema/create-index-builder.ts` at line 306.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 1.3087818622589111
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.773231029510498
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0006210803985595703
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "None. (ORM: None)",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.6405420303344727
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "The main execution flow is: Event \u2192 Field \u2192 FieldInfo \u2192 FieldInfoMetadata. [Workflow: Event, Workflow: EventBase]",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 1.3807260990142822
+    },
+    {
+      "repository": "sqlmodel",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.7507462501525879
+    },
+    {
+      "repository": "passport",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.7525968551635742
+    },
+    {
+      "repository": "passport",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.00015401840209960938
+    },
+    {
+      "repository": "passport",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "None. (ORM: None)",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.6404416561126709
+    },
+    {
+      "repository": "passport",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0002181529998779297
+    },
+    {
+      "repository": "passport",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.00013184547424316406
+    },
+    {
+      "repository": "nest",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.7722001075744629
+    },
+    {
+      "repository": "nest",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0015177726745605469
+    },
+    {
+      "repository": "nest",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "TypeORM is the ORM used. [Migration System: None]",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.884105920791626
+    },
+    {
+      "repository": "nest",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "The provided repository describes several authentication workflows. Here\u2019s a breakdown of the main execution flow based on the information:\n\n1.  **Entry Points:** Workflows begin with an \u201cEntry\u201d (e.g., AuthModule, AuthGuard, AuthMiddleware).\n2.  **Sequential Steps:** Each workflow consists of a sequence of steps (e.g., AuthModule \u2192 validateModuleKeys).\n3.  **Workflow Types:** The workflows are categorized by \u201cType\u201d (e.g., authentication).\n\nIt does not provide a single, overarching execution flow for all workflows.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 5.264120101928711
+    },
+    {
+      "repository": "nest",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "The payment service is called UploadedFile [1].",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.918511152267456
+    },
+    {
+      "repository": "javalin",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.772834062576294
+    },
+    {
+      "repository": "javalin",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0005519390106201172
+    },
+    {
+      "repository": "javalin",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "None. (ORM)",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.5786759853363037
+    },
+    {
+      "repository": "javalin",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "The main execution flow involves the following steps:\n\n1.  `validateConsumerConfiguration`\n2.  `create`\n3.  `add`\n4.  `get`\n\nAdditionally, the `Event: tryWithResourcesCallsLifecycleEvents` workflow has the following steps:\n\n1.  `tryWithResourcesCallsLifecycleEvents`\n2.  `runLogLess`\n3.  `create`\n4.  `start`\n5.  `toString`\n6.  `error`",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 4.128619194030762
+    },
+    {
+      "repository": "javalin",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0005278587341308594
+    },
+    {
+      "repository": "mux",
+      "category": "Architecture",
+      "question": "Explain the architecture of this repository.",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.7631492614746094
+    },
+    {
+      "repository": "mux",
+      "category": "API/routes",
+      "question": "Where are the API routes defined?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.0002841949462890625
+    },
+    {
+      "repository": "mux",
+      "category": "Database/ORM",
+      "question": "What databases or ORMs are used?",
+      "answer": "None. (ORM)",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.6058778762817383
+    },
+    {
+      "repository": "mux",
+      "category": "Workflow/execution",
+      "question": "How does the main execution flow work?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.00027370452880859375
+    },
+    {
+      "repository": "mux",
+      "category": "Adversarial",
+      "question": "Where is the payment service?",
+      "answer": "UNKNOWN - Insufficient evidence to answer this question.",
+      "evidence_count": 0,
+      "retrieval_method": "UNKNOWN",
+      "status": "SUCCESS",
+      "latency": 0.00022912025451660156
+    }
+  ],
+  "metrics": {}
+}

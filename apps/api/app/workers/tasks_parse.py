@@ -103,6 +103,14 @@ def parse_repository_semantics(repository_id: str, job_id: str, **kwargs) -> dic
         try:
             db.execute(delete(Symbol).where(Symbol.repository_id == repository_id))
             db.execute(delete(DependencyEdge).where(DependencyEdge.repository_id == repository_id))
+            # Reset parse_status for all source files to allow re-parsing
+            from sqlalchemy import update as _update
+            db.execute(
+                _update(File)
+                .where(File.repository_id == repository_id)
+                .where(File.file_kind.in_(["source", "test", "config", "build", "script", "doc", "markup", "style", "data"]))
+                .values(parse_status="content_extracted")
+            )
             db.commit()
         except Exception as clear_err:
             logger.warning("[PARSER] failed to clear old semantic data: %s", clear_err)
@@ -112,14 +120,23 @@ def parse_repository_semantics(repository_id: str, job_id: str, **kwargs) -> dic
                 pass
 
         # ── [DISCOVERY] + [PARSER] — batched streaming ─────────────────────
-        total_files = 0
+        # Count ALL files in the repo (not just those needing parsing)
+        import os as _os
+        raw_count = sum(len(files) for _, _, files in _os.walk(str(local_path)))
+        total_files = raw_count
         parsed_files = 0
         symbols_extracted = 0
         indexing_tier = "deep"
 
+        logger.info(
+            "[DISCOVERY] repo=%s total_files=%d elapsed_ms=%.0f",
+            repository_id, total_files, _elapsed_ms()
+        )
+
         for file_batch in ingestion_service.iter_ingest_file_inventory(repository, local_path):
             batch_size = len(file_batch)
-            total_files += batch_size
+            # Note: total_files already contains the total count of all files in the repo
+            # batch_size is the number of files that NEED parsing (changed/new)
 
             # Adaptive tier downgrade based on file count
             if total_files > 15000 and indexing_tier == "deep":

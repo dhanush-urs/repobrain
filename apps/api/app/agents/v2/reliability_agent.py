@@ -109,212 +109,123 @@ class ReliabilityAgent:
                 "evidence": f"{len(test_files)} test file(s) found",
                 "example": test_files[0].path if test_files else None,
             })
-        else:
-            checks.append({
-                "name": "Test files present",
-                "status": "FAIL",
-                "evidence": "No test files detected (no test_*.py, *.test.ts, *.spec.js, etc.)",
-            })
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding="No test files found in the repository",
-                severity="high",
-                evidence=[Evidence(
-                    file="repository-root",
-                    start_line=0, end_line=0,
-                    reason="No files matching test naming patterns (test_*, *.test.*, *.spec.*) were found",
-                )],
-                impact="No automated validation — regressions cannot be detected",
-                recommendation="Add unit tests for at least the core business logic and route handlers",
-                tags=["reliability", "testing", "no-tests"],
-            ))
 
-        if test_ratio < 0.1 and test_files:
-            checks.append({
-                "name": "Test coverage ratio",
-                "status": "WARN",
-                "evidence": f"Test file ratio: {test_ratio:.1%} ({len(test_files)} test vs {len(non_test_code)} source files)",
-            })
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"Low test-to-source ratio: {test_ratio:.0%} ({len(test_files)} test files for {len(non_test_code)} source files)",
-                severity="medium",
-                evidence=[Evidence(
-                    file=test_files[0].path if test_files else "unknown",
-                    start_line=1, end_line=1,
-                    reason=f"Only {len(test_files)} test files cover {len(non_test_code)} source files",
-                )],
-                impact="Large portions of code may be untested",
-                recommendation="Aim for at least one test file per service/route file",
-                tags=["reliability", "testing", "low-coverage"],
-            ))
-
-        # ── Check 2: Dependency manifests ────────────────────────────────────
-        dep_files_found: list[str] = []
-        for dep_file, _ in _DEPENDENCY_FILES:
-            match = next((f for f in files if f.path.endswith(dep_file)), None)
-            if match:
-                dep_files_found.append(match.path)
-
+        # ── Check 2: Dependency files ────────────────────────────────────────────
+        dep_files_found = []
+        for dep_file, pm_name in _DEPENDENCY_FILES:
+            if any(f.path.endswith(dep_file) for f in files):
+                dep_files_found.append({"file": dep_file, "manager": pm_name})
         if dep_files_found:
             checks.append({
-                "name": "Dependency manifest",
+                "name": "Dependency manifests present",
                 "status": "PASS",
-                "evidence": f"Found: {', '.join(dep_files_found[:3])}",
+                "evidence": f"{len(dep_files_found)} manifest(s) found: {', '.join(d['file'] for d in dep_files_found)}",
             })
-        else:
-            checks.append({
-                "name": "Dependency manifest",
-                "status": "FAIL",
-                "evidence": "No dependency manifest found (requirements.txt, package.json, go.mod, etc.)",
-            })
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding="No dependency manifest found",
-                severity="medium",
-                evidence=[Evidence(file="repository-root", start_line=0, end_line=0,
-                                   reason="No requirements.txt, package.json, go.mod, Cargo.toml, etc.")],
-                impact="Dependencies cannot be installed or audited automatically",
-                recommendation="Add a dependency manifest appropriate for the project language",
-                tags=["reliability", "dependencies"],
-            ))
 
-        # ── Check 3: CI/CD config ─────────────────────────────────────────────
+        # ── Check 3: CI/CD config ────────────────────────────────────────────────
         ci_file = None
         for ci_pattern in _CI_PATTERNS:
-            match = next((f for f in files if ci_pattern in f.path), None)
-            if match:
-                ci_file = match.path
+            if any(ci_pattern in f.path for f in files):
+                ci_file = ci_pattern
                 break
-
         if ci_file:
             checks.append({
-                "name": "CI/CD configuration",
+                "name": "CI/CD configuration present",
                 "status": "PASS",
                 "evidence": f"Found: {ci_file}",
             })
         else:
             checks.append({
-                "name": "CI/CD configuration",
+                "name": "CI/CD configuration missing",
                 "status": "WARN",
-                "evidence": "No CI/CD config found (.github/workflows, .gitlab-ci.yml, Jenkinsfile, etc.)",
-            })
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding="No CI/CD pipeline configuration found",
-                severity="medium",
-                evidence=[Evidence(file="repository-root", start_line=0, end_line=0,
-                                   reason="No .github/workflows/, .gitlab-ci.yml, Jenkinsfile, etc.")],
-                impact="No automated testing or deployment pipeline",
-                recommendation="Add GitHub Actions, GitLab CI, or similar CI/CD configuration",
-                tags=["reliability", "ci-cd"],
-            ))
-
-        # ── Check 4: Docker configuration ─────────────────────────────────────
-        docker_files = [f for f in files if any(f.path.endswith(d) for d in _DOCKER_PATTERNS)]
-        if docker_files:
-            checks.append({
-                "name": "Docker configuration",
-                "status": "PASS",
-                "evidence": f"Found: {', '.join(f.path for f in docker_files[:2])}",
-            })
-        else:
-            checks.append({
-                "name": "Docker configuration",
-                "status": "WARN",
-                "evidence": "No Dockerfile or docker-compose.yml found",
+                "evidence": "No CI/CD configuration detected",
             })
 
-        # ── Check 5: Silent exception handlers ───────────────────────────────
-        silent_handlers: list[dict] = []
+        # ── Check 4: Silent exception handlers ───────────────────────────────────
+        silent_handlers = []
         for f in files:
-            if not f.content or f.is_test or f.is_vendor:
+            if not f.content:
                 continue
-            for pat, description in _SILENT_EXCEPT_PATTERNS:
-                for m in pat.finditer(f.content):
-                    line_num = f.content[:m.start()].count("\n") + 1
-                    silent_handlers.append({
-                        "file": f.path,
-                        "line": line_num,
-                        "description": description,
-                        "source_excerpt": m.group(0).strip()[:80],
-                    })
-                    if len(silent_handlers) >= 30:
+            for i, line in enumerate(f.content.splitlines(), 1):
+                for pattern, desc in _SILENT_EXCEPT_PATTERNS:
+                    if pattern.search(line):
+                        silent_handlers.append({
+                            "file": f.path,
+                            "line": i,
+                            "description": desc,
+                        })
                         break
-            if len(silent_handlers) >= 30:
-                break
-
         if silent_handlers:
             checks.append({
-                "name": "Silent exception handlers",
-                "status": "FAIL",
-                "evidence": f"{len(silent_handlers)} bare/empty exception handlers found",
-                "examples": [f"{h['file']}:{h['line']}" for h in silent_handlers[:3]],
-            })
-            # Create one finding per unique file (group them)
-            files_with_handlers: dict[str, list[dict]] = {}
-            for h in silent_handlers:
-                files_with_handlers.setdefault(h["file"], []).append(h)
-
-            for fpath, handlers in list(files_with_handlers.items())[:5]:
-                h = handlers[0]
-                findings.append(Finding(
-                    agent=self.AGENT_NAME,
-                    finding=f"`{fpath.rsplit('/',1)[-1]}` has {len(handlers)} silent exception handler(s)",
-                    severity="high",
-                    evidence=[Evidence(
-                        file=fpath,
-                        start_line=h["line"],
-                        end_line=h["line"],
-                        source_excerpt=h["snippet"],
-                        reason=h["description"],
-                    )],
-                    impact="Errors are swallowed silently — bugs become invisible, debugging is impossible",
-                    recommendation="At minimum log the exception: `except Exception as e: logger.error(e)`",
-                    tags=["reliability", "error-handling", "silent-exception"],
-                ))
-        else:
-            checks.append({
-                "name": "Silent exception handlers",
-                "status": "PASS",
-                "evidence": "No bare except/empty catch blocks detected",
+                "name": "Silent exception handlers detected",
+                "status": "WARN",
+                "evidence": f"{len(silent_handlers)} silent handler(s) found",
             })
 
-        # ── Check 6: Config file parseability ─────────────────────────────────
-        invalid_configs: list[dict] = []
+        # ── Check 5: Config file validity ────────────────────────────────────────
+        invalid_configs = []
+        import yaml
+        import tomllib
         for f in files:
-            if not f.content or not f.is_config:
+            if not f.content:
                 continue
-            if f.path.endswith(".json"):
+            bn = f.path.rsplit("/", 1)[-1]
+            if bn.endswith(".json"):
                 try:
                     json.loads(f.content)
-                except json.JSONDecodeError as e:
+                except Exception as e:
                     invalid_configs.append({"file": f.path, "error": str(e)})
-
+            elif bn.endswith((".yaml", ".yml")):
+                try:
+                    yaml.safe_load(f.content)
+                except Exception as e:
+                    invalid_configs.append({"file": f.path, "error": str(e)})
+            elif bn.endswith(".toml"):
+                try:
+                    tomllib.loads(f.content)
+                except Exception as e:
+                    invalid_configs.append({"file": f.path, "error": str(e)})
         if invalid_configs:
             checks.append({
-                "name": "Config file validity",
+                "name": "Invalid configuration files",
                 "status": "FAIL",
-                "evidence": f"{len(invalid_configs)} config file(s) have parse errors",
-                "examples": [c["file"] for c in invalid_configs[:3]],
+                "evidence": f"{len(invalid_configs)} invalid config file(s)",
             })
-            for cfg in invalid_configs[:3]:
-                findings.append(Finding(
-                    agent=self.AGENT_NAME,
-                    finding=f"`{cfg['file'].rsplit('/',1)[-1]}` has invalid JSON: {cfg['error'][:80]}",
-                    severity="high",
-                    evidence=[Evidence(file=cfg["file"], start_line=1, end_line=1,
-                                       reason=f"JSON parse error: {cfg['error'][:80]}")],
-                    impact="Invalid config file may cause application startup failure",
-                    recommendation="Fix the JSON syntax error in this file",
-                    tags=["reliability", "config", "parse-error"],
-                ))
-        else:
+
+        # ── Check 6: Docker ──────────────────────────────────────────────────────
+        docker_files = [f for f in files if any(p in f.path for p in _DOCKER_PATTERNS)]
+        if docker_files:
             checks.append({
-                "name": "Config file validity",
+                "name": "Docker configuration present",
                 "status": "PASS",
-                "evidence": "All JSON config files are valid",
+                "evidence": f"{len(docker_files)} Docker file(s) found",
             })
+
+        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        from app.agents.v2.llm_helper import ask_llm_for_findings
+        
+        data_context = "Reliability Context:\\n"
+        data_context += f"Test Files: {len(test_files)}\\n"
+        data_context += f"Source Files: {len(non_test_code)}\\n"
+        data_context += f"Dependency Files Found: {dep_files_found}\\n"
+        data_context += f"CI/CD Config Found: {ci_file}\\n"
+        data_context += f"Silent Exceptions (Sample):\\n"
+        for sh in silent_handlers[:20]:
+             data_context += f"  {sh['file']}:{sh['line']} - {sh['description']}\\n"
+             
+        data_context += "Invalid Config Files:\\n"
+        for ic in invalid_configs:
+             data_context += f"  {ic['file']}: {ic['error']}\\n"
+             
+        system_prompt = (
+            "You are an expert site reliability engineer analyzing a codebase's health metrics. "
+            "Identify severe issues like missing tests for core components, lack of CI/CD, "
+            "swallowed exceptions, and broken configuration files. "
+            "Do not complain about missing tests if it's a small script or configuration repository, use judgement. "
+            "Base your findings STRICTLY on the provided data context."
+        )
+        
+        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
 
         # ── Runtime checks (SANDBOX_UNAVAILABLE) ─────────────────────────────
         for check_name in ["Build", "Tests (execution)", "Lint", "Type check", "API smoke test"]:

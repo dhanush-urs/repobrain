@@ -87,6 +87,9 @@ async function handleResponse<T>(
     return deepFreeze(data);
   } catch (err) {
     console.error(`[API] Failed to parse JSON from ${response.url}:`, (err as any).message);
+    if (fallback && typeof fallback === 'object' && 'answer' in fallback) {
+      return { ...fallback, answer: `Debug Parse Error: ${(err as any).message}` } as any;
+    }
     return fallback;
   }
 }
@@ -257,7 +260,8 @@ export async function semanticSearch(
       cache: "no-store",
       body: JSON.stringify(payload),
     },
-    { query: payload.query, results: [] }
+    { query: payload.query, results: [] },
+    60000 // 60s timeout for vector search
   );
   return normalizeSearchResponse(data);
 }
@@ -272,6 +276,7 @@ export async function askRepo(
 
   try {
     const url = `${API_BASE_URL}/repos/${repoId}/ask-v2`;
+    console.log(`[API Debug] Fetching ${url} ...`);
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -283,6 +288,7 @@ export async function askRepo(
       }),
       signal: controller.signal,
     });
+    console.log(`[API Debug] Fetch resolved with status: ${res.status}, ok: ${res.ok}`);
 
     if (!res.ok) {
       // Surface structured HTTP errors instead of swallowing them
@@ -652,7 +658,7 @@ export async function getGuidedDemo(repoId: string): Promise<GuidedDemoResult | 
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
   } catch (err) {
-    console.error("[API] getGuidedDemo error:", (err as any).message);
+    console.warn("[API] getGuidedDemo error:", (err as any).message);
     return null;
   }
 }
@@ -1109,7 +1115,7 @@ export async function getBlueprint(repoId: string): Promise<BlueprintResult | nu
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
   } catch (err) {
-    console.error("[API] getBlueprint error:", (err as any).message);
+    console.warn("[API] getBlueprint error:", (err as any).message);
     return null;
   }
 }

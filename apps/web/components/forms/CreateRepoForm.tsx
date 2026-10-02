@@ -144,6 +144,7 @@ export function CreateRepoForm({
           <Button
             type="submit"
             isLoading={loading}
+            disabled={!repoUrl.trim() || loading}
             className="shrink-0 bg-white/10 hover:bg-white/20 text-slate-200 font-medium h-10 px-5 rounded-lg flex items-center border border-transparent transition-colors"
           >
             <Plus className="mr-2 h-4 w-4" />
@@ -198,6 +199,7 @@ export function CreateRepoForm({
       <Button
         type="submit"
         isLoading={loading}
+        disabled={!repoUrl.trim() || loading}
         className="w-full"
         variant="indigo"
       >

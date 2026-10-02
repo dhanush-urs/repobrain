@@ -108,6 +108,12 @@ class QueryRouter:
                 "project overview",
                 "what is this codebase",
                 "explain the repository",
+                "what type of system",
+                "what kind of system",
+                "what type of project",
+                "what kind of project",
+                "system type",
+                "project type",
             ],
             QueryIntent.ARCHITECTURE: [
                 "architecture",

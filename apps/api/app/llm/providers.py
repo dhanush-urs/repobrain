@@ -290,7 +290,7 @@ class OllamaChatProvider(ChatProvider):
                         print(f"[LLM_UNAVAILABLE] provider=ollama request_id={request_id} error={type(e).__name__} msg={str(e)}")
                         # Invalidate health cache immediately
                         _ollama_health_cache["ts"] = 0
-                        raise Exception("LLM_UNAVAILABLE: Failed to connect to Ollama.")
+                        # Don't raise immediately, let it retry!
 
                     if attempt < max_attempts:
                         backoff = 2 ** attempt
@@ -301,9 +301,12 @@ class OllamaChatProvider(ChatProvider):
                         if is_timeout:
                             print(f"[LLM_TIMEOUT] provider=ollama model={self._model_name} request_id={request_id} duration={elapsed:.2f}s timeout={req_timeout}s error={type(e).__name__}")
                             raise Exception("LLM_TIMEOUT: Request timed out.")
+                        elif is_connect_error:
+                            print(f"[LLM_UNAVAILABLE] provider=ollama model={self._model_name} request_id={request_id} duration={elapsed:.2f}s status=error error={type(e).__name__}")
+                            raise Exception("LLM_UNAVAILABLE: Failed to connect to Ollama.")
                         else:
                             print(f"[LLM_REQUEST_END] provider=ollama model={self._model_name} request_id={request_id} duration={elapsed:.2f}s status=error error={type(e).__name__}")
-                        raise e
+                            raise e
         finally:
             self.__class__._sync_lock.release()
 

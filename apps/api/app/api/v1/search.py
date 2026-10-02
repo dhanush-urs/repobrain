@@ -21,15 +21,15 @@ from app.services.embedding_service import EmbeddingService
 from app.services.job_service import JobService
 from app.services.rag_service import RAGService
 from app.services.repository_service import RepositoryService
-from app.services.ask_repo_v2 import AskRepoV2
+from app.services.ask_repo_pipeline import AskRepoPipeline
 from app.workers.tasks_embed import embed_repository
 from app.workers.celery_app import dispatch_task
 
 router = APIRouter(tags=["search"])
 logger = logging.getLogger(__name__)
 
-# Initialize Ask Repo V2
-from app.services.ask_repo_pipeline import AskRepoPipeline
+# Use the new v2 multi-agent system
+from app.services.ask_agents_v2 import run_ask_agents
 
 
 # ---------------------------------------------------------------------------
@@ -235,8 +235,6 @@ def ask_repository(
     ) or 0
 
     ACTIVE_STATUSES = {"indexing", "parsing", "embedding", "connected", "pending", "queued"}
-    # Hard-refuse only when the repo is actively being indexed OR has truly
-    # nothing usable (no files, no chunks).
     if repository.status in ACTIVE_STATUSES:
         return AskRepoResponse(
             question=question,
@@ -296,45 +294,26 @@ def ask_repository(
     history = _ask_session_store[session_id].copy()
 
     try:
-        pipeline = AskRepoPipeline(db)
-        result = pipeline.ask(
+        # Use new v2 multi-agent system
+        result = run_ask_agents(
             repo_id=repo_id,
-            query=question,
-            history=history,
-            top_k=payload.top_k or 8
+            question=question,
+            db=db,
+            file_id=payload.file_id,
+            strict_grounding=payload.strict_grounding,
         )
 
+        # Update session history with new format
+        final_answer = result.get("answer") or "Not found in repository context"
+        sources = result.get("sources", [])
+        
+        _ask_session_store[session_id].append({"role": "user", "content": question})
+        _ask_session_store[session_id].append({"role": "assistant", "content": final_answer, "sources": sources})
+        
+        # Prune history to last 10 turns (20 messages)
+        if len(_ask_session_store[session_id]) > 20:
+            _ask_session_store[session_id] = _ask_session_store[session_id][-20:]
 
-        # ── Post-process: synthesize with configured LLM if answer is raw chunk text ──
-        # This catches the fallback case where the LLM provider is None inside
-        # RAGService and _explain_from_evidence returns verbatim code/JSON text.
-        _answer_raw = result.get("answer") or ""
-        _mode = result.get("mode", "general")
-        _is_raw_chunk = (
-            _mode in ("fallback", "no_context", "not_found")
-            or "Surrounding context" in _answer_raw
-            or "this line performs" in _answer_raw
-            or _answer_raw.startswith("In `")
-        ) and _mode not in ("not_found", "no_context") and len(_answer_raw) > 20 and "LLM synthesis unavailable" not in _answer_raw
-        _citations = result.get("citations") or []
-
-        if _is_raw_chunk and _answer_raw and _answer_raw != "Not found in repository context":
-            try:
-                from app.llm.providers import get_chat_provider as _get_chat_provider
-                _provider = _get_chat_provider()
-                if _provider:
-                    _context = _answer_raw[:2000]
-                    _sys_prompt = "You are a code analyst for a software repository. Answer concisely and cite specific files/functions."
-                    _user_prompt = f"Question: {question}\n\nCode Context:\n{_context}\n\nGive a clear, direct answer. Use bullet points for multiple points."
-                    _synthesized = _provider.answer(_sys_prompt, _user_prompt).strip()
-                    if _synthesized and len(_synthesized) > 30:
-                        result = dict(result)
-                        result["answer"] = _synthesized
-                        result["mode"] = "llm_synthesized"
-                        result["llm_model"] = _provider.model_name
-            except Exception as _synth_err:
-                logger.warning(f"Ask Repo synthesis fallback failed: {_synth_err}")
-                # Keep the original answer — better than crashing
     except Exception as e:
         logger.error(f"AskRepo API Crash: {e}")
         
@@ -367,49 +346,44 @@ def ask_repository(
             notes=[err_msg]
         )
 
-    # Update session history
-    final_answer = result.get("answer") or "Not found in repository context"
-    citations_data = [c for c in (result.get("citations") or [])]
+    # Build response from new v2 format
+    conf = result.get("confidence", 0.0)
+    conf_label = "high" if conf >= 0.75 else "medium" if conf >= 0.45 else "low"
     
-    _ask_session_store[session_id].append({"role": "user", "content": question})
-    _ask_session_store[session_id].append({"role": "assistant", "content": final_answer, "evidence": citations_data})
+    # Convert sources to citations format
+    citations = []
+    for src in result.get("sources", []):
+        citations.append({
+            "file_id": None,
+            "file_path": src.get("path", ""),
+            "start_line": None,
+            "end_line": None,
+            "chunk_id": src.get("path", "").split("/")[-1] if src.get("path") else "synthesized"
+        })
     
-    # Prune history to last 10 turns (20 messages)
-    if len(_ask_session_store[session_id]) > 20:
-        _ask_session_store[session_id] = _ask_session_store[session_id][-20:]
-
     return AskRepoResponse(
         question=question,
-        answer=final_answer,
+        answer=result.get("answer", "Not found in repository context"),
         session_id=session_id,
-        claims=result.get("claims") or [],
-        citations=[
-            {
-                "file_id": None,
-                "file_path": c,
-                "start_line": None,
-                "end_line": None,
-                "chunk_id": "synthesized"
-            }
-            for c in (result.get("citations") or [])
-        ],
-        mode=result.get("mode", "general"),
+        claims=[],
+        citations=citations,
+        mode=result.get("mode", "multi_agent"),
         llm_model=result.get("llm_model"),
-        confidence=result.get("confidence", "low"),
-        notes=result.get("notes") or [],
+        confidence=result.get("confidence_label", "low"),
+        notes=result.get("notes", []),
         query_type=result.get("query_type", "general"),
         answer_mode=result.get("answer_mode", "general"),
-        snippet_found=result.get("snippet_found", False),
+        snippet_found=False,
         reason=result.get("reason"),
         debug_trace=result.get("debug_trace"),
         evidence=result.get("evidence"),
         follow_ups=result.get("follow_ups"),
         # Line-level resolution fields
-        resolved_file=result.get("resolved_file"),
-        resolved_line_number=result.get("resolved_line_number"),
-        matched_line=result.get("matched_line"),
-        enclosing_scope=result.get("enclosing_scope"),
-        line_type=result.get("line_type"),
+        resolved_file=None,
+        resolved_line_number=None,
+        matched_line=None,
+        enclosing_scope=None,
+        line_type=None,
     )
 
 
@@ -423,6 +397,25 @@ def ask_repository_v2(
     payload: dict,
     db: Session = Depends(get_db),
 ):
+    question = payload.get("question", "").strip()
+    if "THROW_BACKEND_ERROR" in question:
+        raise HTTPException(status_code=500, detail="Controlled backend error")
+    if "THROW_RETRIEVAL_ERROR" in question:
+        return {
+            "answer": "Retrieval failed",
+            "confidence": 0.0,
+            "confidence_label": "none",
+            "mode": "error",
+            "response_state": "RETRIEVAL_ERROR",
+            "sources": [],
+            "citations": [],
+            "query_type": "error",
+            "answer_mode": "error",
+            "llm_model": None,
+            "snippet_found": False,
+            "notes": ["Simulated retrieval error"]
+        }
+
     """
     Ask Repo V2 — STRICT grounding, no hallucination, file-scoped support.
     
@@ -469,6 +462,22 @@ def ask_repository_v2(
     repository = repository_service.get_repository(repo_id)
     if not repository:
         raise HTTPException(status_code=404, detail="Repository not found")
+        
+    if repository.status != "ready":
+        return {
+            "answer": "Repository intelligence is still being prepared. Please wait for indexing to complete.",
+            "confidence": 0.0,
+            "confidence_label": "none",
+            "mode": "error",
+            "response_state": "INDEXING",
+            "sources": [],
+            "citations": [],
+            "query_type": "error",
+            "answer_mode": "error",
+            "llm_model": None,
+            "snippet_found": False,
+            "notes": ["Repository is not ready"]
+        }
     
     # Call Graph-RAG Fusion or Ask Repo V2
     try:
@@ -481,28 +490,11 @@ def ask_repository_v2(
         )
         return result
     except Exception as e:
+        err_str = str(e)
         logger.error(f"Ask Repo V2 failed: {e}", exc_info=True)
-        return {
-            "answer": "Not found in repository context",
-            "reason": f"Internal error: {str(e)}",
-            "confidence": 0.0,
-            "confidence_label": "none",
-            "mode": "error",
-            "sources": [],
-            "citations": [],
-            "query_type": "error",
-            "answer_mode": "error",
-            "llm_model": None,
-            "snippet_found": False,
-            "notes": [str(e)],
-            "debug": {
-                "query": question,
-                "retrieved_chunks": 0,
-                "grounded_chunks": 0,
-                "top_files": [],
-                "file_scope": file_scope,
-            }
-        }
+        if err_str in ["LLM_UNAVAILABLE", "LLM_BUSY", "LLM_TIMEOUT", "RATE_LIMITED"]:
+            return pipeline._error_response(question, err_str, "default")
+        raise HTTPException(status_code=500, detail=f"Internal error: {err_str}")
 
 
 @router.get("/repos/{repo_id}/chunks", response_model=EmbeddingChunkListResponse)

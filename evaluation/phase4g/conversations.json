@@ -1,0 +1,94 @@
+{
+  "conversations": [
+    {
+      "repository": "fastapi",
+      "turns": [
+        {
+          "turn": 1,
+          "question": "How does POST /items/ work?",
+          "expected_intent": "API"
+        },
+        {
+          "turn": 2,
+          "question": "What service handles that endpoint?",
+          "expected_intent": "SYMBOL"
+        },
+        {
+          "turn": 3,
+          "question": "What repository does that service use?",
+          "expected_intent": "SYMBOL"
+        },
+        {
+          "turn": 4,
+          "question": "What database operation occurs?",
+          "expected_intent": "DATABASE"
+        },
+        {
+          "turn": 5,
+          "question": "Which file implements that operation?",
+          "expected_intent": "SYMBOL"
+        }
+      ]
+    },
+    {
+      "repository": "spring-petclinic",
+      "turns": [
+        {
+          "turn": 1,
+          "question": "How does the owner creation endpoint work?",
+          "expected_intent": "API"
+        },
+        {
+          "turn": 2,
+          "question": "What service handles owner creation?",
+          "expected_intent": "SYMBOL"
+        },
+        {
+          "turn": 3,
+          "question": "Which repository does that service use?",
+          "expected_intent": "SYMBOL"
+        },
+        {
+          "turn": 4,
+          "question": "What JPA operation is performed?",
+          "expected_intent": "DATABASE"
+        },
+        {
+          "turn": 5,
+          "question": "Which file contains the repository implementation?",
+          "expected_intent": "SYMBOL"
+        }
+      ]
+    },
+    {
+      "repository": "express",
+      "turns": [
+        {
+          "turn": 1,
+          "question": "How does the main router work?",
+          "expected_intent": "ARCHITECTURE"
+        },
+        {
+          "turn": 2,
+          "question": "What handles the request routing?",
+          "expected_intent": "SYMBOL"
+        },
+        {
+          "turn": 3,
+          "question": "Where is the middleware chain defined?",
+          "expected_intent": "SYMBOL"
+        },
+        {
+          "turn": 4,
+          "question": "How does error handling flow?",
+          "expected_intent": "WORKFLOW"
+        },
+        {
+          "turn": 5,
+          "question": "Which file implements the application factory?",
+          "expected_intent": "SYMBOL"
+        }
+      ]
+    }
+  ]
+}

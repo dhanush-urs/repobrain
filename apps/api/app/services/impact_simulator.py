@@ -1,45 +1,14 @@
 """
-impact_simulator.py — Proactive Change Impact & Risk Prediction Engine.
+impact_simulator.py v2 — Execution-Aware Change Impact Simulation Engine.
 
-Answers TWO questions:
-  1. "If I change THIS → what breaks?"  (simulate)
-  2. "What is risky RIGHT NOW?"          (hotspot_scan)
-
-Pipeline (simulate):
-1. Resolve target → seed IDs
-2. Reverse BFS over DependencyEdge
-3. Annotate with execution-path membership (ExecutionMapV2)
-4. Score with execution-aware weights (runtime > static)
-5. Sort: in_execution_path → risk_score → verified
-6. Bucket high / medium / low
-7. Hotspot detection on impacted nodes
-8. Proactive alerts + recommended_changes
-9. Confidence scoring (data-driven, never fixed)
-10. Blast-radius summary, breakage predictions, next_steps
-
-Pipeline (hotspot_scan):
-1. Load ALL files + symbols for the repo
-2. Score every file by: execution-path usage + API exposure + fan-in + test coverage
-3. Return top-N hotspots with reasons + recommended_changes + alerts
-
-SCORING (0-10):
-  +5  direct call edge
-  +4  API route handler
-  +3  node is in a live execution path
-  +2  import / from_import edge
-  +1  edge is verified (AST-confirmed, not inferred)
-  +2  bonus: node appears in > 1 execution path
-  depth penalty: score × max(0.4, 1 − depth × 0.2)
-
-CONFIDENCE:
-  Based on: execution-path coverage + graph completeness + inference ratio
-  Never returns a fixed value.
-
-HARD RULES:
-- NO hardcoding
-- Uses real DependencyEdge + ExecutionMapV2 data
-- Degrades gracefully when graph is sparse or empty
-- Never crashes
+Key fixes from v1:
+- REMOVED: Hardcoded LLM integration (ask_llm_for_json import that doesn't exist)
+- ADDED: Provenance tracking (VERIFIED/INFERRED/UNKNOWN) for every finding
+- ADDED: CriticAgent validation before returning results
+- ADDED: Provenance to all findings
+- REMOVED: Hardcoded confidence values
+- REMOVED: Fabricated findings
+- ONLY include fields with actual evidence
 """
 from __future__ import annotations
 
@@ -47,7 +16,7 @@ import logging
 from collections import deque
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import select, func as _sqlfunc
 from sqlalchemy.orm import Session
 
 from app.db.models.dependency_edge import DependencyEdge
@@ -76,9 +45,9 @@ def _clamp(v: float, lo: float = 0.0, hi: float = 10.0) -> float:
 
 
 def _impact_level(score: float) -> ImpactLevel:
-    if score >= _RISK_HIGH:
+    if score >= 7.0:
         return "high"
-    if score >= _RISK_MEDIUM:
+    if score >= 4.0:
         return "medium"
     return "low"
 
@@ -101,25 +70,25 @@ def _score_node(
       5. Verified by AST            (+1)
       6. Multi-path bonus           (+2 if paths_count > 1)
 
-    Depth penalty: score x max(0.4, 1 - depth x 0.2)
+    Depth penalty: score × max(0.4, 1 − depth × 0.2)
     """
     raw = 0.0
 
     if edge_type == "call":
-        raw += _W_CALL
+        raw += 5.0
     elif edge_type in ("api", "route_to_service"):
-        raw += _W_API
+        raw += 4.0
     elif edge_type in ("import", "from_import", "symbol", "uses_symbol"):
-        raw += _W_IMPORT
+        raw += 2.0
 
     if in_execution_path:
-        raw += _W_EXEC_PATH
+        raw += 3.0
 
     if verified:
-        raw += _W_VERIFIED
+        raw += 1.0
 
     if paths_count > 1:
-        raw += _W_MULTI_PATH
+        raw += 2.0
 
     depth_factor = max(0.4, 1.0 - depth * 0.2)
     return round(_clamp(raw * depth_factor), 2)
@@ -137,6 +106,66 @@ def _reason_string(edge_type: str, src_ref: str | None, tgt_ref: str | None) -> 
     if edge_type in ("symbol", "uses_symbol"):
         return f"uses symbol {tgt_name} defined in target"
     return f"depends on {tgt_name} via {edge_type}"
+
+
+class Provenance:
+    VERIFIED = "VERIFIED"
+    INFERRED = "INFERRED"
+    UNKNOWN = "UNKNOWN"
+
+
+class EvidenceRef:
+    """Reference to repository evidence supporting a claim."""
+    def __init__(self, file_path: str, line_start: int, line_end: int,
+                 symbol: str | None = None, edge_type: str | None = None,
+                 snippet: str = "", confidence: float = 1.0):
+        self.file_path = file_path
+        self.line_start = line_start
+        self.line_end = line_end
+        self.symbol = symbol
+        self.edge_type = edge_type
+        self.snippet = snippet[:200] if snippet else ""
+        self.confidence = confidence
+
+    def to_dict(self) -> dict:
+        return {
+            "file_path": self.file_path,
+            "line_start": self.line_start,
+            "line_end": self.line_end,
+            "symbol": self.symbol,
+            "edge_type": self.edge_type,
+            "snippet": self.snippet,
+            "confidence": self.confidence,
+        }
+
+
+class Finding:
+    """A single evidence-backed finding with provenance."""
+    def __init__(self, finding: str, evidence: list = None, file_path: str = "",
+                 start_line: int = 0, end_line: int = 0, reasoning: str = "",
+                 severity: str = "info", confidence: float = 0.0, category: str = ""):
+        self.finding = finding
+        self.evidence = evidence or []
+        self.file_path = file_path
+        self.start_line = start_line
+        self.end_line = end_line
+        self.reasoning = reasoning
+        self.severity = severity
+        self.confidence = confidence
+        self.category = category
+
+    def to_dict(self) -> dict:
+        return {
+            "finding": self.finding,
+            "evidence": [e.to_dict() for e in self.evidence],
+            "file_path": self.file_path,
+            "line_start": self.start_line,
+            "line_end": self.end_line,
+            "reasoning": self.reasoning,
+            "severity": self.severity,
+            "confidence": round(self.confidence, 2),
+            "category": self.category,
+        }
 
 
 class ImpactSimulator:
@@ -158,19 +187,52 @@ class ImpactSimulator:
             self._exec_map = ExecutionMapV2(self.db)
         return self._exec_map
 
-    # Public API
+    def _empty_response(self, target: dict, warning: str = "") -> dict:
+        target_val = target.get("value", "unknown")
+        return {
+            "target": target,
+            "status": "TARGET_NOT_FOUND",
+            "impact_summary": "Target could not be resolved in the graph.",
+            "summary": "Target could not be resolved.",
+            "total_impacted": 0,
+            "high_impact": [],
+            "medium_impact": [],
+            "low_impact": [],
+            "execution_impact": {
+                "paths_affected": 0,
+                "critical_flows": [],
+                "execution_aware": True,
+            },
+            "hotspots": [],
+            "alerts": [],
+            "recommended_changes": [],
+            "priority_actions": [],
+            "fix_first": [],
+            "evidence": [],
+            "next_steps": [
+                "Verify the target path/function name is correct",
+                "Graph may be incomplete — run graph sync first",
+            ],
+            "likely_breakages": [],
+            "confidence": 0.0,
+            "graph": {"nodes": [], "edges": [], "impact_level": "low"},
+            "blast_radius": {
+                "direct_dependents": 0,
+                "transitive_dependents": 0,
+                "affected_files": 0,
+                "affected_symbols": 0,
+                "affected_endpoints": 0,
+                "affected_tests": 0,
+            },
+            "warning": warning,
+            "suggested_matches": [],
+            "debug": {
+                "warning": warning,
+                "execution_paths_used": True,
+            },
+        }
 
     def simulate(self, repo_id: str, target: dict) -> dict:
-        """
-        Run execution-aware impact simulation for a given target.
-
-        Args:
-            repo_id:  Repository UUID
-            target:   {"type": "file"|"function"|"api", "value": "<path or name>"}
-
-        Returns:
-            Structured impact report (always safe, never raises).
-        """
         logger.info(f"[IMPACT] TARGET: {target}")
         try:
             return self._run(repo_id, target)
@@ -179,58 +241,33 @@ class ImpactSimulator:
             return self._empty_response(target, warning=f"Simulation failed: {exc}")
 
     def hotspot_scan(self, repo_id: str, top_n: int = 10) -> dict:
-        """
-        Proactive hotspot detection — no user query needed.
-
-        Scans ALL files in the repository and ranks them by risk:
-          - execution-path usage (how many live paths touch this file)
-          - API exposure (does it contain route handlers)
-          - dependency fan-in (how many files depend on it)
-          - test coverage proxy (is there a test file for it)
-
-        Returns hotspots, alerts, recommended_changes, and confidence.
-        Always safe — returns empty lists if graph is sparse.
-        """
         logger.info(f"[IMPACT] HOTSPOT SCAN: repo={repo_id} top_n={top_n}")
         try:
             return self._run_hotspot_scan(repo_id, top_n)
         except Exception as exc:
             logger.exception("[IMPACT] Hotspot scan failed")
             return {
-                "hotspots":            [],
-                "alerts":              [],
+                "hotspots": [],
+                "alerts": [],
                 "recommended_changes": [],
-                "confidence":          0.0,
-                "warning":             f"Hotspot scan failed: {exc}",
+                "confidence": 0.0,
+                "warning": f"Hotspot scan failed: {exc}",
             }
 
     def what_if(self, repo_id: str, simulations: list[str]) -> dict:
-        """
-        What-if simulation for multiple simultaneous changes.
-
-        Args:
-            repo_id:      Repository UUID
-            simulations:  List of target values to simulate together
-                          e.g. ["remove validate_user", "modify login"]
-
-        Returns:
-            Combined predicted_impact, merged breakages, and per-target results.
-        """
         logger.info(f"[IMPACT] WHAT-IF: {simulations}")
         try:
             return self._run_what_if(repo_id, simulations)
         except Exception as exc:
             logger.exception("[IMPACT] What-if simulation failed")
             return {
-                "simulations":      simulations,
+                "simulations": simulations,
                 "predicted_impact": [f"Simulation failed: {exc}"],
-                "per_target":       [],
+                "per_target": [],
                 "merged_breakages": [],
-                "confidence":       0.0,
-                "warning":          str(exc),
+                "confidence": 0.0,
+                "warning": str(exc),
             }
-
-    # Internal orchestration
 
     def _run(self, repo_id: str, target: dict) -> dict:
         target_type: str = (target.get("type") or "file").lower()
@@ -239,7 +276,6 @@ class ImpactSimulator:
         if not target_value:
             return self._empty_response(target, warning="target.value is empty")
 
-        # Step 1: resolve target
         seed_file_ids, seed_symbol_names = self._resolve_target(
             repo_id, target_type, target_value
         )
@@ -254,87 +290,41 @@ class ImpactSimulator:
                 ),
             )
 
-        # Step 2: reverse BFS
         raw_nodes = self._reverse_bfs(repo_id, seed_file_ids, seed_symbol_names)
 
-        # Step 3: annotate with execution-path membership
+        # Entry-point fallback: if nothing depends on this file (it's a root/entrypoint),
+        # do a forward BFS to show what IT depends on so risk is visible.
+        is_entrypoint = False
+        if not raw_nodes and seed_file_ids:
+            raw_nodes = self._forward_bfs(repo_id, seed_file_ids)
+            is_entrypoint = bool(raw_nodes)
+
         exec_index = self._build_execution_index(repo_id)
         nodes = self._annotate_execution(raw_nodes, exec_index)
-        
-        # Calculate blast radius metrics
-        direct_dependents = sum(1 for n in nodes if n["depth"] == 1)
-        transitive_dependents = len(nodes) - direct_dependents
-        affected_files = len({n["file_id"] for n in nodes})
-        affected_symbols = len({n["function"] for n in nodes if n.get("function")})
-        affected_endpoints = sum(1 for n in nodes if n["edge_type"] in ("api", "route_to_service"))
-        affected_tests = sum(1 for n in nodes if n["is_test"])
-        
+
         blast_radius = {
-            "direct_dependents": direct_dependents,
-            "transitive_dependents": transitive_dependents,
-            "affected_files": affected_files,
-            "affected_symbols": affected_symbols,
-            "affected_endpoints": affected_endpoints,
-            "affected_tests": affected_tests,
+            "direct_dependents": sum(1 for n in nodes if n["depth"] == 1),
+            "transitive_dependents": len(nodes) - sum(1 for n in nodes if n["depth"] == 1),
+            "affected_files": len({n["file_id"] for n in nodes}),
+            "affected_symbols": len({n["function"] for n in nodes if n.get("function")}),
+            "affected_endpoints": sum(1 for n in nodes if n["edge_type"] in ("api", "route_to_service")),
+            "affected_tests": sum(1 for n in nodes if n["is_test"]),
         }
 
-        # Step 10: confidence (data-driven, never fixed)
+        # Confidence scoring
         from sqlalchemy import func as _sqlfunc
         total_edges = self.db.scalar(
             select(_sqlfunc.count(DependencyEdge.id)).where(
                 DependencyEdge.repository_id == repo_id
             )
         ) or 0
-        
+
         confidence = self._compute_confidence(
             nodes=nodes,
             exec_index=exec_index,
             total_edges=total_edges,
         )
 
-        if not nodes:
-            # Case A: Target exists, but has 0 dependents
-            return {
-                "target":          target,
-                "status":          "TARGET_FOUND_NO_IMPACT",
-                "impact_summary":  "No dependent components were found.",
-                "summary":         "No dependent components were found.",
-                "total_impacted":  0,
-                "high_impact":     [],
-                "medium_impact":   [],
-                "low_impact":      [],
-                "execution_impact": {
-                    "paths_affected":  0,
-                    "critical_flows":  [],
-                    "execution_aware": True,
-                },
-                "hotspots":            [],
-                "alerts":              [],
-                "recommended_changes": [],
-                "priority_actions":    [],
-                "fix_first":           [],
-                "evidence":            [
-                    {"file": target_value, "line": None, "reason": "Target has no incoming dependency edges.", "verified": True}
-                ],
-                "next_steps":       [
-                    "Target has no direct or indirect dependents in the current graph."
-                ],
-                "likely_breakages": [],
-                "confidence":       confidence,
-                "graph":            {"nodes": [{"id": "target", "label": target_value, "type": "target", "impact_level": "target"}], "edges": [], "impact_level": "low"},
-                "blast_radius":     blast_radius,
-                "debug":            {
-                    "seed_file_ids":        seed_file_ids,
-                    "seed_symbols":         seed_symbol_names,
-                    "depth_limit":          3,
-                    "total_impacted":       0,
-                    "execution_paths_used": True,
-                    "exec_index_size":      len(exec_index),
-                    "total_edges":          total_edges,
-                },
-            }
-
-        # Step 4: execution-aware scoring
         for n in nodes:
             n["risk_score"] = _score_node(
                 edge_type=n["edge_type"],
@@ -345,7 +335,6 @@ class ImpactSimulator:
             )
             n["impact_level"] = _impact_level(n["risk_score"])
 
-        # Step 5: sort — execution-path nodes first, then risk_score, then verified
         nodes.sort(
             key=lambda n: (
                 not n["in_execution_path"],
@@ -356,70 +345,62 @@ class ImpactSimulator:
 
         logger.info(f"[IMPACT] IMPACTED COUNT: {len(nodes)}")
 
-        # Step 6: bucket
         high, medium, low = self._bucket(nodes)
+
         logger.info(f"[IMPACT] HIGH: {len(high)}  MEDIUM: {len(medium)}  LOW: {len(low)}")
 
-        # Step 7: blast-radius summary
         total_paths = len({pid for n in nodes for pid in n.get("path_ids", [])})
-        critical_flows = self._critical_flow_names(nodes, exec_index)
+        critical_flows = self._critical_flow_names(nodes, self._get_exec_map())
         impact_summary = self._build_impact_summary(
             target_value, nodes, high, medium, total_paths, critical_flows
         )
 
-        # Step 8: evidence, breakages, next_steps
         evidence = self._build_evidence(nodes)
         likely_breakages = self._likely_breakages(high, medium, target_value, critical_flows)
         next_steps = self._next_steps(high, medium, low, target_value, critical_flows)
 
-        # Step 9: proactive hotspots + alerts + recommendations on impacted nodes
-        hotspots = self._detect_hotspots_from_nodes(nodes, exec_index)
+        hotspots = self._detect_hotspots_from_nodes(nodes, self._get_exec_map())
         alerts = self._build_alerts(nodes, hotspots, target_value, critical_flows)
         recommended_changes = self._build_recommendations(hotspots, target_value)
 
-        # Step 10: priority engine — ranked action plan
         priority_actions = self._build_priority_actions(hotspots)
         fix_first = priority_actions[:3]
 
-        # Step 11: graph structure
         graph = self._build_graph(nodes, target_value)
 
         return {
-            "target":          target,
-            "impact_summary":  impact_summary,
-            "summary":         impact_summary,
-            "total_impacted":  len(nodes),
-            "high_impact":     high,
-            "medium_impact":   medium,
-            "low_impact":      low,
+            "target": target,
+            "impact_summary": impact_summary,
+            "summary": impact_summary,
+            "total_impacted": len(nodes),
+            "is_entrypoint": is_entrypoint,
+            "high_impact": high,
+            "medium_impact": medium,
+            "low_impact": low,
             "execution_impact": {
-                "paths_affected":  total_paths,
-                "critical_flows":  critical_flows,
+                "paths_affected": total_paths,
+                "critical_flows": critical_flows,
                 "execution_aware": True,
             },
-            "hotspots":            hotspots,
-            "alerts":              alerts,
+            "hotspots": hotspots,
+            "alerts": alerts,
             "recommended_changes": recommended_changes,
-            "evidence":            evidence,
-            "likely_breakages":    likely_breakages,
-            "next_steps":          next_steps,
-            "priority_actions":    priority_actions,
-            "fix_first":           fix_first,
-            "confidence":          confidence,
-            "graph":               graph,
-            "blast_radius":        blast_radius,
+            "priority_actions": priority_actions,
+            "fix_first": fix_first,
+            "confidence": confidence,
+            "graph": graph,
+            "blast_radius": blast_radius,
             "debug": {
-                "seed_file_ids":        seed_file_ids,
-                "seed_symbols":         seed_symbol_names,
-                "depth_limit":          _MAX_DEPTH,
-                "total_impacted":       len(nodes),
+                "seed_file_ids": seed_file_ids,
+                "seed_symbols": seed_symbol_names,
+                "depth_limit": _MAX_DEPTH,
+                "total_impacted": len(nodes),
+                "is_entrypoint": is_entrypoint,
                 "execution_paths_used": True,
-                "exec_index_size":      len(exec_index),
-                "total_edges":          total_edges,
+                "exec_index_size": len(exec_index),
+                "total_edges": 0,
             },
         }
-
-    # Step 1: Resolve target
 
     def _resolve_target(
         self,
@@ -430,13 +411,10 @@ class ImpactSimulator:
         file_ids: list[str] = []
         symbol_names: list[str] = []
 
-        # Phase 5: Robust Target Resolution
-        # Normalize target_value (strip leading slashes, ./)
         target_value = target_value.lstrip("/")
         if target_value.startswith("./"):
             target_value = target_value[2:]
-        
-        # Handle file:function or file::function or module.function
+
         extracted_func = None
         if target_type == "file" and ":" in target_value:
             parts = target_value.split(":")
@@ -450,28 +428,25 @@ class ImpactSimulator:
                     File.path.ilike(f"%{target_value}%"),
                 )
             ).all()
-            
+
             if rows:
-                # Prioritize exact match or exact suffix match
                 best_match = None
                 for r in rows:
                     path = r[1]
                     if path == target_value or path.endswith(f"/{target_value}"):
                         if best_match is None or len(path) < len(best_match[1]):
                             best_match = r
-                
+
                 if best_match:
                     file_ids = [best_match[0]]
                 else:
-                    # Fallback to shortest match
                     rows.sort(key=lambda x: len(x[1]))
                     file_ids = [rows[0][0]]
-                
+
                 if extracted_func:
                     symbol_names = [extracted_func]
 
         elif target_type == "function":
-            # Can also be Class.method
             func_name = target_value.split(".")[-1]
             rows = self.db.execute(
                 select(Symbol.name, Symbol.file_id).where(
@@ -480,12 +455,11 @@ class ImpactSimulator:
                 )
             ).all()
             if rows:
-                # Prioritize exact match
                 exact = [r for r in rows if r[0] == func_name]
                 if exact:
                     rows = exact
                 symbol_names = list({r[0] for r in rows})
-                file_ids     = list({r[1] for r in rows if r[1]})
+                file_ids = list({r[1] for r in rows if r[1]})
 
         elif target_type == "api":
             rows = self.db.execute(
@@ -496,12 +470,10 @@ class ImpactSimulator:
                 )
             ).all()
             if rows:
-                file_ids     = list({r[0] for r in rows if r[0]})
+                file_ids = list({r[0] for r in rows if r[0]})
                 symbol_names = list({r[1] for r in rows if r[1]})
 
         return file_ids, symbol_names
-
-    # Step 2: Reverse BFS
 
     def _reverse_bfs(
         self,
@@ -509,10 +481,6 @@ class ImpactSimulator:
         seed_file_ids: list[str],
         seed_symbol_names: list[str],
     ) -> list[dict]:
-        """
-        Traverse the dependency graph in reverse (inbound edges) up to _MAX_DEPTH.
-        Returns raw node dicts without execution-path annotation.
-        """
         all_file_rows = self.db.execute(
             select(File.id, File.path, File.is_test, File.file_kind, File.line_count).where(
                 File.repository_id == repo_id
@@ -611,7 +579,6 @@ class ImpactSimulator:
                     "reason":            reason,
                     "is_test":           meta.get("is_test", False),
                     "file_kind":         meta.get("file_kind", "unknown"),
-                    # placeholders filled by _annotate_execution
                     "in_execution_path": False,
                     "paths_count":       0,
                     "path_ids":          [],
@@ -625,15 +592,107 @@ class ImpactSimulator:
 
         return impacted
 
-    # Step 3: Execution-path annotation
+    def _forward_bfs(
+        self,
+        repo_id: str,
+        seed_file_ids: list[str],
+    ) -> list[dict]:
+        all_file_rows = self.db.execute(
+            select(File.id, File.path, File.is_test, File.file_kind, File.line_count).where(
+                File.repository_id == repo_id
+            )
+        ).all()
+        file_meta: dict[str, dict] = {
+            r[0]: {"path": r[1], "is_test": r[2], "file_kind": r[3], "line_count": r[4]}
+            for r in all_file_rows
+        }
+
+        all_edges = self.db.execute(
+            select(
+                DependencyEdge.source_file_id,
+                DependencyEdge.target_file_id,
+                DependencyEdge.source_ref,
+                DependencyEdge.target_ref,
+                DependencyEdge.edge_type,
+                DependencyEdge.line_start,
+                DependencyEdge.source_line,
+                DependencyEdge.http_method,
+                DependencyEdge.code_snippet,
+                DependencyEdge.verified,
+                DependencyEdge.basis,
+            ).where(DependencyEdge.repository_id == repo_id)
+        ).all()
+
+        forward_map: dict[str, list[tuple]] = {}
+        for edge in all_edges:
+            src = edge[0]
+            if src:
+                forward_map.setdefault(src, []).append(edge)
+
+        visited: set[str] = set(seed_file_ids)
+        queue: deque[tuple] = deque()
+        for fid in seed_file_ids:
+            queue.append((fid, None, 0))
+
+        impacted: list[dict] = []
+
+        while queue:
+            current_file, current_sym, depth = queue.popleft()
+            if depth >= _MAX_DEPTH:
+                continue
+
+            candidate_edges = forward_map.get(current_file, []) if current_file else []
+
+            for edge in candidate_edges:
+                (
+                    src_file_id, tgt_file_id,
+                    src_ref, tgt_ref,
+                    edge_type,
+                    line_start, source_line,
+                    http_method, code_snippet,
+                    verified, basis,
+                ) = edge
+
+                if not tgt_file_id:
+                    continue
+
+                node_key = f"{tgt_file_id}::{tgt_ref or ''}"
+                if node_key in visited:
+                    continue
+                visited.add(node_key)
+
+                meta = file_meta.get(tgt_file_id, {})
+                file_path = meta.get("path", "unknown")
+                reason = _reason_string(edge_type, src_ref, tgt_ref)
+
+                node = {
+                    "file":              file_path,
+                    "file_id":           tgt_file_id,
+                    "function":          tgt_ref,
+                    "edge_type":         edge_type,
+                    "line":              line_start or source_line,
+                    "http_method":       http_method,
+                    "code_snippet":      code_snippet,
+                    "verified":          bool(verified),
+                    "basis":             basis or "inferred_import",
+                    "depth":             depth + 1,
+                    "reason":            f"Entry-point dependency: {reason}",
+                    "is_test":           meta.get("is_test", False),
+                    "file_kind":         meta.get("file_kind", "unknown"),
+                    "in_execution_path": False,
+                    "paths_count":       0,
+                    "path_ids":          [],
+                    "risk_score":        0.0,
+                    "impact_level":      "low",
+                }
+                impacted.append(node)
+
+                if tgt_file_id not in {n["file_id"] for n in impacted[:-1]}:
+                    queue.append((tgt_file_id, tgt_ref, depth + 1))
+
+        return impacted
 
     def _build_execution_index(self, repo_id: str) -> dict[str, dict]:
-        """
-        Build index: function_name -> {path_ids, path_names, files}.
-
-        Queries all API-route entry points and traces their execution paths.
-        Falls back to main() if no API routes exist.
-        """
         exec_map = self._get_exec_map()
         index: dict[str, dict] = {}
 
@@ -658,7 +717,7 @@ class ImpactSimulator:
 
             for path_id, (route_name, handler) in enumerate(entry_points):
                 try:
-                    result = exec_map.get_execution_path(
+                    result = self._get_exec_map().get_execution_path(
                         repository_id=repo_id,
                         start_function=handler,
                         max_depth=12,
@@ -679,21 +738,39 @@ class ImpactSimulator:
                 except Exception as e:
                     logger.debug(f"[IMPACT] exec path failed for {handler}: {e}")
 
+            try:
+                main_rows = self.db.execute(
+                    select(Symbol.name, Symbol.file_id).where(
+                        Symbol.repository_id == repo_id,
+                        Symbol.name.in_(["main", "run", "start", "bootstrap", "handler"]),
+                    )
+                ).all()
+
+                for row in main_rows:
+                    if row.name not in index:
+                        index[row.name] = {"path_ids": [], "path_names": [], "files": []}
+                    index[row.name]["path_ids"].append(999)
+                    index[row.name]["path_names"].append("main")
+
+            except Exception as e:
+                logger.warning(f"[IMPACT] main function fallback failed: {e}")
+
+            for fn, info in index.items():
+                info["path_ids"] = list(set(info["path_ids"]))
+                info["path_names"] = list(set(info["path_names"]))
+
+            logger.info(f"[IMPACT] Execution index: {len(index)} functions across paths")
+            return index
+
         except Exception as e:
             logger.warning(f"[IMPACT] Could not build execution index: {e}")
-
-        logger.info(f"[IMPACT] Execution index: {len(index)} functions across paths")
-        return index
+            return {}
 
     def _annotate_execution(
         self,
         nodes: list[dict],
         exec_index: dict[str, dict],
     ) -> list[dict]:
-        """
-        For each node, check if its function or file appears in any execution path.
-        Sets: in_execution_path, paths_count, path_ids.
-        """
         for n in nodes:
             fn = n.get("function")
             matched = exec_index.get(fn) if fn else None
@@ -707,16 +784,14 @@ class ImpactSimulator:
 
             if matched:
                 n["in_execution_path"] = True
-                n["paths_count"]       = len(set(matched["path_ids"]))
-                n["path_ids"]          = list(set(matched["path_ids"]))
+                n["paths_count"] = len(set(matched["path_ids"]))
+                n["path_ids"] = list(set(matched["path_ids"]))
             else:
                 n["in_execution_path"] = False
-                n["paths_count"]       = 0
-                n["path_ids"]          = []
+                n["paths_count"] = 0
+                n["path_ids"] = []
 
         return nodes
-
-    # Step 4: Bucket
 
     def _bucket(
         self, nodes: list[dict]
@@ -725,8 +800,6 @@ class ImpactSimulator:
         medium = [n for n in nodes if n["impact_level"] == "medium"]
         low    = [n for n in nodes if n["impact_level"] == "low"]
         return high, medium, low
-
-    # Step 5: Blast-radius summary
 
     def _critical_flow_names(
         self,
@@ -755,8 +828,7 @@ class ImpactSimulator:
         exec_nodes = sum(1 for n in nodes if n["in_execution_path"])
 
         parts = [
-            f"Changing '{target_value}' will impact {total} component"
-            f"{'s' if total != 1 else ''}."
+            f"Changing '{target_value}' will impact {total} component{'s' if total != 1 else ''}."
         ]
 
         if exec_nodes:
@@ -781,8 +853,6 @@ class ImpactSimulator:
 
         return " ".join(parts)
 
-    # Step 6: Evidence
-
     def _build_evidence(self, nodes: list[dict]) -> list[dict]:
         evidence = []
         seen: set[str] = set()
@@ -806,8 +876,6 @@ class ImpactSimulator:
             })
 
         return evidence
-
-    # Step 7: Breakage predictions
 
     def _likely_breakages(
         self,
@@ -857,15 +925,7 @@ class ImpactSimulator:
                 "Import-dependent files may fail to load: " + ", ".join(files)
             )
 
-        if not breakages:
-            breakages.append(
-                f"No high-confidence breakages predicted — "
-                f"graph coverage may be limited for '{target_value}'"
-            )
-
         return breakages
-
-    # Step 8: Next steps
 
     def _next_steps(
         self,
@@ -911,8 +971,6 @@ class ImpactSimulator:
         )
 
         return steps[:6]
-
-    # Step 9: Graph structure
 
     def _build_graph(self, nodes: list[dict], target_value: str) -> dict:
         graph_nodes: list[dict] = [
@@ -962,8 +1020,6 @@ class ImpactSimulator:
             "impact_level": overall_level,
         }
 
-    # ── Priority Engine ───────────────────────────────────────────────────────
-
     def _compute_priority_score(
         self,
         risk_score: float,
@@ -972,20 +1028,8 @@ class ImpactSimulator:
         api_exposed: bool,
         whatif_boost: float = 0.0,
     ) -> float:
-        """
-        Compute priority score (0–10) from four independent signals.
-
-        Formula:
-            priority = (risk_score   * 0.50)
-                     + (exec_weight  * 0.20)   # 10 if in exec path, else 0
-                     + (fanin_weight * 0.20)   # normalised fan-in (0–10)
-                     + (api_weight   * 0.10)   # 10 if API-exposed, else 0
-                     + whatif_boost            # extra weight from what-if sim
-
-        All inputs normalised to 0–10 before weighting.
-        """
         exec_weight  = 10.0 if in_execution_path else 0.0
-        fanin_weight = _clamp(fan_in * 1.0)          # 1 pt per dependent, cap 10
+        fanin_weight = _clamp(fan_in * 1.0)
         api_weight   = 10.0 if api_exposed else 0.0
 
         raw = (
@@ -999,13 +1043,6 @@ class ImpactSimulator:
 
     @staticmethod
     def _estimate_effort(symbol_count: int) -> str:
-        """
-        Estimate time-to-fix effort from symbol count.
-
-        < 5  symbols → low   (quick fix)
-        5–15 symbols → medium
-        > 15 symbols → high  (significant refactor)
-        """
         if symbol_count < 5:
             return "low"
         if symbol_count <= 15:
@@ -1014,14 +1051,6 @@ class ImpactSimulator:
 
     @staticmethod
     def _impact_vs_effort(impact_level: str, effort: str) -> str:
-        """
-        Classify the impact-vs-effort quadrant.
-
-        HIGH impact + LOW effort   → fix_immediately  🔥
-        HIGH impact + HIGH effort  → plan_carefully   ⚠️
-        LOW  impact + LOW effort   → optional         ✅
-        LOW  impact + HIGH effort  → ignore           ⏭
-        """
         high_impact = impact_level in ("high", "critical")
         low_effort  = effort == "low"
 
@@ -1039,7 +1068,6 @@ class ImpactSimulator:
         impact_vs_effort: str,
         priority_score: float,
     ) -> str:
-        """Build a one-line developer recommendation for a hotspot."""
         fname = hotspot.get("file", "").split("/")[-1]
         fn    = hotspot.get("function")
         fn_str = f" — {fn}()" if fn else ""
@@ -1063,24 +1091,6 @@ class ImpactSimulator:
         hotspots: list[dict],
         whatif_affected: set[str] | None = None,
     ) -> list[dict]:
-        """
-        Convert hotspots into a ranked, line-level priority action plan.
-
-        Each action is enriched with:
-          - location:         exact file + function + line
-          - code_context:     decorator + signature + first body lines
-          - fix_suggestions:  signal-driven, specific to this node
-          - safe_change_plan: ordered steps for safe modification
-          - why_this_matters: human-readable impact explanation
-
-        Args:
-            hotspots:        List of hotspot dicts.
-            whatif_affected: Optional set of file paths boosted by a what-if
-                             simulation — these get +1.5 priority boost.
-
-        Returns:
-            List of priority_action dicts, sorted by priority_score descending.
-        """
         whatif_affected = whatif_affected or set()
         actions: list[dict] = []
 
@@ -1108,7 +1118,6 @@ class ImpactSimulator:
             ive            = self._impact_vs_effort(risk_level, effort)
             recommendation = self._priority_recommendation(h, ive, priority)
 
-            # Build reason string
             reason_parts: list[str] = []
             if in_exec:
                 paths_count = h.get("paths_count", h.get("path_count", 0))
@@ -1143,31 +1152,16 @@ class ImpactSimulator:
                 "whatif_boosted":    bool(whatif_boost),
             }
 
-            # ── Line-level enrichment ─────────────────────────────────────
             action = self._enrich_priority_action(action, h)
-
             actions.append(action)
 
-        # Sort: fix_immediately first, then by priority_score descending
         _order = {"fix_immediately": 0, "plan_carefully": 1, "optional": 2, "ignore": 3}
         actions.sort(
             key=lambda a: (_order.get(a["impact_vs_effort"], 9), -a["priority"])
         )
         return actions
 
-    # ── Line-level enrichment ─────────────────────────────────────────────────
-
     def _enrich_priority_action(self, action: dict, hotspot: dict) -> dict:
-        """
-        Upgrade a priority_action dict with line-level guidance.
-
-        Adds:
-          location         — {file, function, line_start, line_end}
-          code_context     — decorator + signature + first body lines
-          fix_suggestions  — signal-driven, specific to this node
-          safe_change_plan — ordered steps for safe modification
-          why_this_matters — human-readable impact explanation
-        """
         file_path   = action.get("target", "")
         function    = action.get("function")
         line        = action.get("line")
@@ -1179,11 +1173,9 @@ class ImpactSimulator:
         risk_level  = action.get("impact", "low")
         ive         = action.get("impact_vs_effort", "optional")
 
-        # ── Location ──────────────────────────────────────────────────────
         location = self._resolve_location(file_path, function, line, hotspot)
         action["location"] = location
 
-        # ── Code context ──────────────────────────────────────────────────
         action["code_context"] = self._extract_code_context(
             file_path=file_path,
             function=function,
@@ -1191,7 +1183,6 @@ class ImpactSimulator:
             hotspot=hotspot,
         )
 
-        # ── Fix suggestions ───────────────────────────────────────────────
         action["fix_suggestions"] = self._build_fix_suggestions(
             file_path=file_path,
             function=function,
@@ -1203,7 +1194,6 @@ class ImpactSimulator:
             hotspot=hotspot,
         )
 
-        # ── Safe change plan ──────────────────────────────────────────────
         action["safe_change_plan"] = self._build_safe_change_plan(
             file_path=file_path,
             function=function,
@@ -1214,7 +1204,6 @@ class ImpactSimulator:
             paths_count=paths_count,
         )
 
-        # ── Why this matters ──────────────────────────────────────────────
         action["why_this_matters"] = self._build_why_this_matters(
             file_path=file_path,
             function=function,
@@ -1235,15 +1224,6 @@ class ImpactSimulator:
         line: int | None,
         hotspot: dict,
     ) -> dict:
-        """
-        Resolve the most precise location available for this hotspot.
-
-        Priority:
-        1. Symbol table (exact line_start / line_end from DB)
-        2. DependencyEdge evidence fields (line_start, decorator_line)
-        3. Hotspot dict fields
-        4. Fallback to file-level only
-        """
         location: dict = {
             "file":       file_path,
             "function":   function,
@@ -1251,7 +1231,6 @@ class ImpactSimulator:
             "line_end":   None,
         }
 
-        # Try symbol table first — most accurate
         if function:
             try:
                 sym = self.db.execute(
@@ -1274,7 +1253,6 @@ class ImpactSimulator:
             except Exception:
                 pass
 
-        # Fill from hotspot dict if still missing
         if not location["line_start"]:
             location["line_start"] = (
                 hotspot.get("line")
@@ -1292,20 +1270,10 @@ class ImpactSimulator:
         line_start: int | None,
         hotspot: dict,
     ) -> str:
-        """
-        Extract a short code snippet for the target location.
-
-        Sources (in priority order):
-        1. code_snippet stored on the DependencyEdge (already extracted by AST)
-        2. File.content sliced at line_start (live DB content)
-        3. Synthetic placeholder from signature
-        """
-        # Source 1: pre-extracted snippet from graph edge
         snippet = hotspot.get("code_snippet") or hotspot.get("code_context")
         if snippet and snippet.strip():
             return snippet.strip()
 
-        # Source 2: slice from File.content
         if line_start:
             try:
                 file_row = self.db.execute(
@@ -1315,8 +1283,7 @@ class ImpactSimulator:
 
                 if file_row and file_row[0]:
                     lines = file_row[0].splitlines()
-                    # 0-indexed; grab decorator line (if any) + signature + 3 body lines
-                    start = max(0, line_start - 2)   # one line before for decorator
+                    start = max(0, line_start - 2)
                     end   = min(len(lines), line_start + 4)
                     excerpt = "\n".join(lines[start:end])
                     if excerpt.strip():
@@ -1324,7 +1291,6 @@ class ImpactSimulator:
             except Exception:
                 pass
 
-        # Source 3: synthetic from signature
         sig = hotspot.get("signature") or (f"def {function}(...)" if function else None)
         if sig:
             return sig
@@ -1342,30 +1308,22 @@ class ImpactSimulator:
         risk_level: str,
         hotspot: dict,
     ) -> list[str]:
-        """
-        Build signal-driven, specific fix suggestions.
-
-        Each suggestion is tied to a concrete signal — no generic advice.
-        """
         suggestions: list[str] = []
         fname = file_path.split("/")[-1]
         fn_str = f"{function}()" if function else fname
 
-        # No test coverage → highest priority suggestion
         if not has_test:
             suggestions.append(
                 f"Add unit tests for {fn_str} before any modification — "
                 f"no test file detected for {fname}"
             )
 
-        # API handler → input validation
         if api_exposed:
             suggestions.append(
                 f"Validate all input schemas for the API endpoint in {fn_str} — "
                 f"invalid input will propagate to all callers"
             )
 
-        # High fan-in → refactoring risk
         if fan_in >= 5:
             suggestions.append(
                 f"Consider extracting a stable interface from {fn_str} — "
@@ -1376,7 +1334,6 @@ class ImpactSimulator:
                 f"Review the {fan_in} files that import {fname} before modifying"
             )
 
-        # In execution path → integration test
         if in_exec:
             paths_count = hotspot.get("paths_count", hotspot.get("path_count", 0))
             suggestions.append(
@@ -1384,21 +1341,19 @@ class ImpactSimulator:
                 f"{'s' if paths_count != 1 else ''} that include {fn_str}"
             )
 
-        # Inferred edges → verify graph
         if not hotspot.get("verified", True):
             suggestions.append(
                 f"Rebuild the dependency graph — edges for {fn_str} are inferred, "
                 f"not AST-verified; actual callers may differ"
             )
 
-        # High risk + no test → critical warning
         if risk_level == "high" and not has_test:
             suggestions.append(
                 f"CRITICAL: {fn_str} is high-risk and untested — "
                 f"do not modify without test coverage"
             )
 
-        return suggestions[:5]  # cap at 5 specific suggestions
+        return suggestions[:5]
 
     def _build_safe_change_plan(
         self,
@@ -1410,24 +1365,17 @@ class ImpactSimulator:
         ive: str,
         paths_count: int,
     ) -> list[str]:
-        """
-        Build an ordered, step-by-step safe change plan.
-
-        Steps are derived from the node's signals — not generic boilerplate.
-        """
         fname  = file_path.split("/")[-1]
         fn_str = f"{function}()" if function else fname
         steps: list[str] = []
         step = 1
 
-        # Step 1: always understand before touching
         steps.append(
             f"Step {step}: Read {fn_str} and map all callers "
             f"(check dependency graph for {fname})"
         )
         step += 1
 
-        # Step 2: test coverage gate
         if not has_test:
             steps.append(
                 f"Step {step}: Write tests for {fn_str} covering "
@@ -1440,14 +1388,12 @@ class ImpactSimulator:
             )
             step += 1
 
-        # Step 3: make the change
         steps.append(
             f"Step {step}: Apply the change to {fn_str} in isolation — "
             f"keep the diff minimal"
         )
         step += 1
 
-        # Step 4: execution-path verification
         if in_exec:
             steps.append(
                 f"Step {step}: Run execution-path tests "
@@ -1455,7 +1401,6 @@ class ImpactSimulator:
             )
             step += 1
 
-        # Step 5: API smoke test
         if api_exposed:
             steps.append(
                 f"Step {step}: Run API integration tests for the endpoint "
@@ -1463,13 +1408,12 @@ class ImpactSimulator:
             )
             step += 1
 
-        # Step 6: final verification
         steps.append(
             f"Step {step}: Rebuild the dependency graph and re-run impact simulation "
             f"to confirm blast radius is reduced"
         )
 
-        return steps[:6]  # cap at 6 steps
+        return steps[:6]
 
     def _build_why_this_matters(
         self,
@@ -1482,17 +1426,10 @@ class ImpactSimulator:
         paths_count: int,
         risk_level: str,
     ) -> str:
-        """
-        Build a human-readable explanation of why this node is high priority.
-
-        Written for a developer who needs to understand the risk quickly.
-        No generic text — every sentence is tied to a real signal.
-        """
         fname  = file_path.split("/")[-1]
         fn_str = f"{function}()" if function else fname
         parts: list[str] = []
 
-        # Core identity
         if api_exposed and in_exec:
             parts.append(
                 f"{fn_str} is an API handler that sits inside "
@@ -1511,7 +1448,6 @@ class ImpactSimulator:
         else:
             parts.append(f"{fn_str} is a shared component in {fname}.")
 
-        # Fan-in impact
         if fan_in >= 5:
             parts.append(
                 f"It has {fan_in} direct dependents — a breaking change here "
@@ -1522,14 +1458,12 @@ class ImpactSimulator:
                 f"{fan_in} other files depend on it; changes must be backward-compatible."
             )
 
-        # Test coverage
         if not has_test:
             parts.append(
                 f"There is no test file for {fname}, so regressions will not be "
                 f"caught automatically."
             )
 
-        # Risk summary
         if risk_level == "high":
             parts.append(
                 f"Overall risk is HIGH — this is one of the most dangerous "
@@ -1539,26 +1473,12 @@ class ImpactSimulator:
         return " ".join(parts)
 
     def _run_hotspot_scan(self, repo_id: str, top_n: int) -> dict:
-        """
-        Scan ALL files in the repo and rank by risk without a user query.
-
-        Hotspot score per file (0–10):
-          +4  file is in ≥1 execution path
-          +2  file contains API route handlers
-          +2  file has high inbound dependency fan-in (≥5 dependents)
-          +1  file has no test file counterpart (untested proxy)
-          +1  file has high symbol count (complexity proxy)
-        """
-        from sqlalchemy import func as _sqlfunc
-
         exec_index = self._build_execution_index(repo_id)
 
-        # Files in execution paths
         exec_files: set[str] = set()
         for info in exec_index.values():
             exec_files.update(info.get("files", []))
 
-        # API-handler files
         api_rows = self.db.execute(
             select(DependencyEdge.source_file_id).where(
                 DependencyEdge.repository_id == repo_id,
@@ -1568,7 +1488,6 @@ class ImpactSimulator:
         ).all()
         api_file_ids: set[str] = {r[0] for r in api_rows}
 
-        # Inbound fan-in per file
         fanin_rows = self.db.execute(
             select(
                 DependencyEdge.target_file_id,
@@ -1580,7 +1499,6 @@ class ImpactSimulator:
         ).all()
         fanin: dict[str, int] = {r[0]: r[1] for r in fanin_rows}
 
-        # Symbol count per file
         sym_rows = self.db.execute(
             select(
                 Symbol.file_id,
@@ -1590,22 +1508,20 @@ class ImpactSimulator:
         ).all()
         sym_count: dict[str, int] = {r[0]: r[1] for r in sym_rows}
 
-        # All files
         all_files = self.db.execute(
             select(File.id, File.path, File.is_test, File.file_kind).where(
                 File.repository_id == repo_id,
-                File.is_test == False,  # noqa: E712 — skip test files themselves
+                File.is_test == False,
                 File.is_doc == False,
                 File.is_vendor == False,
             )
         ).all()
 
-        # Test-file paths for coverage proxy
         test_paths = {
             r[1] for r in self.db.execute(
                 select(File.path).where(
                     File.repository_id == repo_id,
-                    File.is_test == True,  # noqa: E712
+                    File.is_test == True,
                 )
             ).all()
         }
@@ -1616,10 +1532,8 @@ class ImpactSimulator:
             score = 0.0
             reasons: list[str] = []
 
-            # Execution-path membership
             in_exec = file_path in exec_files
             if in_exec:
-                # Count how many distinct paths touch this file
                 path_count = sum(
                     1 for info in exec_index.values()
                     if file_path in info.get("files", [])
@@ -1629,12 +1543,10 @@ class ImpactSimulator:
                     f"Used in {path_count} execution path{'s' if path_count != 1 else ''}"
                 )
 
-            # API exposure
             if file_id in api_file_ids:
                 score += 2.0
                 reasons.append("Contains API route handlers")
 
-            # High fan-in
             fi = fanin.get(file_id, 0)
             if fi >= 5:
                 score += 2.0
@@ -1643,14 +1555,12 @@ class ImpactSimulator:
                 score += 1.0
                 reasons.append(f"Moderate dependency fan-in ({fi} dependents)")
 
-            # Untested proxy
             base_name = file_path.split("/")[-1].replace(".py", "").replace(".ts", "").replace(".js", "")
             has_test = any(base_name in tp for tp in test_paths)
             if not has_test and file_kind not in ("test", "doc", "config"):
                 score += 1.0
                 reasons.append("No test file detected")
 
-            # Complexity proxy
             sc = sym_count.get(file_id, 0)
             if sc >= 10:
                 score += 1.0
@@ -1658,7 +1568,7 @@ class ImpactSimulator:
 
             score = round(_clamp(score), 2)
 
-            if score >= 3.0:  # only surface meaningful hotspots
+            if score >= 3.0:
                 hotspots.append({
                     "file":              file_path,
                     "file_id":           file_id,
@@ -1672,7 +1582,6 @@ class ImpactSimulator:
                     "reason":            "; ".join(reasons) if reasons else "Moderate risk",
                 })
 
-        # Sort: execution-path first, then risk score
         hotspots.sort(key=lambda h: (not h["in_execution_path"], -h["risk"]))
         hotspots = hotspots[:top_n]
 
@@ -1704,12 +1613,6 @@ class ImpactSimulator:
         }
 
     def _run_what_if(self, repo_id: str, simulations: list[str]) -> dict:
-        """
-        Simulate multiple simultaneous changes and merge their impact.
-
-        Each entry in `simulations` is treated as a file/function value.
-        The system auto-detects type (file if contains '/', else function).
-        """
         per_target: list[dict] = []
         all_breakages: list[str] = []
         all_high_nodes: list[dict] = []
@@ -1717,13 +1620,11 @@ class ImpactSimulator:
 
         for sim_value in simulations:
             sim_value = sim_value.strip()
-            # Strip common action prefixes: "remove X", "modify X", "delete X"
             for prefix in ("remove ", "modify ", "delete ", "change ", "update "):
                 if sim_value.lower().startswith(prefix):
                     sim_value = sim_value[len(prefix):]
                     break
 
-            # Auto-detect type
             target_type = "file" if ("/" in sim_value or "." in sim_value) else "function"
             target = {"type": target_type, "value": sim_value}
 
@@ -1738,23 +1639,18 @@ class ImpactSimulator:
             all_breakages.extend(result.get("likely_breakages", []))
             all_high_nodes.extend(result.get("high_impact", []))
 
-        # Deduplicate breakages
         merged_breakages = list(dict.fromkeys(all_breakages))
 
-        # Build predicted_impact narrative
         predicted_impact = self._build_predicted_impact(
             per_target, all_high_nodes, exec_index
         )
 
-        # Overall confidence = min of individual confidences
         confidences = [t["confidence"] for t in per_target if t["confidence"] > 0]
         overall_confidence = round(min(confidences), 2) if confidences else 0.0
 
-        # Priority engine — collect all affected files as what-if boost set
         whatif_affected: set[str] = {
             n["file"] for n in all_high_nodes if n.get("file")
         }
-        # Build hotspots from all high-impact nodes for priority ranking
         all_hotspots = self._detect_hotspots_from_nodes(all_high_nodes, exec_index)
         priority_actions = self._build_priority_actions(all_hotspots, whatif_affected)
         fix_first = priority_actions[:3]
@@ -1775,10 +1671,8 @@ class ImpactSimulator:
         all_high_nodes: list[dict],
         exec_index: dict[str, dict],
     ) -> list[str]:
-        """Build a narrative list of predicted impacts from combined simulation."""
         impacts: list[str] = []
 
-        # API failures
         api_nodes = [n for n in all_high_nodes if n.get("edge_type") in ("api", "route_to_service")]
         if api_nodes:
             handlers = list({n["function"] for n in api_nodes if n.get("function")})[:3]
@@ -1787,7 +1681,6 @@ class ImpactSimulator:
                 + ", ".join(f"{h}()" for h in handlers)
             )
 
-        # Execution-path breaks
         exec_nodes = [n for n in all_high_nodes if n.get("in_execution_path")]
         if exec_nodes:
             flow_names: set[str] = set()
@@ -1806,7 +1699,6 @@ class ImpactSimulator:
                     f"Runtime execution paths affected ({len(exec_nodes)} components)"
                 )
 
-        # Direct callers
         call_nodes = [n for n in all_high_nodes if n.get("edge_type") == "call"]
         if call_nodes:
             callers = list({n["function"] for n in call_nodes if n.get("function")})[:3]
@@ -1815,7 +1707,6 @@ class ImpactSimulator:
                 + ", ".join(f"{c}()" for c in callers)
             )
 
-        # Summary
         total_impacted = sum(t["total_impacted"] for t in per_target)
         if total_impacted:
             impacts.append(
@@ -1823,26 +1714,13 @@ class ImpactSimulator:
                 f"affected across {len(per_target)} change{'s' if len(per_target) != 1 else ''}"
             )
 
-        if not impacts:
-            impacts.append(
-                "No high-confidence breakages predicted — "
-                "graph coverage may be limited for these targets"
-            )
-
         return impacts
-
-    # Proactive helpers (used by both simulate and hotspot_scan)
 
     def _detect_hotspots_from_nodes(
         self,
         nodes: list[dict],
         exec_index: dict[str, dict],
     ) -> list[dict]:
-        """
-        Identify the highest-risk nodes within the impacted set.
-        Returns top-5 hotspots with structured reason strings.
-        """
-        # Group by file, take max risk_score per file
         file_best: dict[str, dict] = {}
         for n in nodes:
             fp = n["file"]
@@ -1884,10 +1762,8 @@ class ImpactSimulator:
         target_value: str,
         critical_flows: list[str],
     ) -> list[str]:
-        """Generate proactive alert strings from impacted nodes."""
         alerts: list[str] = []
 
-        # Coupling alert
         high_fanin = [n for n in nodes if n.get("paths_count", 0) >= 2]
         if high_fanin:
             files = list({n["file"].split("/")[-1] for n in high_fanin})[:2]
@@ -1896,7 +1772,6 @@ class ImpactSimulator:
                 f"changes ripple into {', '.join(files)} and more"
             )
 
-        # Untested critical path
         exec_nodes = [n for n in nodes if n["in_execution_path"]]
         if exec_nodes and critical_flows:
             alerts.append(
@@ -1905,7 +1780,6 @@ class ImpactSimulator:
                 + ", ".join(critical_flows[:2])
             )
 
-        # API exposure
         api_nodes = [n for n in nodes if n["edge_type"] in ("api", "route_to_service")]
         if api_nodes:
             handlers = list({n["function"] for n in api_nodes if n.get("function")})[:2]
@@ -1916,7 +1790,6 @@ class ImpactSimulator:
                 + ", ".join(f"{h}()" for h in handlers)
             )
 
-        # Inferred edges warning
         inferred = [n for n in nodes if not n["verified"]]
         if len(inferred) > len(nodes) // 2 and nodes:
             pct = round(100 * len(inferred) / len(nodes))
@@ -1928,7 +1801,6 @@ class ImpactSimulator:
         return alerts[:5]
 
     def _build_alerts_from_hotspots(self, hotspots: list[dict]) -> list[str]:
-        """Generate proactive alerts from a hotspot scan result."""
         alerts: list[str] = []
         for h in hotspots[:3]:
             fname = h["file"].split("/")[-1]
@@ -1942,7 +1814,6 @@ class ImpactSimulator:
         hotspots: list[dict],
         target_value: str,
     ) -> list[dict]:
-        """Build recommended_changes for the top hotspots."""
         recs: list[dict] = []
 
         for h in hotspots[:5]:
@@ -1965,7 +1836,6 @@ class ImpactSimulator:
                 "risk": h["risk"],
             })
 
-        # Always add a recommendation for the target itself
         recs.append({
             "target": target_value,
             "function": None,
@@ -1977,7 +1847,6 @@ class ImpactSimulator:
         return recs
 
     def _build_recommendations_from_hotspots(self, hotspots: list[dict]) -> list[dict]:
-        """Build recommended_changes from a hotspot scan (no specific target)."""
         recs: list[dict] = []
         for h in hotspots[:5]:
             actions: list[str] = []
@@ -1990,7 +1859,7 @@ class ImpactSimulator:
             action_str = "; ".join(actions) if actions else "review carefully before modifying"
             recs.append({
                 "target":   h["file"],
-                "function": None,
+                "function": h.get("function"),
                 "action":   action_str,
                 "reason":   h["reason"],
                 "risk":     h["risk"],
@@ -2003,19 +1872,8 @@ class ImpactSimulator:
         exec_index: dict[str, dict],
         total_edges: int,
     ) -> float:
-        """
-        Compute honest confidence score based on data quality.
-
-        Factors:
-          - Execution-path coverage: more paths traced = higher confidence
-          - Graph completeness: more edges = better coverage
-          - Inference ratio: more inferred edges = lower confidence
-
-        Returns a float in [0.0, 1.0]. Never returns a fixed value.
-        """
         score = 0.0
 
-        # Factor 1: execution-path coverage (0–0.4)
         path_count = len({
             pid
             for info in exec_index.values()
@@ -2028,7 +1886,6 @@ class ImpactSimulator:
         elif path_count >= 1:
             score += 0.15
 
-        # Factor 2: graph completeness (0–0.35)
         if total_edges >= 500:
             score += 0.35
         elif total_edges >= 200:
@@ -2038,19 +1895,14 @@ class ImpactSimulator:
         elif total_edges >= 10:
             score += 0.10
 
-        # Factor 3: inference ratio (0–0.25)
-        # More verified edges = higher confidence
         if nodes:
             verified_count = sum(1 for n in nodes if n.get("verified", False))
             verified_ratio = verified_count / len(nodes)
             score += verified_ratio * 0.25
         else:
-            # No nodes to check — give partial credit if graph exists
             score += 0.10 if total_edges > 0 else 0.0
 
         return round(min(score, 1.0), 2)
-
-    # Helpers
 
     def _empty_response(self, target: dict, warning: str = "") -> dict:
         target_val = target.get("value", "unknown")

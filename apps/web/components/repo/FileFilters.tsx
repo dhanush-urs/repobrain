@@ -82,7 +82,7 @@ const guessRole = (path: string, defaultRole?: string | null) => {
   if (p.includes('retrieval') || p.includes('embeddings') || p.includes('vector')) return 'RETRIEVAL';
   if (p.includes('agent') || p.includes('llm')) return 'AGENT';
   if (p.includes('utils/') || p.includes('helpers/')) return 'UTIL';
-  if (p.includes('db/') || p.includes('database/')) return 'DATABASE';
+  if (p.includes('/db/') || p.includes('/database/')) return 'DATABASE';
   if (defaultRole && defaultRole !== 'unknown') return defaultRole.toUpperCase();
   return null;
 };
@@ -93,11 +93,21 @@ export function FileFilters({ repoId, files }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const selectedFileId = searchParams.get("file");
+  const pathParam = searchParams.get("path");
   const lineParam = searchParams.get("line");
   const highlightLines = lineParam ? [parseInt(lineParam, 10)].filter(n => !isNaN(n)) : undefined;
 
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("all");
+
+  useEffect(() => {
+    if (pathParam && files.length > 0) {
+      const targetFile = files.find(f => f.path === pathParam);
+      if (targetFile) {
+        router.replace(`?file=${targetFile.id}`, { scroll: false });
+      }
+    }
+  }, [pathParam, files, router]);
   const [sortMode, setSortMode] = useState<SortMode>("importance");
   const [visibleCount, setVisibleCount] = useState(100);
 

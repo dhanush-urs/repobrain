@@ -136,8 +136,8 @@ export function RepoSummaryGrid({ repo, overviewInsights, isIndexing }: Props) {
       : null;
 
   const architectureLabel =
-    !isIndexing && overviewInsights?.architectureMode
-      ? overviewInsights.architectureMode
+    !isIndexing && overviewInsights?.architecturePattern
+      ? overviewInsights.architecturePattern
           .replace(/_/g, " ")
           .replace(/\b\w/g, (c) => c.toUpperCase())
       : null;

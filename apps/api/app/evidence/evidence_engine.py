@@ -346,7 +346,9 @@ class EvidenceEngine:
     
     def _calculate_overall_confidence(self, evidence_set: EvidenceSet) -> float:
         """Calculate overall confidence from evidence."""
-        if evidence_set.total_evidence_count == 0:
+        # Count actual evidence items instead of relying on cached count
+        total_count = self._count_total_evidence(evidence_set)
+        if total_count == 0:
             return 0.0
         
         # Average confidence of all evidence items

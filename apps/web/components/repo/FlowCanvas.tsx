@@ -253,31 +253,7 @@ export function FlowCanvas({ repoId, initialMode, initialQuery, initialChanged }
             Dependency Flow
           </button>
 
-          {/* Divider */}
-          <span className="text-slate-800 text-xs">|</span>
 
-          {/* Advanced manual modes */}
-          {(["route", "file", "function", "impact"] as FlowMode[]).map(m => {
-            const cfg = MODE_CONFIG[m];
-            return (
-              <button
-                key={m}
-                onClick={() => { setMode(m); setQueryInput(""); setFlowData(null); setError(null); setSelectedNode(null); }}
-                className={cn(
-                  "flex items-center gap-2 h-8 px-3 rounded-md text-[11px] font-semibold transition-all border",
-                  mode === m
-                    ? "bg-indigo-500/10 border-indigo-500/20 text-indigo-400"
-                    : "border-white/5 text-slate-500 hover:text-slate-300 hover:bg-white/5"
-                )}
-              >
-                {m === "route" && <ArrowRight size={14} />}
-                {m === "file" && <FileCode size={14} />}
-                {m === "function" && <Search size={14} />}
-                {m === "impact" && <Zap size={14} />}
-                {cfg.label}
-              </button>
-            );
-          })}
         </div>
 
         {/* Input row — hidden for primary mode (no input needed) */}

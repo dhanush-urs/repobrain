@@ -171,127 +171,37 @@ class ArchitectureAgentV2:
             fan_in[tgt_path] += 1
             edge_details.append((src_path, tgt_path, edge))
 
-        # ── Findings ──────────────────────────────────────────────────────────
-        findings: list[Finding] = []
-
-        # Finding type 1: Architectural layer violations
-        # e.g., data layer importing from presentation layer
-        violation_pairs: list[tuple[str, str, DependencyEdge]] = []
-        for src_path, tgt_path, edge in edge_details:
-            src_layer = path_layer.get(src_path, "other")
-            tgt_layer = path_layer.get(tgt_path, "other")
-            src_rank = _LAYER_RANK.get(src_layer, 0)
-            tgt_rank = _LAYER_RANK.get(tgt_layer, 0)
-            # Violation: lower layer imports from higher layer
-            if src_rank < tgt_rank and src_layer not in ("test", "other") and tgt_layer not in ("test", "other", "utility"):
-                violation_pairs.append((src_path, tgt_path, edge))
-
-        # Group violations by source file to avoid flooding
-        violation_by_src: dict[str, list[tuple]] = defaultdict(list)
-        for src, tgt, e in violation_pairs:
-            violation_by_src[src].append((src, tgt, e))
-
-        for src_path, vlist in list(violation_by_src.items())[:8]:
-            src_layer = path_layer.get(src_path, "other")
-            tgt_path, _, edge = vlist[0]
-            tgt_layer = path_layer.get(tgt_path, "other")
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"`{src_path.rsplit('/',1)[-1]}` ({src_layer} layer) imports from `{tgt_path.rsplit('/',1)[-1]}` ({tgt_layer} layer)",
-                severity="medium",
-                evidence=[Evidence(
-                    file=src_path,
-                    start_line=edge.line_start or 1,
-                    end_line=edge.line_end or (edge.line_start or 1),
-                    symbol=edge.source_ref,
-                    source_excerpt=edge.code_snippet,
-                    reason=f"{src_layer.capitalize()} layer should not depend on {tgt_layer} layer (inverted dependency direction)",
-                )],
-                impact="Architecture becomes harder to reason about; changes in higher layers force changes in lower layers",
-                recommendation=f"Extract the dependency from `{src_path.rsplit('/',1)[-1]}` behind an interface, or reconsider the module placement",
-                tags=["architecture", "layer-violation"],
-            ))
-
-        # Finding type 2: Circular dependencies
+        # ── Cycle Detection ──────────────────────────────────────────────────
         cycles = _detect_cycles(adj)
-        for cycle in cycles[:5]:
-            # Find the edge in the cycle for evidence
-            cycle_edge: DependencyEdge | None = None
-            cycle_src = cycle[0] if cycle else ""
-            cycle_tgt = cycle[1] if len(cycle) > 1 else ""
-            for src, tgt, e in edge_details:
-                if src == cycle_src and tgt == cycle_tgt:
-                    cycle_edge = e
-                    break
 
-            ev = [Evidence(
-                file=cycle_src,
-                start_line=cycle_edge.line_start or 1 if cycle_edge else 1,
-                end_line=cycle_edge.line_end or 1 if cycle_edge else 1,
-                symbol=cycle_edge.source_ref if cycle_edge else None,
-                source_excerpt=cycle_edge.code_snippet if cycle_edge else None,
-                reason=f"This file is part of a circular dependency chain: {' → '.join(cycle)}",
-            )]
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"Circular dependency: {' → '.join(f.rsplit('/',1)[-1] for f in cycle)}",
-                severity="high",
-                evidence=ev,
-                impact="Circular imports can cause import errors, make testing difficult, and prevent clean refactoring",
-                recommendation=f"Break the cycle by extracting shared logic from `{cycle[0].rsplit('/',1)[-1]}` into a utility module that both files can import",
-                tags=["architecture", "circular-dependency"],
-            ))
-
-        # Finding type 3: High coupling (fan-out > 15 — depends on too many modules)
-        HIGH_FAN_OUT = 15
-        for path, count in sorted(fan_out.items(), key=lambda x: -x[1])[:5]:
-            if count < HIGH_FAN_OUT:
-                continue
-            # Find a representative outbound edge for evidence
-            rep_edge: DependencyEdge | None = None
-            for src, tgt, e in edge_details:
-                if src == path:
-                    rep_edge = e
-                    break
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"`{path.rsplit('/',1)[-1]}` has high fan-out: imports from {count} modules",
-                severity="medium",
-                evidence=[Evidence(
-                    file=path,
-                    start_line=rep_edge.line_start or 1 if rep_edge else 1,
-                    end_line=rep_edge.line_end or 1 if rep_edge else 1,
-                    source_excerpt=rep_edge.code_snippet if rep_edge else None,
-                    reason=f"This file imports from {count} other modules — high coupling",
-                )],
-                impact="Changes in any of the {count} dependencies may require changes here; difficult to test in isolation",
-                recommendation="Consider breaking this module into smaller, more focused units with fewer dependencies",
-                tags=["architecture", "high-coupling", "fan-out"],
-            ))
-
-        # Finding type 4: Hub files (fan-in > 10 — many modules depend on this)
-        HIGH_FAN_IN = 10
-        for path, count in sorted(fan_in.items(), key=lambda x: -x[1])[:5]:
-            if count < HIGH_FAN_IN:
-                continue
-            rep_edge = next(
-                (e for s, t, e in edge_details if t == path), None
-            )
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"`{path.rsplit('/',1)[-1]}` is a dependency hub: {count} modules import it",
-                severity="low",
-                evidence=[Evidence(
-                    file=path,
-                    start_line=rep_edge.line_start or 1 if rep_edge else 1,
-                    end_line=rep_edge.line_end or 1 if rep_edge else 1,
-                    source_excerpt=rep_edge.code_snippet if rep_edge else None,
-                    reason=f"{count} files import from this module — high fan-in",
-                )],
-                impact="Changes to this file have wide blast radius; bugs here affect the entire codebase",
-                recommendation="Ensure this file is thoroughly tested and well-documented; consider splitting into sub-modules",
-                tags=["architecture", "hub-file", "fan-in"],
-            ))
+        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        from app.agents.v2.llm_helper import ask_llm_for_findings
+        
+        # Serialize the context for the LLM
+        data_context = "Architecture Context:\n"
+        data_context += f"Layers: {layer_counts}\n"
+        
+        data_context += "Edge Connections (Sample):\n"
+        for src_path, tgt_path, _ in edge_details[:100]:
+             data_context += f"  {src_path} imports {tgt_path}\n"
+             
+        data_context += f"Cycles detected: {cycles[:5]}\n"
+        
+        data_context += "High fan-out (Coupling):\n"
+        for path, count in sorted(fan_out.items(), key=lambda x: -x[1])[:10]:
+             data_context += f"  {path}: {count} outbound\n"
+             
+        data_context += "High fan-in (Hubs):\n"
+        for path, count in sorted(fan_in.items(), key=lambda x: -x[1])[:10]:
+             data_context += f"  {path}: {count} inbound\n"
+             
+        system_prompt = (
+            "You are an expert software architect analyzing a codebase's dependency graph. "
+            "Identify architectural violations, tight coupling, circular dependencies, and hub files. "
+            "Base your findings STRICTLY on the provided data context."
+        )
+        
+        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
 
         severity_counts = count_by_severity(findings)
 

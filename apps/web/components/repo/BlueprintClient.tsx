@@ -11,6 +11,31 @@ import { getBlueprint, generateBlueprint, type BlueprintResult } from "@/lib/api
 
 type Props = { repoId: string };
 
+/* ─── Evidence Types & Helpers ─────────────────────────────────────────────── */
+
+type EvidenceRef = {
+  source_type: string;
+  file?: string;
+  line?: number;
+  line_end?: number;
+  symbol?: string;
+  basis?: string;
+  details?: string;
+};
+
+function formatEvidence(e: EvidenceRef): string {
+  const parts: string[] = [];
+  if (e.file) parts.push(e.file.split("/").pop() || e.file);
+  if (e.line) parts.push(`L${e.line}${e.line_end && e.line_end !== e.line ? `-${e.line_end}` : ""}`);
+  if (e.symbol) parts.push(e.symbol);
+  if (e.basis) parts.push(e.basis);
+  return parts.join(" · ") || e.source_type;
+}
+
+function formatEvidenceArray(evidence: EvidenceRef[]): string {
+  return evidence.map(formatEvidence).join("; ");
+}
+
 /* ─── Primitives ──────────────────────────────────────────────────────────── */
 
 function Section({ title, icon, children, defaultOpen = true, badge }: {
@@ -46,9 +71,13 @@ function CopyBtn({ text, label = "Copy" }: { text: string; label?: string }) {
 }
 
 function Tag({ children, color }: { children: React.ReactNode; color?: string }) {
+  // Safety: prevent objects from being rendered as children (which causes React errors)
+  const safeChildren = typeof children === 'object' && children !== null
+    ? JSON.stringify(children)
+    : children;
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border border-white/[0.05] ${color || "bg-white/[0.06] text-muted-foreground"}`}>
-      {children}
+      {safeChildren}
     </span>
   );
 }
@@ -91,8 +120,8 @@ function RepoOverviewSection({ data }: { data: any }) {
         <div>
           <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/50 mb-1.5">Evidence</p>
           <div className="flex flex-wrap gap-1.5">
-            {data.type_evidence.map((e: string, i: number) => (
-              <span key={i} className="text-[11px] font-mono bg-white/[0.04] rounded px-2 py-0.5 text-muted-foreground/70">{e}</span>
+            {data.type_evidence.map((e: EvidenceRef, i: number) => (
+              <span key={i} className="text-[11px] font-mono bg-white/[0.04] rounded px-2 py-0.5 text-muted-foreground/70">{formatEvidence(e)}</span>
             ))}
           </div>
         </div>
@@ -120,8 +149,8 @@ function ArchAnalysisSection({ data }: { data: any }) {
         <div>
           <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/50 mb-1.5">Evidence</p>
           <div className="flex flex-wrap gap-1.5">
-            {data.evidence.map((e: string, i: number) => (
-              <span key={i} className="text-[11px] font-mono bg-white/[0.04] rounded px-2 py-0.5 text-muted-foreground/70">{e}</span>
+            {data.evidence.map((e: EvidenceRef, i: number) => (
+              <span key={i} className="text-[11px] font-mono bg-white/[0.04] rounded px-2 py-0.5 text-muted-foreground/70">{formatEvidence(e)}</span>
             ))}
           </div>
         </div>
@@ -155,9 +184,9 @@ function TechStackSection({ data }: { data: Record<string, any> }) {
               {items.map((t: any) => (
                 <div key={t.name} className="group relative">
                   <Tag>{t.name}</Tag>
-                  {t.evidence && (
+                  {t.evidence?.length > 0 && (
                     <span className="absolute bottom-full left-0 mb-1 hidden group-hover:block text-[10px] bg-black/80 text-white rounded px-2 py-1 whitespace-nowrap z-10">
-                      {t.evidence}
+                      {formatEvidenceArray(t.evidence)}
                     </span>
                   )}
                 </div>

@@ -67,3 +67,12 @@ class Repository(Base):
     snapshots = relationship("RepoSnapshot", back_populates="repository", cascade="all, delete-orphan")
     intelligence = relationship("RepoIntelligence", back_populates="repository", uselist=False, cascade="all, delete-orphan")
     pipeline_runs = relationship("RepositoryPipelineRun", back_populates="repository", cascade="all, delete-orphan")
+    
+    # ORM/Database Evidence (Part D)
+    orm_models = relationship("OrmModelEvidence", back_populates="repository", cascade="all, delete-orphan")
+    repository_evidence = relationship("RepositoryEvidence", back_populates="repository", cascade="all, delete-orphan")
+    database_clients = relationship("DatabaseClientEvidence", back_populates="repository", cascade="all, delete-orphan")
+    orm_queries = relationship("OrmQueryEvidence", back_populates="repository", cascade="all, delete-orphan")
+    raw_sql = relationship("RawSqlEvidence", back_populates="repository", cascade="all, delete-orphan")
+    database_engines = relationship("DatabaseEngineEvidence", back_populates="repository", cascade="all, delete-orphan")
+    orm_evidence = relationship("OrmEvidence", back_populates="repository", uselist=False, cascade="all, delete-orphan")

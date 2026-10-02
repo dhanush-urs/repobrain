@@ -1,0 +1,190 @@
+{
+  "meta": {
+    "report_version": "1.0",
+    "generated_at": "2026-09-29T14:59:00+05:30",
+    "audit_phase": "Phase 4I",
+    "playwright_version": "1.63.0",
+    "browser": "Chromium (Playwright bundled)",
+    "frontend_url": "http://localhost:3000",
+    "backend_url": "http://localhost:8000",
+    "spec_file": "apps/web/e2e/repobrain-audit.spec.ts",
+    "spec_lines": 1050,
+    "runtime_seconds": 222,
+    "exit_code": 0
+  },
+  "environment": {
+    "os": "macOS (arm64)",
+    "next_version": "15.1.0",
+    "react_version": "19.0.0-rc",
+    "package_manager": "pnpm 10.6.1",
+    "frontend_status": "RUNNING",
+    "backend_status": "RUNNING",
+    "total_repos": 9,
+    "ready_repos": 5,
+    "failed_repos": 1,
+    "cloning_repos": 2,
+    "indexing_repos": 1
+  },
+  "test_counts": {
+    "total_planned": 67,
+    "total_executed": 67,
+    "passed": 67,
+    "failed": 0,
+    "playwright_exit": "PASS",
+    "business_level_fail": 6,
+    "business_level_partial": 4,
+    "business_level_pass": 57
+  },
+  "performance": {
+    "landing_ttfb_ms": 99,
+    "landing_dcl_ms": 140,
+    "landing_load_ms": 335,
+    "landing_interactive_ms": 140,
+    "overview_load_ms": 2620,
+    "backend_health_ms": 15,
+    "repos_api_ms": 52
+  },
+  "data_accuracy": {
+    "repo_name_display": "MATCH",
+    "total_files_display": "MATCH",
+    "primary_language": "MATCH",
+    "status_badges": "MATCH",
+    "architecture_type": "MATCH",
+    "repo_type": "MATCH",
+    "graph_nodes": 37,
+    "graph_edges": 19,
+    "search_results": 5,
+    "blueprint_content_chars": 44548,
+    "files_count": 942
+  },
+  "bugs": [
+    {
+      "id": "UI-002",
+      "severity": "P0",
+      "severity_label": "CRITICAL",
+      "title": "Ask Repo /ask-v2 backend endpoint crashes — AskRepoPipeline missing _rank_and_deduplicate",
+      "component": "Backend: apps/api AskRepoPipeline | Frontend: apps/web/lib/api.ts:278",
+      "endpoint": "POST /api/v1/repos/{id}/ask-v2",
+      "error": "'AskRepoPipeline' object has no attribute '_rank_and_deduplicate'",
+      "response_mode": "error",
+      "answer_returned": "Not found in repository context",
+      "root_cause": "BACKEND_BUG",
+      "reproducibility": "100%",
+      "impact": "Ask Repo core intelligence feature completely non-functional for all repositories",
+      "fix_hint": "Add missing _rank_and_deduplicate method to AskRepoPipeline class, OR revert frontend to call /ask instead of /ask-v2"
+    },
+    {
+      "id": "UI-003",
+      "severity": "P2",
+      "severity_label": "HIGH",
+      "title": "ContributionHistoryChart CORS error — cache-control header blocked by GitHub API preflight",
+      "component": "Frontend: components/repo/ContributionHistoryChart.tsx",
+      "console_error": "Access to fetch at 'https://api.github.com/repos/sequelize/sequelize/stats/commit_activity' from origin 'http://localhost:3000' has been blocked by CORS policy: Request header field cache-control is not allowed by Access-Control-Allow-Headers in preflight response.",
+      "root_cause": "FRONTEND_BUG",
+      "reproducibility": "100%",
+      "impact": "Contribution history chart non-functional for all repositories",
+      "fix_hint": "Route GitHub API calls through the Next.js backend proxy OR remove cache-control headers from cross-origin GitHub fetch"
+    },
+    {
+      "id": "UI-005",
+      "severity": "P2",
+      "severity_label": "HIGH",
+      "title": "Invalid repo UUID shows raw Next.js RSC payload, not user-friendly 404",
+      "component": "Frontend: apps/web/app/repos/[repoId]/page.tsx",
+      "steps": "Navigate to /repos/00000000-0000-0000-0000-000000000000",
+      "expected": "User-friendly 404 or 'Repository not found' message",
+      "actual": "HTTP 200, raw Next.js RSC chunk payload in body",
+      "root_cause": "FRONTEND_BUG",
+      "reproducibility": "100%",
+      "impact": "No graceful 404 UX for invalid/deleted repos",
+      "fix_hint": "Add notFound() in getRepoById server component or add 404 redirect in page.tsx when API returns null"
+    },
+    {
+      "id": "UI-006",
+      "severity": "P1",
+      "severity_label": "HIGH",
+      "title": "Ask Repo error state displayed as normal chat message — no visual distinction or retry button",
+      "component": "Frontend: components/repo/AskRepoChat.tsx",
+      "context": "When backend returns mode=error, the UI displays the error answer text as a chat bubble with no error badge, no retry CTA, indistinguishable from a successful but empty answer",
+      "root_cause": "FRONTEND_UX",
+      "reproducibility": "100% when backend returns mode=error",
+      "impact": "Users cannot tell when a question failed vs legitimately returned no results",
+      "fix_hint": "In AskRepoChat, check response.mode === 'error' and render a dedicated error UI with retry button"
+    },
+    {
+      "id": "UI-004",
+      "severity": "P3",
+      "severity_label": "LOW",
+      "title": "Pipeline timeline component not visible on ready repositories",
+      "component": "Frontend: components/repo/PipelineTimeline.tsx",
+      "actual": "No element with selector [class*='pipeline'] found on ready repo overview",
+      "root_cause": "UNKNOWN — may be intentional (conditionally hidden on ready repos) or bug",
+      "reproducibility": "100% on ready repos",
+      "impact": "Users cannot see indexing stage timeline for completed repos",
+      "fix_hint": "Inspect PipelineTimeline render conditions; if intentionally hidden on ready, document this"
+    },
+    {
+      "id": "UI-001",
+      "severity": "P3",
+      "severity_label": "LOW",
+      "title": "Submit button not disabled on empty URL input",
+      "component": "Frontend: components/forms/CreateRepoForm.tsx",
+      "actual": "Submit button remains active when input is blank; clicking shows empty validation string",
+      "root_cause": "FRONTEND_UX",
+      "reproducibility": "100%",
+      "impact": "Minor UX friction — user must submit to see validation",
+      "fix_hint": "Set disabled={!inputUrl.trim()} on the submit button"
+    }
+  ],
+  "passing_features": [
+    "Landing page render (H1, form, recent repos)",
+    "Repository status badge accuracy (MATCH for all checked repos)",
+    "Repository overview metrics display (files, language, architecture, type)",
+    "Language distribution chart (SVG rendered)",
+    "Graph visualization (37 nodes, 19 edges, 16 SVG elements)",
+    "Navigation (all routes 200 OK)",
+    "Browser back/forward navigation",
+    "Page refresh retains content",
+    "Semantic search (5 results)",
+    "Blueprint page render (44,548 chars)",
+    "Ask Repo UI components (input, button, 8 suggestion chips)",
+    "Loading spinner (appears/disappears correctly)",
+    "Ask textarea disabled during processing",
+    "Evidence panel toggle (expand/collapse)",
+    "Multi-turn conversation (3 turns, correct repo IDs)",
+    "Conversation cleared on repo switch",
+    "Error display for failed repos",
+    "Responsive design (desktop/laptop/tablet/mobile — no overflow)",
+    "Accessibility (0 unlabeled inputs, 0 unnamed buttons)",
+    "Keyboard navigation (Tab traversal works)",
+    "Performance (TTFB 99ms, Load 335ms)",
+    "Files page (942 files displayed)",
+    "No duplicate API requests",
+    "API proxy rewrites (/api/v1/* → backend)"
+  ],
+  "console_logs": {
+    "landing": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "overview": {
+      "errors": 2,
+      "warnings": 0,
+      "error_details": [
+        "CORS: cache-control not allowed in GitHub API preflight",
+        "net::ERR_FAILED (GitHub API request failure)"
+      ]
+    }
+  },
+  "network": {
+    "landing_api_calls": 0,
+    "overview_api_calls": 5,
+    "overview_4xx_5xx": 0,
+    "no_excessive_duplicates": true
+  },
+  "screenshots_count": 57,
+  "screenshots_dir": "apps/web/artifacts/playwright/screenshots/",
+  "logs_dir": "apps/web/artifacts/playwright/logs/",
+  "verdict": "PARTIAL",
+  "verdict_reason": "Infrastructure, navigation, data display, and graph features work correctly. Core intelligence (Ask Repo /ask-v2) is non-functional due to backend crash. CORS issue breaks contribution chart. Invalid repo IDs show raw RSC payload instead of user-friendly 404."
+}

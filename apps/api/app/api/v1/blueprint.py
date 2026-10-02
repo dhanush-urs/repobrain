@@ -1,9 +1,10 @@
 """
-blueprint.py — Repository Reconstruction Engine API
+blueprint.py — Evidence-Backed Repository Reconstruction Engine API
 
 GET  /api/v1/repos/{repo_id}/blueprint               — fetch cached blueprint
-POST /api/v1/repos/{repo_id}/blueprint/generate      — generate / regenerate
+POST /api/v1/repos/{repo_id}/blueprint/generate      — generate / regenerate (evidence-backed)
 POST /api/v1/repos/{repo_id}/blueprint/regenerate    — alias for generate
+POST /api/v1/repos/{repo_id}/blueprint/validate      — validate blueprint evidence standards
 
 GET  /api/v1/repos/{repo_id}/blueprint/apis          — API specification only
 GET  /api/v1/repos/{repo_id}/blueprint/models        — data models only
@@ -21,37 +22,48 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from functools import lru_cache
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.db.models.repository import Repository
+from app.schemas.blueprint import (
+    BlueprintFullResponse,
+    BlueprintGenerateRequest,
+    BlueprintSubSectionResponse,
+    BlueprintValidationConfig,
+    BlueprintValidationResult,
+)
 from app.services.blueprint_service import BlueprintService
+from app.services.blueprint_validator import BlueprintValidator, validate_blueprint
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["blueprint"])
 
 # In-memory cache with LRU eviction to prevent memory leaks
 # Max 100 entries, approx 10MB per blueprint = 1GB max memory
-from functools import lru_cache
-
-_blueprint_cache: dict[str, dict] = {}
+_blueprint_cache: Dict[str, Dict] = {}
 _active_generations: set[str] = set()
-import threading
 _active_lock = threading.Lock()
+
 
 @lru_cache(maxsize=100)
 def _get_cached_blueprint_lru(repo_id: str) -> bool:
     """LRU cache wrapper for tracking access."""
     return True
 
-def _get_cached_blueprint(repo_id: str) -> dict | None:
+
+def _get_cached_blueprint(repo_id: str) -> Optional[Dict]:
     """Get cached blueprint or None if not cached."""
     return _blueprint_cache.get(repo_id)
 
-def _set_cached_blueprint(repo_id: str, blueprint: dict) -> None:
+
+def _set_cached_blueprint(repo_id: str, blueprint: Dict) -> None:
     """Cache blueprint result with LRU tracking."""
     _blueprint_cache[repo_id] = blueprint
     _get_cached_blueprint_lru(repo_id)  # Update LRU
@@ -59,6 +71,7 @@ def _set_cached_blueprint(repo_id: str, blueprint: dict) -> None:
     if len(_blueprint_cache) > 100:
         oldest_key = next(iter(_blueprint_cache))
         del _blueprint_cache[oldest_key]
+
 
 def _clear_cached_blueprint(repo_id: str) -> None:
     """Clear cached blueprint for a repository."""
@@ -72,7 +85,7 @@ def _get_repo_or_404(repo_id: str, db: Session) -> Repository:
     return repo
 
 
-def _get_cached_or_404(repo_id: str, section: str | None = None):
+def _get_cached_or_404(repo_id: str, section: Optional[str] = None) -> Any:
     cached = _get_cached_blueprint(repo_id)
     if not cached:
         raise HTTPException(
@@ -84,35 +97,58 @@ def _get_cached_or_404(repo_id: str, section: str | None = None):
     return cached
 
 
-# ---------------------------------------------------------------------------
-# Core endpoints
-# ---------------------------------------------------------------------------
+# ============================================================================
+# Request/Response Models for API
+# ============================================================================
 
-@router.get("/repos/{repo_id}/blueprint")
+class GenerateRequest(BaseModel):
+    """Request to generate blueprint."""
+    selected_entrypoint: Optional[str] = None
+    generation_mode: str = "evidence_backed"
+    include_llm_enhancement: bool = True
+
+
+class ValidateRequest(BaseModel):
+    """Request to validate blueprint."""
+    min_verifiable_coverage: float = 0.8
+    min_overall_confidence: int = 50
+
+
+# ============================================================================
+# Core endpoints
+# ============================================================================
+
+@router.get("/repos/{repo_id}/blueprint", response_model=BlueprintFullResponse)
 def get_blueprint(repo_id: str, db: Session = Depends(get_db)):
     """Return cached full blueprint."""
     _get_repo_or_404(repo_id, db)
     return _get_cached_or_404(repo_id)
 
 
-@router.post("/repos/{repo_id}/blueprint/generate")
-def generate_blueprint(repo_id: str, selected_entrypoint: str | None = None, db: Session = Depends(get_db)):
-    """Generate (or regenerate) the full reconstruction blueprint."""
+@router.post("/repos/{repo_id}/blueprint/generate", response_model=BlueprintFullResponse)
+def generate_blueprint(
+    repo_id: str,
+    request: GenerateRequest = GenerateRequest(),
+    db: Session = Depends(get_db),
+):
+    """Generate (or regenerate) the full reconstruction blueprint from RepositoryBrain."""
     repo = _get_repo_or_404(repo_id, db)
-    if not hasattr(repo, "default_branch"):
+    if not hasattr(repo, "default_branch") or not repo.default_branch:
         raise HTTPException(status_code=409, detail="Repository has not been fully ingested yet.")
-        
+
     with _active_lock:
         if repo_id in _active_generations:
-            # If a generation is already running, return 429 or 202 to signal client to wait/poll
-            # Since the frontend might just want to wait, we return 409 Conflict with a specific message
-            # Or we can return 429 Too Many Requests
             raise HTTPException(status_code=429, detail="Blueprint generation is already in progress.")
         _active_generations.add(repo_id)
-        
+
     try:
         service = BlueprintService(db)
-        blueprint = service.generate(repo, selected_entrypoint=selected_entrypoint)
+        blueprint = service.generate(
+            repo,
+            selected_entrypoint=request.selected_entrypoint,
+            generation_mode=request.generation_mode,
+            include_llm_enhancement=request.include_llm_enhancement,
+        )
         _set_cached_blueprint(repo_id, blueprint)
         return blueprint
     except Exception as exc:
@@ -123,57 +159,116 @@ def generate_blueprint(repo_id: str, selected_entrypoint: str | None = None, db:
             _active_generations.discard(repo_id)
 
 
-@router.post("/repos/{repo_id}/blueprint/regenerate")
-def regenerate_blueprint(repo_id: str, selected_entrypoint: str | None = None, db: Session = Depends(get_db)):
+@router.post("/repos/{repo_id}/blueprint/regenerate", response_model=BlueprintFullResponse)
+def regenerate_blueprint(
+    repo_id: str,
+    request: GenerateRequest = GenerateRequest(),
+    db: Session = Depends(get_db),
+):
     """Alias for generate — clears cache and rebuilds."""
     _clear_cached_blueprint(repo_id)
-    return generate_blueprint(repo_id, selected_entrypoint, db)
+    return generate_blueprint(repo_id, request, db)
 
 
-# ---------------------------------------------------------------------------
+@router.post("/repos/{repo_id}/blueprint/validate", response_model=BlueprintValidationResult)
+def validate_blueprint_endpoint(
+    repo_id: str,
+    request: ValidateRequest = ValidateRequest(),
+    db: Session = Depends(get_db),
+):
+    """Validate cached blueprint against evidence-backed standards."""
+    _get_repo_or_404(repo_id, db)
+    cached = _get_cached_blueprint(repo_id)
+    if not cached:
+        raise HTTPException(
+            status_code=404,
+            detail="Blueprint not generated yet. POST to /blueprint/generate first.",
+        )
+
+    # Parse cached blueprint
+    blueprint = BlueprintFullResponse.model_validate(cached)
+
+    # Validate with custom config
+    config = BlueprintValidationConfig(
+        min_verifiable_coverage=request.min_verifiable_coverage,
+        min_overall_confidence=request.min_overall_confidence,
+    )
+    validator = BlueprintValidator(config)
+    return validator.validate(blueprint)
+
+
+# ============================================================================
 # Sub-section endpoints (all require blueprint to exist)
-# ---------------------------------------------------------------------------
+# ============================================================================
 
-@router.get("/repos/{repo_id}/blueprint/apis")
+@router.get("/repos/{repo_id}/blueprint/apis", response_model=BlueprintSubSectionResponse)
 def get_blueprint_apis(repo_id: str, db: Session = Depends(get_db)):
     _get_repo_or_404(repo_id, db)
-    return {"repo_id": repo_id, "apis": _get_cached_or_404(repo_id, "api_specification")}
+    return BlueprintSubSectionResponse(
+        repo_id=repo_id,
+        section="apis",
+        data=_get_cached_or_404(repo_id, "api_architecture"),
+    )
 
 
-@router.get("/repos/{repo_id}/blueprint/models")
+@router.get("/repos/{repo_id}/blueprint/models", response_model=BlueprintSubSectionResponse)
 def get_blueprint_models(repo_id: str, db: Session = Depends(get_db)):
     _get_repo_or_404(repo_id, db)
-    return {"repo_id": repo_id, "data_models": _get_cached_or_404(repo_id, "data_models")}
+    return BlueprintSubSectionResponse(
+        repo_id=repo_id,
+        section="models",
+        data=_get_cached_or_404(repo_id, "data_models"),
+    )
 
 
-@router.get("/repos/{repo_id}/blueprint/workflows")
+@router.get("/repos/{repo_id}/blueprint/workflows", response_model=BlueprintSubSectionResponse)
 def get_blueprint_workflows(repo_id: str, db: Session = Depends(get_db)):
     _get_repo_or_404(repo_id, db)
-    return {"repo_id": repo_id, "workflows": _get_cached_or_404(repo_id, "core_workflows")}
+    return BlueprintSubSectionResponse(
+        repo_id=repo_id,
+        section="workflows",
+        data=_get_cached_or_404(repo_id, "core_workflows"),
+    )
 
 
-@router.get("/repos/{repo_id}/blueprint/risks")
+@router.get("/repos/{repo_id}/blueprint/risks", response_model=BlueprintSubSectionResponse)
 def get_blueprint_risks(repo_id: str, db: Session = Depends(get_db)):
     _get_repo_or_404(repo_id, db)
-    return {"repo_id": repo_id, "risks": _get_cached_or_404(repo_id, "repository_risks")}
+    return BlueprintSubSectionResponse(
+        repo_id=repo_id,
+        section="risks",
+        data=_get_cached_or_404(repo_id, "repository_risks"),
+    )
 
 
-@router.get("/repos/{repo_id}/blueprint/gaps")
+@router.get("/repos/{repo_id}/blueprint/gaps", response_model=BlueprintSubSectionResponse)
 def get_blueprint_gaps(repo_id: str, db: Session = Depends(get_db)):
     _get_repo_or_404(repo_id, db)
-    return {"repo_id": repo_id, "gaps": _get_cached_or_404(repo_id, "gap_analysis")}
+    return BlueprintSubSectionResponse(
+        repo_id=repo_id,
+        section="gaps",
+        data=_get_cached_or_404(repo_id, "gap_analysis"),
+    )
 
 
-@router.get("/repos/{repo_id}/blueprint/confidence")
+@router.get("/repos/{repo_id}/blueprint/confidence", response_model=BlueprintSubSectionResponse)
 def get_blueprint_confidence(repo_id: str, db: Session = Depends(get_db)):
     _get_repo_or_404(repo_id, db)
-    return {"repo_id": repo_id, "confidence": _get_cached_or_404(repo_id, "confidence_report")}
+    return BlueprintSubSectionResponse(
+        repo_id=repo_id,
+        section="confidence",
+        data=_get_cached_or_404(repo_id, "confidence_report"),
+    )
 
 
-@router.get("/repos/{repo_id}/blueprint/rebuild-prompt")
+@router.get("/repos/{repo_id}/blueprint/rebuild-prompt", response_model=BlueprintSubSectionResponse)
 def get_blueprint_rebuild_prompt(repo_id: str, db: Session = Depends(get_db)):
     _get_repo_or_404(repo_id, db)
-    return {"repo_id": repo_id, "rebuild_prompts": _get_cached_or_404(repo_id, "rebuild_prompts")}
+    return BlueprintSubSectionResponse(
+        repo_id=repo_id,
+        section="rebuild_prompt",
+        data=_get_cached_or_404(repo_id, "rebuild_prompts"),
+    )
 
 
 @router.get("/repos/{repo_id}/blueprint/export/json")

@@ -514,7 +514,7 @@ class WorkflowExtractor:
             repository_id=self.repository_id,
             name=f"Queue: {queue_node.name}",
             workflow_type=WorkflowType.QUEUE,
-            dataclass=f"Queue-based flow for {queue_node.name}",
+            description=f"Queue-based flow for {queue_node.name}",
             steps=steps,
             entry_point=queue_node.name,
             exit_points=[steps[-1].symbol_name] if steps else [],

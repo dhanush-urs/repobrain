@@ -52,7 +52,7 @@ async function GraphDataLoader({ repoId }: { repoId: string }) {
   const status = (repo?.status ?? "unknown").toLowerCase();
 
   // Always attempt to fetch graph data — graceful null when unavailable
-  const graphData = await getKnowledgeGraph(repoId, { view: "clusters", max_nodes: 100 }).catch(() => null);
+  const graphData = await getKnowledgeGraph(repoId, { view: "files", max_nodes: 300 }).catch(() => null);
 
   // No graph data yet — inline progressive state, never redirect
   if (!graphData) {

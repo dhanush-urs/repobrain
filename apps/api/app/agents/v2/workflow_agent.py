@@ -230,45 +230,28 @@ class WorkflowAgentV2:
                     "evidence_note": "Traced from application entrypoint via static import graph.",
                 })
 
-        # ── Findings: unverified workflows, missing route handlers ─────────────
-        findings: list[Finding] = []
-
-        low_conf_workflows = [w for w in workflows if w["confidence"] == "low"]
-        if low_conf_workflows:
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"{len(low_conf_workflows)} workflow(s) have low traceability — execution path cannot be verified statically",
-                severity="info",
-                evidence=[Evidence(
-                    file=low_conf_workflows[0]["steps"][0]["file"] if low_conf_workflows[0]["steps"] else "unknown",
-                    start_line=1,
-                    end_line=1,
-                    reason="Most steps in these workflows are UNVERIFIED — inferred from naming only",
-                )],
-                impact="Risk assessments based on these workflows may be inaccurate",
-                recommendation="Improve import graph by ensuring all files have parseable content",
-                tags=["workflow", "low-confidence"],
-            ))
-
-        unverified_steps_total = sum(
-            sum(1 for s in w["steps"] if s["evidence_type"] == "UNVERIFIED")
-            for w in workflows
+        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        from app.agents.v2.llm_helper import ask_llm_for_findings
+        
+        data_context = "Workflow Context:\\n"
+        data_context += f"Routes Found: {len(routes)}\\n"
+        data_context += f"Entrypoints Found: {len(entrypoints)}\\n"
+        
+        data_context += "Traced Workflows (Sample):\\n"
+        for w in workflows[:10]:
+            data_context += f"  Workflow: {w['name']} (Confidence: {w['confidence']})\\n"
+            for s in w["steps"]:
+                data_context += f"    Step {s['step']}: {s['file']} - {s['evidence_type']}\\n"
+                
+        system_prompt = (
+            "You are an expert system analyst tracking execution workflows. "
+            "Review the provided workflow execution traces. Identify issues such as "
+            "low confidence traces (where execution paths cannot be verified statically), "
+            "over-reliance on unverified steps, or critical entrypoints that do not connect to the rest of the application. "
+            "Base your findings STRICTLY on the provided data context."
         )
-        if unverified_steps_total > 0:
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"{unverified_steps_total} workflow step(s) across all traces are labeled UNVERIFIED (inferred, not code-verified)",
-                severity="info",
-                evidence=[Evidence(
-                    file="workflow_analysis",
-                    start_line=0,
-                    end_line=0,
-                    reason=f"{unverified_steps_total} steps could not be verified from import/call graph",
-                )],
-                impact="Flow-based risk assessments may overstate certainty",
-                recommendation="Treat UNVERIFIED steps as hypothetical paths, not confirmed execution paths",
-                tags=["workflow", "unverified-steps"],
-            ))
+        
+        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
 
         return {
             "status": "completed",

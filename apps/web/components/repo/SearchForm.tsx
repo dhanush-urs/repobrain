@@ -214,6 +214,36 @@ export function SearchForm({ repoId, initialQuery = "" }: Props) {
         </div>
       )}
 
+      {/* Empty state - no query entered yet */}
+      {!query && !result && !loading && !error && (
+        <Card className="flex flex-col items-center justify-center py-16 text-center border-white/5 bg-slate-900/20">
+          <Search className="h-10 w-10 text-slate-600 mb-4" />
+          <h3 className="text-base font-semibold text-white mb-2">Start Searching</h3>
+          <p className="text-xs text-slate-500 max-w-sm mb-4">
+            Enter a symbol, concept, route, or code pattern to search across the indexed repository.
+          </p>
+          <div className="flex flex-wrap gap-1.5 justify-center">
+            {["function", "class", "route", "handler", "service", "model", "database", "auth"].map((suggestion) => (
+              <button
+                key={suggestion}
+                onClick={() => handleSearch(suggestion)}
+                className="text-[11px] px-2.5 py-1 rounded border border-white/10 bg-white/[0.02] text-slate-400 hover:text-white hover:border-indigo-500/50 transition-colors"
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* Loading */}
+      {loading && (
+        <div className="flex items-center gap-2 text-sm text-slate-400 py-2">
+          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+          Searching…
+        </div>
+      )}
+
       {/* Results */}
       {result && !loading && (
         <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-300">
@@ -226,7 +256,7 @@ export function SearchForm({ repoId, initialQuery = "" }: Props) {
           {Array.isArray(result.items) && result.items.length > 0 ? (
             <div className="space-y-3">
               {result.items.map((item, idx) => {
-                const matchedLines = Array.isArray(item.matched_lines) ? item.matched_lines : [];
+                let matchedLines = Array.isArray(item.matched_lines) ? item.matched_lines : [];
                 const firstMatchLine = matchedLines.length > 0 ? matchedLines[0] : null;
                 const isHighConfidence = item.score > 0.85;
                 const hasFileId = item.file_id && item.file_id !== "null";

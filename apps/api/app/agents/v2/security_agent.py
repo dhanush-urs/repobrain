@@ -304,15 +304,38 @@ class SecurityAgent:
             if count < 3:
                 deduped.append(f)
                 seen_file_pattern[key] = count + 1
-
-        severity_counts = count_by_severity(deduped)
-        deduped.sort(key=lambda f: {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}.get(f.severity, 5))
+                
+        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        from app.agents.v2.llm_helper import ask_llm_for_findings
+        
+        data_context = "Security Context:\\n"
+        data_context += "Regex-based vulnerability candidates:\\n"
+        for f in deduped[:20]:
+            data_context += f"Candidate: {f.finding}\\n"
+            data_context += f"Severity: {f.severity}\\n"
+            if f.evidence:
+                data_context += f"File: {f.evidence[0].file}:{f.evidence[0].start_line}\\n"
+                data_context += f"Snippet: {f.evidence[0].source_excerpt}\\n"
+            data_context += "---\\n"
+            
+        system_prompt = (
+            "You are an expert security auditor. "
+            "Review the provided list of regex-based vulnerability candidates. "
+            "Many of these might be false positives (e.g., test credentials, example API keys in comments, safe uses of functions). "
+            "Filter out the false positives and return ONLY the true security vulnerabilities. "
+            "Base your findings STRICTLY on the provided data context."
+        )
+        
+        verified_findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
+        
+        severity_counts = count_by_severity(verified_findings)
+        verified_findings.sort(key=lambda f: {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}.get(f.severity, 5))
 
         return {
             "status": "completed",
             "agent": self.AGENT_NAME,
-            "findings": [f.to_dict() for f in deduped[:40]],
-            "findings_count": len(deduped),
+            "findings": [f.to_dict() for f in verified_findings[:40]],
+            "findings_count": len(verified_findings),
             "severity_counts": severity_counts,
             "scan_stats": {
                 "files_scanned": scan_count,

@@ -262,17 +262,17 @@ def _format_context_for_llm(chunks: list[dict], intent: str = "general") -> str:
                             "dependency_impact", "route_feature_impact", "config_impact")
 
     if _is_summary:
-        _MAX_BLOCK_CHARS = 800
-        _MAX_BLOCKS = 6
+        _MAX_BLOCK_CHARS = 1600
+        _MAX_BLOCKS = 10
     elif _is_code:
-        _MAX_BLOCK_CHARS = 600
-        _MAX_BLOCKS = 6
+        _MAX_BLOCK_CHARS = 1200
+        _MAX_BLOCKS = 8
     elif _is_impact:
-        _MAX_BLOCK_CHARS = 500
-        _MAX_BLOCKS = 5
+        _MAX_BLOCK_CHARS = 1000
+        _MAX_BLOCKS = 8
     else:
-        _MAX_BLOCK_CHARS = 450
-        _MAX_BLOCKS = 5
+        _MAX_BLOCK_CHARS = 1000
+        _MAX_BLOCKS = 8
 
     blocks = []
     for idx, c in enumerate(chunks[:_MAX_BLOCKS * 2], 1):  # over-fetch, then cap
@@ -324,20 +324,9 @@ def _format_context_for_llm(chunks: list[dict], intent: str = "general") -> str:
             continue
 
         # For large chunks: extract the smallest window around symbol-bearing lines
-        if len(meaningful_lines) > 15 and not _is_summary:
-            symbol_line_indices = [
-                i for i, l in enumerate(meaningful_lines)
-                if any(tok in l for tok in _SYMBOL_INDICATORS)
-            ]
-            if symbol_line_indices:
-                # Take a ±4 window around the first symbol-bearing line (was ±3)
-                center = symbol_line_indices[0]
-                window_start = max(0, center - 4)
-                window_end = min(len(meaningful_lines), center + 5)
-                meaningful_lines = meaningful_lines[window_start:window_end]
-            else:
-                # No symbol lines — take first 15 meaningful lines (was 12)
-                meaningful_lines = meaningful_lines[:15]
+        # For large chunks: we no longer aggressively crop around the first symbol.
+        # We rely on the character truncation below to cap the block size, ensuring 
+        # we don't throw away valid endpoints or logic just because an import was at the top.
 
         snippet_text = "\n".join(meaningful_lines)
         if len(snippet_text) > _MAX_BLOCK_CHARS:

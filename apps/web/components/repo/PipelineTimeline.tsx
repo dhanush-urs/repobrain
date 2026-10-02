@@ -18,6 +18,7 @@ const STAGES = [
   { id: "parse",    label: "AST Discovery" },
   { id: "semantic", label: "Semantic Enrichment" },
   { id: "graph",    label: "Graph Generation" },
+  { id: "embed",    label: "Embeddings" },
   { id: "finalize", label: "Finalize" },
 ];
 

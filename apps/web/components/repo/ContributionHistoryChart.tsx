@@ -56,11 +56,8 @@ export const ContributionHistoryChart = React.memo(
       }
 
       try {
-        // GitHub commit activity API: 52 weeks of weekly commit counts
-        const res = await fetch(
-          `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/stats/commit_activity`,
-          { headers: { Accept: "application/vnd.github+json" } }
-        );
+        // Use our Next.js proxy to avoid CORS issues
+        const res = await fetch(`/api/github-stats/${parsed.owner}/${parsed.repo}`);
 
         // 202 = GitHub is computing stats — retry after 2s
         if (res.status === 202) {
@@ -73,7 +70,14 @@ export const ContributionHistoryChart = React.memo(
           return;
         }
 
-        const data: Array<{ week: number; total: number }> = await res.json();
+        const data: Array<{ week: number; total: number; days: number[] }> = await res.json();
+        
+        // Handle computing response
+        if (data && typeof data === "object" && "computing" in data) {
+          setTimeout(load, 5000);
+          return;
+        }
+
         if (!Array.isArray(data) || data.length === 0) {
           setError(true);
           return;
@@ -123,7 +127,7 @@ export const ContributionHistoryChart = React.memo(
                 <div className="w-full flex items-end justify-center" style={{ height: "80px" }}>
                   <div
                     className="w-full rounded-t-[3px] bg-white/5"
-                    style={{ height: `${30 + Math.random() * 50}%` }}
+                    style={{ height: `${30 + ((i * 17) % 50)}%` }}
                   />
                 </div>
                 <div className="h-2.5 w-5 rounded bg-white/5" />

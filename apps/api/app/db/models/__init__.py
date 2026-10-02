@@ -13,9 +13,11 @@ from app.db.models.repo_job import RepoJob
 from app.db.models.repo_snapshot import RepoSnapshot
 from app.db.models.repository import Repository
 from app.db.models.repo_intelligence import RepoIntelligence
+from app.db.models.repo_snapshot import RepoSnapshot
 from app.db.models.repository_refresh_job import RepositoryRefreshJob
 from app.db.models.risk_metric import RiskMetric
 from app.db.models.symbol import Symbol
+from app.db.models.symbol_edge import SymbolEdge
 from app.db.models.user import User
 from app.db.models.webhook_event import WebhookEvent
 from app.db.models.repository_pipeline_run import RepositoryPipelineRun
@@ -25,3 +27,14 @@ from app.db.models.intelligence_workflow import IntelligenceWorkflow
 from app.db.models.intelligence_workflow_step import IntelligenceWorkflowStep
 from app.db.models.intelligence_brain_summary import IntelligenceBrainSummary
 from app.db.models.intelligence_version import IntelligenceVersion
+from app.db.models.orm_evidence import (
+    OrmColumnEvidence,
+    OrmRelationshipEvidence,
+    OrmModelEvidence,
+    RepositoryEvidence,
+    DatabaseClientEvidence,
+    OrmQueryEvidence,
+    RawSqlEvidence,
+    DatabaseEngineEvidence,
+    OrmEvidence,
+)

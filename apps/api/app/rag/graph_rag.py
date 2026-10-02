@@ -85,11 +85,17 @@ class GraphRAGResponse:
     confidence: float
     metadata: Dict[str, Any] = field(default_factory=dict)
     
+    @property
+    def evidence(self) -> EvidenceSet:
+        """Expose evidence_set as evidence for backwards compatibility."""
+        return self.evidence_set
+    
     def to_dict(self) -> Dict[str, Any]:
         return {
             "answer": self.answer,
             "retrieval_result": self.retrieval_result.to_dict(),
             "evidence_set": self.evidence_set.to_dict(),
+            "evidence": self.evidence_set.to_dict(),
             "follow_up_questions": self.follow_up_questions,
             "confidence": self.confidence,
             "metadata": self.metadata,
@@ -239,14 +245,41 @@ class GraphRAG:
         
         # Add architecture summary
         arch_summary = self.repository_brain.architecture_summary
+        # Safely get iterable attributes
+        arch_patterns = getattr(arch_summary, 'architecture_patterns', [])
+        if not hasattr(arch_patterns, '__iter__') or isinstance(arch_patterns, (str, bytes)):
+            arch_patterns = []
+        key_components = getattr(arch_summary, 'key_components', [])
+        if not hasattr(key_components, '__iter__') or isinstance(key_components, (str, bytes)):
+            key_components = []
         context_items.append(ContextItem(
             source=ContextSource.REPOSITORY_BRAIN,
-            content=f"Architecture: {arch_summary.primary_architecture}\n"
-                      f"Patterns: {', '.join(arch_summary.architecture_patterns)}\n"
-                      f"Key Components: {', '.join(arch_summary.key_components)}",
+            content=f"Architecture: {getattr(arch_summary, 'primary_architecture', 'Unknown')}\n"
+                      f"Patterns: {', '.join(arch_patterns)}\n"
+                      f"Key Components: {', '.join(key_components)}",
             relevance_score=0.9,
             metadata={"section": "architecture_summary"},
         ))
+        
+        # Add domain summary
+        domain_summary = getattr(self.repository_brain, 'domain_summary', None)
+        if domain_summary:
+            domains = getattr(domain_summary, 'domains', [])
+            if not hasattr(domains, '__iter__') or isinstance(domains, (str, bytes)):
+                domains = []
+            domain_names = []
+            for domain in domains:
+                if isinstance(domain, dict) and 'name' in domain:
+                    domain_names.append(domain['name'])
+                elif isinstance(domain, str):
+                    domain_names.append(domain)
+            if domain_names:
+                context_items.append(ContextItem(
+                    source=ContextSource.REPOSITORY_BRAIN,
+                    content=f"Major Domains: {', '.join(domain_names)}",
+                    relevance_score=0.95,
+                    metadata={"section": "domain_summary"},
+                ))
         
         return context_items, [ContextSource.REPOSITORY_BRAIN]
     
@@ -258,13 +291,27 @@ class GraphRAG:
         context_items = []
         arch_summary = self.repository_brain.architecture_summary
         
+        # Safely get iterable attributes
+        arch_patterns = getattr(arch_summary, 'architecture_patterns', [])
+        if not hasattr(arch_patterns, '__iter__') or isinstance(arch_patterns, (str, bytes)):
+            arch_patterns = []
+        key_components = getattr(arch_summary, 'key_components', [])
+        if not hasattr(key_components, '__iter__') or isinstance(key_components, (str, bytes)):
+            key_components = []
+        data_flow = getattr(arch_summary, 'data_flow', [])
+        if not hasattr(data_flow, '__iter__') or isinstance(data_flow, (str, bytes)):
+            data_flow = []
+        layer_structure = getattr(arch_summary, 'layer_structure', {})
+        if not isinstance(layer_structure, dict):
+            layer_structure = {}
+        
         context_items.append(ContextItem(
             source=ContextSource.REPOSITORY_BRAIN,
-            content=f"Architecture: {arch_summary.primary_architecture}\n"
-                      f"Patterns: {', '.join(arch_summary.architecture_patterns)}\n"
-                      f"Layer Structure: {arch_summary.layer_structure}\n"
-                      f"Key Components: {', '.join(arch_summary.key_components)}\n"
-                      f"Data Flow: {', '.join(arch_summary.data_flow)}",
+            content=f"Architecture: {getattr(arch_summary, 'primary_architecture', 'Unknown')}\n"
+                      f"Patterns: {', '.join(arch_patterns)}\n"
+                      f"Layer Structure: {layer_structure}\n"
+                      f"Key Components: {', '.join(key_components)}\n"
+                      f"Data Flow: {', '.join(data_flow)}",
             relevance_score=1.0,
             metadata={"section": "architecture_summary"},
         ))
@@ -333,6 +380,18 @@ class GraphRAG:
                 content=f"Table: {table['name']}\nFile: {table['file']}",
                 relevance_score=0.8,
                 metadata={"section": "database_tables"},
+            ))
+        
+        # Add repository information if available
+        if hasattr(db_summary, 'repositories') and db_summary.repositories:
+            repo_lines = []
+            for repo in db_summary.repositories[:10]:
+                repo_lines.append(f"Repository: {repo['name']} (Entity: {repo['entity']}, Methods: {', '.join(repo['methods'])})")
+            context_items.append(ContextItem(
+                source=ContextSource.REPOSITORY_BRAIN,
+                content="Repositories:\n" + "\n".join(repo_lines),
+                relevance_score=0.9,
+                metadata={"section": "database_repositories"},
             ))
         
         return context_items, [ContextSource.REPOSITORY_BRAIN]

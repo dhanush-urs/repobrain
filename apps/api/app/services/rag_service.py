@@ -174,7 +174,7 @@ class QueryClassifier:
         if any(x in q for x in ["what does", "calls", "dependencies of", "uses", "invoke"]):
             if "call" in q or "invoke" in q:
                 # Basic heuristic, if they ask what a function calls:
-                if re.search(r"what does .* call", q) or re.search(r"what functions .* use", q):
+                if re.search(r"what does .* call", q) or re.search(r"what functions .* use", q) or re.search(r"calls.*from", q) or re.search(r"what.*made from", q):
                     return {"intent": QueryIntent.SYMBOL_CALLEES, "mode": QueryMode.GENERAL}
 
         if any(x in q for x in ["api", "endpoint", "route", "controller", "post ", "get ", "put ", "patch "]):
@@ -4563,6 +4563,22 @@ class RAGService:
                                         "match_type": "graph_edge",
                                         "score": 0.95
                                     }])
+                            elif intent == QueryIntent.SYMBOL_CALLEES:
+                                file_id_for_symbol = getattr(symbol, "file_id", None)
+                                if file_id_for_symbol:
+                                    edges = self.graph_service.get_file_dependencies(repository_id, file_id_for_symbol)
+                                    if edges:
+                                        lines = []
+                                        for idx, e in enumerate(edges[:15]):
+                                            target = e.target_ref or "unknown"
+                                            lines.append(f"{idx+1}. Calls/Depends on {target} via {e.edge_type}")
+                                        _merge([{
+                                            "file_id": file_id_for_symbol,
+                                            "file_path": getattr(symbol.file, "path", "graph_analysis"),
+                                            "snippet": f"DEPENDENCIES/OUTGOING CALLS FROM {symbol.name}:\n" + "\n".join(lines),
+                                            "match_type": "graph_edge",
+                                            "score": 0.95
+                                        }])
                     except Exception as e:
                         logger.warning(f"Graph structural retrieval failed: {e}")
                         

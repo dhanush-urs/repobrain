@@ -23,6 +23,7 @@ services:
       context: ../../apps/api
       dockerfile: Dockerfile
     container_name: repobrain-api
+    user: root
     command: bash -c "./scripts/check_mounts.sh && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     ports:
       - "8000:8000"
@@ -31,6 +32,8 @@ services:
       - repobrain-data:/app/data
     env_file:
       - ../../.env
+    environment:
+      - DATABASE_URL=postgresql+psycopg://repobrain:repobrain@postgres:5432/repobrain
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,12 +55,15 @@ services:
       context: ../../apps/api
       dockerfile: Dockerfile
     container_name: repobrain-worker
+    user: root
     command: bash -c "./scripts/check_mounts.sh && celery -A app.workers.celery_app.celery_app worker --beat --loglevel=info"
     volumes:
       - ../../apps/api:/app:delegated
       - repobrain-data:/app/data
     env_file:
       - ../../.env
+    environment:
+      - DATABASE_URL=postgresql+psycopg://repobrain:repobrain@postgres:5432/repobrain
     depends_on:
       api:
         condition: service_healthy

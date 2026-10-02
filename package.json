@@ -9,5 +9,8 @@
     "lint:web": "pnpm --filter web lint",
     "format": "echo \"Add formatter later\"",
     "typecheck": "pnpm --filter web typecheck"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0"
   }
 }

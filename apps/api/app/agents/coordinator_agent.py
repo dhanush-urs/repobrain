@@ -1,13 +1,10 @@
 """
 CoordinatorAgent — LLM-powered (Gemini only, with deterministic fallback).
 
-Receives outputs from all deterministic agents and synthesizes:
+Receives outputs from all specialized agents and synthesizes:
   - Overall repository summary
   - Cross-agent insights
   - Prioritized recommendations
-
-STRICT RULE: This is the ONLY agent that may call the LLM.
-All other agents are deterministic.
 
 Falls back to deterministic synthesis if LLM is unavailable.
 """

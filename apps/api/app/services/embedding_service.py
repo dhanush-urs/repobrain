@@ -1,5 +1,8 @@
 from pathlib import Path
 import re
+import logging
+
+logger = logging.getLogger(__name__)
 
 from sqlalchemy import delete, func, select, or_
 from sqlalchemy.orm import Session
@@ -566,7 +569,8 @@ class EmbeddingService:
         snippet, start_line, end_line = self._get_bounded_preview(content, focus_line=focus_line, radius=context_lines, max_lines=(context_lines * 2) + 1)
         
         # Identify which of the match_line_indices fall within this window
-        matched_in_window = [idx for idx in match_line_indices if start_line <= idx <= end_line]
+        # Cap at 5 to avoid highlighting every line when a short query appears on every line
+        matched_in_window = [idx for idx in match_line_indices if start_line <= idx <= end_line][:5]
         
         return snippet, start_line, end_line, matched_in_window
 

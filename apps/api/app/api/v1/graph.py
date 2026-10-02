@@ -10,6 +10,8 @@ from app.db.models.file import File
 from app.services.graph_service import compute_inferred_edges
 from app.services.job_service import JobService
 from app.services.repository_service import RepositoryService
+from app.services.api_execution_service import build_api_execution_graph
+from app.schemas.api_execution import APIExecutionGraphResponse, APIExecutionGraphRequest
 
 router = APIRouter(tags=["graph"])
 
@@ -1102,3 +1104,48 @@ def get_graph_summary(
         )
 
     return summary
+
+
+# ---------------------------------------------------------------------------
+# API Execution Graph endpoint
+# ---------------------------------------------------------------------------
+
+@router.get("/repos/{repo_id}/api-execution-graph")
+def get_api_execution_graph(
+    repo_id: str,
+    include_unverified: bool = Query(default=False, description="Include edges with unverified/inferred provenance"),
+    max_depth: int = Query(default=10, ge=1, le=25, description="Maximum traversal depth"),
+    db: Session = Depends(get_db),
+) -> APIExecutionGraphResponse:
+    """
+    Get the evidence-backed API Execution Graph for a repository.
+    
+    Traces: API Endpoint -> Handler -> Service -> Repository -> Database
+    
+    Only constructs edges with actual repository evidence from Symbol Graph and RepositoryBrain.
+    Does not infer relationships from naming conventions alone.
+    
+    Returns structured execution graph with provenance for each edge.
+    """
+    repository_service = RepositoryService(db)
+    repo = repository_service.get_repository(repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    
+    import time
+    start_time = time.monotonic()
+    
+    graph = build_api_execution_graph(
+        db=db,
+        repository_id=repo_id,
+        include_unverified=include_unverified,
+        max_depth=max_depth,
+    )
+    
+    build_time_ms = int((time.monotonic() - start_time) * 1000)
+    
+    return APIExecutionGraphResponse(
+        graph=graph,
+        build_time_ms=build_time_ms,
+        warnings=graph.metadata.get("warnings", []) if graph.metadata else [],
+    )

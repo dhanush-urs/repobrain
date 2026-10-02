@@ -116,14 +116,57 @@ class QualityAgent:
             if tgt:
                 inbound_count[tgt.path] += 1
 
-        findings: list[Finding] = []
-
-        # ── Finding type 1: Source files with no test coverage ─────────────────
+        # ── Source files (for quality analysis) ─────────────────────────────────
         source_files = [
             f for f in files
             if not f.is_test and not f.is_vendor and not f.is_config
             and f.language in ("Python", "JavaScript", "TypeScript", "Java", "Go", "Ruby")
         ]
+
+        # ── Dead code candidates (0 inbound edges) ──────────────────────────────
+        # Start with files having zero inbound edges as candidates
+        dead_candidates = [
+            f for f in source_files
+            if inbound_count.get(f.path, 0) == 0
+        ]
+
+        # Filter out known legitimate entrypoints to reduce false positives
+        # These patterns indicate legitimate zero-inbound files
+        ENTRYPOINT_PATTERNS = (
+            "main.", "app.", "server.", "run.", "cli.", "entrypoint.",
+            "__main__", "manage.", "wsgi.", "asgi.", "celery.",
+            "conftest.", "pytest.", "test_", "_test.", ".test.", ".spec.",
+            "routes.", "router.", "handler.", "controller.", "api.",
+            "middleware.", "auth.", "security.", "config.", "settings.",
+            "init.", "__init__.", "plugin.", "extension.", "hook."
+        )
+        
+        filtered_candidates = []
+        for f in dead_candidates:
+            path_lower = f.path.lower()
+            basename = f.path.rsplit("/", 1)[-1].lower()
+            stem = basename.rsplit(".", 1)[0] if "." in basename else basename
+            
+            # Check if it matches known entrypoint patterns
+            is_entrypoint = any(pattern in path_lower for pattern in ENTRYPOINT_PATTERNS)
+            is_main_module = stem in ("main", "app", "server", "run", "cli", "manage", "wsgi", "asgi", "celery")
+            is_test_file = f.is_test or any(p in basename for p in ("test_", "_test", ".test", ".spec"))
+            is_config = f.is_config
+            
+            if not (is_entrypoint or is_main_module or is_test_file or is_config):
+                filtered_candidates.append(f)
+        
+        dead_candidates = filtered_candidates
+
+        # ── Basename groups (for duplicate filename detection) ──────────────────
+        basename_groups: dict[str, list[str]] = defaultdict(list)
+        for f in source_files:
+            basename = f.path.rsplit("/", 1)[-1]
+            basename_groups[basename].append(f.path)
+
+        findings: list[Finding] = []
+
+        # ── Finding type 1: Source files with no test coverage ─────────────────
         test_files_set = {
             f.path.rsplit("/", 1)[-1].lower()
             for f in files if f.is_test or _TEST_PATTERNS.search(f.path)
@@ -151,146 +194,54 @@ class QualityAgent:
             if not has_test and is_high_value:
                 untested_service_files.append(sf)
 
-        for sf in untested_service_files[:8]:
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"`{sf.path.rsplit('/',1)[-1]}` has no corresponding test file",
-                severity="medium",
-                evidence=[Evidence(
-                    file=sf.path,
-                    start_line=1,
-                    end_line=1,
-                    reason=f"High-value file (service/route) with no adjacent test_{sf.path.rsplit('/',1)[-1].rsplit('.',1)[0]} test file",
-                )],
-                impact="Regressions in this file cannot be caught automatically",
-                recommendation=f"Add a test file: `test_{sf.path.rsplit('/',1)[-1]}` or `{sf.path.rsplit('/',1)[-1].rsplit('.',1)[0]}.test.{sf.extension or 'py'}`",
-                tags=["quality", "testing", "untested"],
-            ))
-
-        # ── Finding type 2: Large files ────────────────────────────────────────
-        for f in sorted(source_files, key=lambda x: -(x.line_count or 0)):
-            if (f.line_count or 0) < _LARGE_FILE_THRESHOLD:
-                break
-            if len(findings) >= _MAX_FINDINGS:
-                break
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"`{f.path.rsplit('/',1)[-1]}` is {f.line_count} lines — very large file",
-                severity="medium" if (f.line_count or 0) > 1000 else "low",
-                evidence=[Evidence(
-                    file=f.path,
-                    start_line=1,
-                    end_line=f.line_count or 1,
-                    reason=f"File has {f.line_count} lines — large files are harder to navigate and test",
-                )],
-                impact="Large files typically contain multiple responsibilities — harder to test, review, and understand",
-                recommendation="Split into smaller, focused modules of ~200 lines each",
-                tags=["quality", "large-file", "complexity"],
-            ))
-
-        # ── Finding type 3: Overly complex functions ──────────────────────────
+        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        from app.agents.v2.llm_helper import ask_llm_for_findings
+        
+        data_context = "Quality Context:\\n"
+        data_context += "Untested Service/High-Value Files:\\n"
+        for sf in untested_service_files[:10]:
+            data_context += f"  {sf.path}\\n"
+            
+        data_context += "Large Files:\\n"
+        for f in sorted(source_files, key=lambda x: -(x.line_count or 0))[:5]:
+            if (f.line_count or 0) >= _LARGE_FILE_THRESHOLD:
+                data_context += f"  {f.path} ({f.line_count} lines)\\n"
+                
+        data_context += "Overly Complex Functions:\\n"
+        complex_count = 0
         for f in source_files:
-            if not f.content or len(findings) >= _MAX_FINDINGS:
-                break
+            if not f.content or complex_count >= 10:
+                continue
             funcs = _count_function_lines(f.content)
             for start_line, line_count, func_name in funcs:
-                if line_count < _LARGE_FUNCTION_THRESHOLD:
-                    continue
-                snippet_lines = f.content.splitlines()
-                snippet = "\n".join(snippet_lines[start_line-1:start_line+2])[:200]
-                findings.append(Finding(
-                    agent=self.AGENT_NAME,
-                    finding=f"`{func_name}` in `{f.path.rsplit('/',1)[-1]}` is ~{line_count} lines — overly complex function",
-                    severity="medium",
-                    evidence=[Evidence(
-                        file=f.path,
-                        start_line=start_line,
-                        end_line=min(start_line + line_count, (f.line_count or start_line + line_count)),
-                        symbol=func_name,
-                        source_excerpt=snippet,
-                        reason=f"Function spans ~{line_count} lines — exceeds recommended 80-line limit",
-                    )],
-                    impact="Long functions are hard to test, debug, and understand — high bug density",
-                    recommendation=f"Break `{func_name}` into smaller helper functions of ≤50 lines each",
-                    tags=["quality", "complexity", "long-function"],
-                ))
-
-        # ── Finding type 4: Potentially dead files (no inbound deps, not entry) ──
-        # Only flag clearly non-entry source files with zero inbound edges
-        dead_candidates = [
-            f for f in source_files
-            if inbound_count.get(f.path, 0) == 0
-            and not any(
-                ep in f.path.rsplit("/", 1)[-1].lower()
-                for ep in ["main", "app", "index", "server", "manage", "__init__", "settings", "config"]
-            )
-            and (f.line_count or 0) > 20  # ignore tiny stub files
-        ]
-        for f in dead_candidates[:5]:
-            if len(findings) >= _MAX_FINDINGS:
-                break
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"`{f.path.rsplit('/',1)[-1]}` has no inbound imports — may be dead code",
-                severity="low",
-                evidence=[Evidence(
-                    file=f.path,
-                    start_line=1,
-                    end_line=f.line_count or 1,
-                    reason="0 files import from this module according to the dependency graph",
-                )],
-                impact="Dead code increases codebase complexity and maintenance burden",
-                recommendation="Verify this file is actually unused. If so, remove it or document why it exists.",
-                tags=["quality", "dead-code"],
-            ))
-
-        # ── Finding type 5: Duplicated basenames (copy-paste risk) ────────────
-        basename_groups: dict[str, list[str]] = defaultdict(list)
-        for f in source_files:
-            bn = f.path.rsplit("/", 1)[-1]
-            basename_groups[bn].append(f.path)
-        for bn, paths in basename_groups.items():
+                if line_count >= _LARGE_FUNCTION_THRESHOLD:
+                    data_context += f"  {f.path}:{start_line} - {func_name} ({line_count} lines)\\n"
+                    complex_count += 1
+                    
+        data_context += "Dead Code Candidates (0 inbound edges):\\n"
+        for f in dead_candidates[:10]:
+            data_context += f"  {f.path}\\n"
+            
+        data_context += "Duplicated Basenames:\\n"
+        for bn, paths in list(basename_groups.items())[:5]:
             if len(paths) >= 3:
-                if len(findings) >= _MAX_FINDINGS:
-                    break
-                findings.append(Finding(
-                    agent=self.AGENT_NAME,
-                    finding=f"Multiple files named `{bn}` ({len(paths)} copies) — possible duplication",
-                    severity="low",
-                    evidence=[
-                        Evidence(file=p, start_line=1, end_line=1, reason="Same filename in different directories")
-                        for p in paths[:3]
-                    ],
-                    impact="Duplicate files often diverge — one gets updated while others are forgotten",
-                    recommendation="Consolidate into a single shared module or differentiate the names",
-                    tags=["quality", "duplication"],
-                ))
-
-        # ── Finding type 6: Missing input validation on POST/PUT routes ────────
+                data_context += f"  {bn}: {paths}\\n"
+                
+        data_context += "Missing Validation in API Routes:\\n"
         for f in source_files:
-            if not f.content:
-                continue
-            has_mutation_route = any(p.search(f.content) for p in _MISSING_VALIDATION_PATTERNS)
-            if not has_mutation_route:
-                continue
-            has_validation = any(p.search(f.content) for p in _VALIDATION_SIGNALS)
-            if not has_validation:
-                findings.append(Finding(
-                    agent=self.AGENT_NAME,
-                    finding=f"`{f.path.rsplit('/',1)[-1]}` has POST/PUT routes with no visible input validation",
-                    severity="medium",
-                    evidence=[Evidence(
-                        file=f.path,
-                        start_line=1,
-                        end_line=1,
-                        reason="POST/PUT route handlers detected but no Pydantic/Zod/Joi/validation schema found in this file",
-                    )],
-                    impact="Unvalidated input can cause data corruption, unexpected errors, or injection vulnerabilities",
-                    recommendation="Add request body validation using Pydantic (FastAPI), Zod (Next.js), or Joi (Express)",
-                    tags=["quality", "validation", "api"],
-                ))
-            if len(findings) >= _MAX_FINDINGS:
-                break
+            if not f.content: continue
+            if any(p.search(f.content) for p in _MISSING_VALIDATION_PATTERNS) and not any(p.search(f.content) for p in _VALIDATION_SIGNALS):
+                data_context += f"  {f.path}\\n"
+                
+        system_prompt = (
+            "You are an expert code quality analyst. "
+            "Review the provided code quality metrics and identify the most critical issues, such as "
+            "untested core services, massive files, overly long functions, potential dead code, "
+            "duplicated files, and missing API route validation. "
+            "Base your findings STRICTLY on the provided data context. Group similar issues if necessary."
+        )
+        
+        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
 
         severity_counts = count_by_severity(findings)
 

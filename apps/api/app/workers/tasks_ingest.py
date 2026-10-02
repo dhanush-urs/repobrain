@@ -6,13 +6,16 @@ Refactored from monolithic index_repository into a Celery Chain:
   2. [DISCOVERY]+[AST]  — batched AST extraction
   3. [SEMANTIC]         — LLM enrichment
   4. [GRAPH]            — dependency + intelligence graph
-  5. [FINALIZE]         — embeddings dispatch and DB status
+  5. [EMBED]            — vector embedding generation
+  6. [FINALIZE]         — readiness check and DB status
 
 Hardened with:
   - RepositoryPipelineRun persistence
   - PostgreSQL advisory locking
   - Idempotent checkpoints
   - Resumable orchestrator
+  - Explicit error states with failure_type, failure_stage, failure_reason
+  - Watchdog for stuck/zombie repos
 """
 
 import logging
@@ -33,6 +36,21 @@ from app.utils.time import utc_now
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+
+# Explicit stage names for failure tracking
+STAGE_NAMES = [
+    "clone",
+    "classify", 
+    "parse",
+    "semantic",
+    "graph",
+    "embed",
+    "finalize"
+]
+
+# Terminal states
+TERMINAL_STATUSES = frozenset({"ready", "failed", "error", "embedded", "degraded", "connected"})
+RUNNING_STATUSES = frozenset({"pending", "cloning", "classifying", "indexing", "parsing", "embedding", "running", "retrying"})
 
 def _log(level: str, repo_id: str, status: str, msg: str, elapsed_ms: float | None = None, **extra) -> None:
     parts = [f"[ingest] repo={repo_id} status={status}"]
@@ -55,6 +73,42 @@ def _safe_commit(db, label: str = "", repo_id: str = "", status: str = "") -> bo
         except Exception:
             pass
         return False
+
+def _set_repo_failed(db, repository: Repository, job: RepoJob | None, 
+                     failure_type: str, failure_stage: str, reason: str, raw_error: str):
+    """Set repository to failed state with full failure metadata."""
+    import traceback
+    repository.status = "failed"
+    repository.failure_type = failure_type
+    repository.failure_stage = failure_stage
+    repository.failure_reason = reason
+    repository.traceback_summary = traceback.format_exc() if isinstance(raw_error, Exception) else raw_error[:5000]
+    repository.last_error = str(raw_error)[:2000]
+    if job:
+        job.status = "failed"
+        job.message = reason
+        job.failure_type = failure_type
+        job.failed_stage = failure_stage
+        job.completed_at = utc_now()
+    db.commit()
+    logger.error("[ingest] repo=%s marked FAILED stage=%s type=%s reason=%s", 
+                 repository.id, failure_stage, failure_type, reason)
+
+def _set_repo_retrying(db, repository: Repository, job: RepoJob | None,
+                       failure_type: str, failure_stage: str, reason: str, 
+                       retry_count: int, delay: int):
+    """Set repository to retrying state with backoff."""
+    repository.status = "retrying"
+    repository.retry_count = retry_count
+    repository.failure_type = failure_type
+    repository.failure_stage = failure_stage
+    repository.last_error = reason[:2000]
+    if job:
+        job.status = "retrying"
+        job.message = f"Auto-retry {retry_count}/3 scheduled in {delay}s. Failure: {failure_type}. {reason}"
+    db.commit()
+    logger.info("[ingest] repo=%s RETRY %d/3 stage=%s type=%s delay=%ds", 
+                repository.id, retry_count, failure_stage, failure_type, delay)
 
 # ---------------------------------------------------------------------------
 # Stage 1: Clone and Scan
@@ -148,14 +202,36 @@ def stage_clone_and_scan(self, repository_id: str, job_id: str, **kwargs) -> dic
             # The healer will overwrite status="retrying" if a retry is scheduled,
             # but this ensures no window where the UI is stuck on "cloning".
             _log("error", repository_id, "clone_failed", f"Clone failed: {clone_err}", elapsed_ms=_elapsed())
-            repository.status = "failed"
-            if job:
-                job.status = "failed"
-                job.message = f"Clone failed: {str(clone_err)[:500]}"
-            _safe_commit(db, "clone_failed_immediate", repo_id=repository_id, status="failed")
-            from app.services.indexing_healer import IndexingHealer
-            IndexingHealer(db).handle_failure(repository, job, clone_err, failed_stage="clone")
-            orchestrator.mark_stage_failed(run, "clone", str(clone_err))
+            from app.services.indexing_healer import IndexingHealer, classify_failure
+            failure_type = classify_failure(clone_err)
+            reason = IndexingHealer(db).user_facing_message(failure_type, str(clone_err))
+            current_retries = repository.retry_count or 0
+            if failure_type in {"auth", "not_found"} or current_retries >= 3:
+                _set_repo_failed(db, repository, job, failure_type, "clone", reason, str(clone_err))
+                orchestrator.mark_stage_failed(run, "clone", str(clone_err))
+            else:
+                delay = [10, 30, 90][min(current_retries, 2)]
+                _set_repo_retrying(db, repository, job, failure_type, "clone", reason, 
+                                   current_retries + 1, delay)
+                from app.services.job_service import JobService
+                from app.workers.tasks_ingest import index_repository
+                from app.workers.celery_app import celery_app
+                job_service = JobService(db)
+                new_job = job_service.create_job(
+                    repository_id=repository_id,
+                    job_type="index_repository",
+                    status="queued",
+                    message=f"Auto-retry {current_retries + 1}/3 (backoff {delay}s, resume from clone)",
+                )
+                new_job.retry_count = repository.retry_count
+                new_job.failed_stage = "clone"
+                db.commit()
+                task = index_repository.apply_async(
+                    args=[repository_id, new_job.id],
+                    countdown=delay,
+                )
+                job_service.update_task_id(new_job.id, task.id)
+                orchestrator.mark_stage_failed(run, "clone", str(clone_err))
             return {"status": "failed", "repository_id": repository_id, "job_id": job_id, "error": str(clone_err)}
     finally:
         orchestrator.release_lock(repository_id)
@@ -211,7 +287,7 @@ def stage_ast_discovery_and_parse(self, prev_result: dict) -> dict:
 
         # Idempotency: removed blanket delete; SemanticService selectively deletes now.
 
-        total_files = 0
+        total_changed_files = 0
         parsed_files = 0
         symbols_extracted = 0
         indexing_tier = "deep"
@@ -219,11 +295,12 @@ def stage_ast_discovery_and_parse(self, prev_result: dict) -> dict:
         try:
             for file_batch in ingestion_service.iter_ingest_file_inventory(repository, local_path):
                 batch_size = len(file_batch)
-                total_files += batch_size
+                total_changed_files += batch_size
                 
-                if total_files > 15000 and indexing_tier == "deep":
+                current_total = max(repository.total_files or 0, total_changed_files)
+                if current_total > 15000 and indexing_tier == "deep":
                     indexing_tier = "sampled"
-                if total_files > 30000 and indexing_tier != "lightweight":
+                if current_total > 30000 and indexing_tier != "lightweight":
                     indexing_tier = "lightweight"
 
                 if indexing_tier != "lightweight":
@@ -238,17 +315,23 @@ def stage_ast_discovery_and_parse(self, prev_result: dict) -> dict:
                         _log("error", repository_id, "parse_batch_failed", f"Failed to parse batch of {batch_size} files: {e}")
                         # If a batch fails, we log it but don't instantly terminate. We check symbols at the end.
 
-                repository.total_files = total_files
-                repository.total_symbols = symbols_extracted
                 _safe_commit(db, "batch_progress", repo_id=repository_id, status="indexing")
 
-            if total_files == 0:
+            if repository.total_files == 0:
                 raise ValueError("0 files ingested — repository scan returned empty file tree.")
 
-            if symbols_extracted == 0 and indexing_tier != "lightweight":
+            from sqlalchemy import select, func as _func
+            from app.db.models.symbol import Symbol as _Symbol
+            total_symbols_in_db = db.execute(
+                select(_func.count(_Symbol.id)).where(_Symbol.repository_id == repository_id)
+            ).scalar() or 0
+            
+            repository.total_symbols = total_symbols_in_db
+            _safe_commit(db, "update_total_symbols", repo_id=repository_id, status="indexing")
+
+            if total_symbols_in_db == 0 and indexing_tier != "lightweight":
                 # Query DB for files whose language has an AST parser before deciding to fail.
                 # Non-parseable-language repos (Go, Rust, Ruby, C, etc.) legitimately have 0 symbols.
-                from sqlalchemy import select, func as _func
                 from app.db.models.file import File as _File
                 parseable_count = db.execute(
                     select(_func.count(_File.id)).where(
@@ -275,14 +358,14 @@ def stage_ast_discovery_and_parse(self, prev_result: dict) -> dict:
 
             elapsed = (time.monotonic() - t0) * 1000
             orchestrator.mark_stage_completed(run, "parse", duration_ms=elapsed, metrics={
-                "total_files": total_files,
+                "total_files": repository.total_files,
                 "parsed_files": parsed_files,
-                "symbols_extracted": symbols_extracted,
+                "symbols_extracted": total_symbols_in_db,
                 "indexing_tier": indexing_tier
             })
 
             prev_result.update({
-                "total_files": total_files,
+                "total_files": repository.total_files,
                 "parsed_files": parsed_files,
                 "indexing_tier": indexing_tier,
                 "elapsed_ms": prev_result.get("elapsed_ms", 0) + elapsed
@@ -290,8 +373,34 @@ def stage_ast_discovery_and_parse(self, prev_result: dict) -> dict:
             return prev_result
 
         except Exception as ingest_err:
-            from app.services.indexing_healer import IndexingHealer
-            IndexingHealer(db).handle_failure(repository, job, ingest_err, failed_stage="ingest")
+            _log("error", repository_id, "parse_failed", f"Parse stage failed: {ingest_err}", elapsed_ms=(time.monotonic() - t0) * 1000)
+            from app.services.indexing_healer import IndexingHealer, classify_failure
+            failure_type = classify_failure(ingest_err)
+            reason = IndexingHealer(db).user_facing_message(failure_type, str(ingest_err))
+            current_retries = repository.retry_count or 0
+            if failure_type in {"auth", "not_found"} or current_retries >= 3:
+                _set_repo_failed(db, repository, job, failure_type, "parse", reason, str(ingest_err))
+            else:
+                delay = [10, 30, 90][min(current_retries, 2)]
+                _set_repo_retrying(db, repository, job, failure_type, "parse", reason,
+                                   current_retries + 1, delay)
+                from app.services.job_service import JobService
+                from app.workers.tasks_ingest import index_repository
+                job_service = JobService(db)
+                new_job = job_service.create_job(
+                    repository_id=repository_id,
+                    job_type="index_repository",
+                    status="queued",
+                    message=f"Auto-retry {current_retries + 1}/3 (backoff {delay}s, resume from parse)",
+                )
+                new_job.retry_count = repository.retry_count
+                new_job.failed_stage = "parse"
+                db.commit()
+                task = index_repository.apply_async(
+                    args=[repository_id, new_job.id],
+                    countdown=delay,
+                )
+                job_service.update_task_id(new_job.id, task.id)
             orchestrator.mark_stage_failed(run, "parse", str(ingest_err))
             prev_result["status"] = "failed"
             return prev_result
@@ -356,7 +465,35 @@ def stage_semantic_enrichment(self, prev_result: dict) -> dict:
                 _safe_commit(db, "stage:indexing_graph", repo_id=repository_id, status="indexing_graph")
             orchestrator.mark_stage_completed(run, "semantic", duration_ms=(time.monotonic() - t0) * 1000)
         except Exception as e:
+            _log("error", repository_id, "semantic_failed", f"Semantic enrichment failed: {e}", elapsed_ms=(time.monotonic() - t0) * 1000)
             logger.error("[SEMANTIC][ERROR] enrichment failed: %s", e)
+            from app.services.indexing_healer import IndexingHealer, classify_failure
+            failure_type = classify_failure(e)
+            reason = IndexingHealer(db).user_facing_message(failure_type, str(e))
+            current_retries = repository.retry_count or 0
+            if failure_type in {"auth", "not_found"} or current_retries >= 3:
+                _set_repo_failed(db, repository, job, failure_type, "semantic", reason, str(e))
+            else:
+                delay = [10, 30, 90][min(current_retries, 2)]
+                _set_repo_retrying(db, repository, job, failure_type, "semantic", reason,
+                                   current_retries + 1, delay)
+                from app.services.job_service import JobService
+                from app.workers.tasks_ingest import index_repository
+                job_service = JobService(db)
+                new_job = job_service.create_job(
+                    repository_id=repository_id,
+                    job_type="index_repository",
+                    status="queued",
+                    message=f"Auto-retry {current_retries + 1}/3 (backoff {delay}s, resume from semantic)",
+                )
+                new_job.retry_count = repository.retry_count
+                new_job.failed_stage = "semantic"
+                db.commit()
+                task = index_repository.apply_async(
+                    args=[repository_id, new_job.id],
+                    countdown=delay,
+                )
+                job_service.update_task_id(new_job.id, task.id)
             orchestrator.mark_stage_failed(run, "semantic", str(e), degraded=True)
             prev_result["indexing_tier"] = "partial"
             
@@ -419,7 +556,35 @@ def stage_graph_generation(self, prev_result: dict) -> dict:
             SemanticService(db).finalize_parsing(repository)
             orchestrator.mark_stage_completed(run, "graph", duration_ms=(time.monotonic() - t0) * 1000)
         except Exception as e:
+            _log("error", repository_id, "graph_failed", f"Graph generation failed: {e}", elapsed_ms=(time.monotonic() - t0) * 1000)
             logger.error("[GRAPH][ERROR] graph build failed: %s", e)
+            from app.services.indexing_healer import IndexingHealer, classify_failure
+            failure_type = classify_failure(e)
+            reason = IndexingHealer(db).user_facing_message(failure_type, str(e))
+            current_retries = repository.retry_count or 0
+            if failure_type in {"auth", "not_found"} or current_retries >= 3:
+                _set_repo_failed(db, repository, job, failure_type, "graph", reason, str(e))
+            else:
+                delay = [10, 30, 90][min(current_retries, 2)]
+                _set_repo_retrying(db, repository, job, failure_type, "graph", reason,
+                                   current_retries + 1, delay)
+                from app.services.job_service import JobService
+                from app.workers.tasks_ingest import index_repository
+                job_service = JobService(db)
+                new_job = job_service.create_job(
+                    repository_id=repository_id,
+                    job_type="index_repository",
+                    status="queued",
+                    message=f"Auto-retry {current_retries + 1}/3 (backoff {delay}s, resume from graph)",
+                )
+                new_job.retry_count = repository.retry_count
+                new_job.failed_stage = "graph"
+                db.commit()
+                task = index_repository.apply_async(
+                    args=[repository_id, new_job.id],
+                    countdown=delay,
+                )
+                job_service.update_task_id(new_job.id, task.id)
             orchestrator.mark_stage_failed(run, "graph", str(e), degraded=True)
             prev_result["indexing_tier"] = "partial"
             
@@ -437,9 +602,8 @@ def stage_graph_generation(self, prev_result: dict) -> dict:
 def stage_embed_generation(self, prev_result: dict) -> dict:
     if prev_result.get("status") in ("failed", "cancelled"): return prev_result
     
-    total_files = prev_result.get("total_files", 0)
-    if total_files > 50000:
-        return prev_result
+    # REMOVED: Hard cap of 50000 files - process all files
+    # Large repos will use streaming/chunked processing in EmbeddingService
 
     t0 = time.monotonic()
     repository_id = prev_result["repository_id"]
@@ -465,7 +629,35 @@ def stage_embed_generation(self, prev_result: dict) -> dict:
             embed_repository(repository_id, job_id)
             orchestrator.mark_stage_completed(run, "embed", duration_ms=(time.monotonic() - t0) * 1000)
         except Exception as e:
+            _log("error", repository_id, "embed_failed", f"Embedding generation failed: {e}", elapsed_ms=(time.monotonic() - t0) * 1000)
             logger.error("[EMBED][ERROR] embedding failed: %s", e)
+            from app.services.indexing_healer import IndexingHealer, classify_failure
+            failure_type = classify_failure(e)
+            reason = IndexingHealer(db).user_facing_message(failure_type, str(e))
+            current_retries = repository.retry_count or 0
+            if failure_type in {"auth", "not_found"} or current_retries >= 3:
+                _set_repo_failed(db, repository, job, failure_type, "embed", reason, str(e))
+            else:
+                delay = [10, 30, 90][min(current_retries, 2)]
+                _set_repo_retrying(db, repository, job, failure_type, "embed", reason,
+                                   current_retries + 1, delay)
+                from app.services.job_service import JobService
+                from app.workers.tasks_ingest import index_repository
+                job_service = JobService(db)
+                new_job = job_service.create_job(
+                    repository_id=repository_id,
+                    job_type="index_repository",
+                    status="queued",
+                    message=f"Auto-retry {current_retries + 1}/3 (backoff {delay}s, resume from embed)",
+                )
+                new_job.retry_count = repository.retry_count
+                new_job.failed_stage = "embed"
+                db.commit()
+                task = index_repository.apply_async(
+                    args=[repository_id, new_job.id],
+                    countdown=delay,
+                )
+                job_service.update_task_id(new_job.id, task.id)
             orchestrator.mark_stage_failed(run, "embed", str(e), degraded=True)
             prev_result["indexing_tier"] = "partial"
             
@@ -506,83 +698,120 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
 
         orchestrator.mark_stage_started(run, "finalize", worker_id=self.request.hostname)
         
-        if total_files > 50000:
-            if job and job.status != "completed":
-                job.message = (
-                    f"SAFE MODE: {total_files} files discovered, {analyzed_files} analyzed. "
-                    "Embeddings disabled for large repository."
-                )
-        else:
-            if job and job.message == "Fast indexing complete. Ask Repo is ready. Graph and Embeddings running in background.":
-                job.message = (
-                    f"Repository indexed: {total_files} files discovered, "
-                    f"{analyzed_files} files analyzed."
-                )
+        try:
+            if total_files > 50000:
+                if job and job.status != "completed":
+                    job.message = (
+                        f"SAFE MODE: {total_files} files discovered, {analyzed_files} analyzed. "
+                        "Embeddings disabled for large repository."
+                    )
+            else:
+                if job and job.message == "Fast indexing complete. Ask Repo is ready. Graph and Embeddings running in background.":
+                    job.message = (
+                        f"Repository indexed: {total_files} files discovered, "
+                        f"{analyzed_files} files analyzed."
+                    )
 
-        if job:
-            repository.retry_count = 0
-            repository.failure_type = None
-            repository.failure_stage = None
-            repository.failure_reason = None
-            repository.traceback_summary = None
-            repository.last_error = None
-
-        import resource
-        import sys
-        repository.indexing_duration_sec = (prev_result.get("elapsed_ms", 0) + (time.monotonic() - t0) * 1000) / 1000.0
-        # file_count_processed = AST-analyzed files (not total discovered files)
-        repository.file_count_processed = analyzed_files
-        repository.total_files = total_files
-        repository.parser_language = prev_result.get("primary_language")
-        
-        divisor = 1024.0 * 1024.0 if sys.platform == 'darwin' else 1024.0
-        peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / divisor
-        repository.memory_peak_mb = peak_mb
-
-        if job and not job.completed_at:
-            job.completed_at = utc_now()
-        run.completed_at = utc_now()
-        
-        # ── Atomic Readiness Check ──────────────────────
-        from app.services.ingestion_service import IngestionService
-        ingestion_service = IngestionService(db)
-        is_ready = ingestion_service.is_repository_ready(repository_id)
-        
-        if is_ready:
-            repository.status = "ready"
-            repository.ready_at = utc_now()
             if job:
-                job.status = "completed"
-            logger.info("[finalize] pipeline ready for repo=%s", repository_id)
-        else:
-            repository.status = "failed"
-            repository.failure_reason = "Finalization failed: Missing required ingestion artifacts (AST, Graph, or Embeddings)."
-            if job:
-                job.status = "failed"
-            logger.info("[finalize] pipeline failed for repo=%s", repository_id)
+                repository.retry_count = 0
+                repository.failure_type = None
+                repository.failure_stage = None
+                repository.failure_reason = None
+                repository.traceback_summary = None
+                repository.last_error = None
 
-        elapsed = (time.monotonic() - t0) * 1000
-        # This will commit the pipeline run, the repository status, and the job status in one transaction.
-        orchestrator.mark_stage_completed(run, "finalize", duration_ms=elapsed, metrics={
-            "peak_memory_mb": peak_mb,
-            "total_duration_sec": repository.indexing_duration_sec,
-            "is_ready": is_ready
-        })
-        
-        # ── Build Repository Brain summaries (non-fatal) ──────────────────────
-        if is_ready:
-            try:
-                from app.services.repo_brain_service import RepoBrainService
-                brain = RepoBrainService(db)
-                brain.build_brain(repository_id)
-                logger.info("[finalize] Repository brain built for repo=%s", repository_id)
-            except Exception as _brain_err:
-                # Brain build failure must NOT fail the pipeline
-                logger.warning("[finalize] Brain build failed (non-fatal): %s", _brain_err)
+            import resource
+            import sys
+            repository.indexing_duration_sec = (prev_result.get("elapsed_ms", 0) + (time.monotonic() - t0) * 1000) / 1000.0
+            # file_count_processed = AST-analyzed files (not total discovered files)
+            repository.file_count_processed = analyzed_files
+            repository.total_files = total_files
+            repository.parser_language = prev_result.get("primary_language")
+            
+            divisor = 1024.0 * 1024.0 if sys.platform == 'darwin' else 1024.0
+            peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / divisor
+            repository.memory_peak_mb = peak_mb
 
-        prev_result["status"] = "completed" if is_ready else "failed"
-        prev_result["elapsed_ms"] = prev_result.get("elapsed_ms", 0) + elapsed
-        return prev_result
+            if job and not job.completed_at:
+                job.completed_at = utc_now()
+            run.completed_at = utc_now()
+            
+            # ── Atomic Readiness Check ──────────────────────
+            from app.services.ingestion_service import IngestionService
+            ingestion_service = IngestionService(db)
+            is_ready = ingestion_service.is_repository_ready(repository_id)
+            
+            if is_ready:
+                repository.status = "ready"
+                repository.ready_at = utc_now()
+                if job:
+                    job.status = "completed"
+                logger.info("[finalize] pipeline ready for repo=%s", repository_id)
+            else:
+                _log("error", repository_id, "finalize_failed", "Repository not ready - missing required artifacts", elapsed_ms=(time.monotonic() - t0) * 1000)
+                from app.services.indexing_healer import IndexingHealer
+                reason = "Finalization failed: Missing required ingestion artifacts (AST, Graph, or Embeddings)."
+                _set_repo_failed(db, repository, job, "ingestion_incomplete", "finalize", reason, reason)
+                orchestrator.mark_stage_failed(run, "finalize", reason)
+                prev_result["status"] = "failed"
+                return prev_result
+
+            elapsed = (time.monotonic() - t0) * 1000
+            # This will commit the pipeline run, the repository status, and the job status in one transaction.
+            orchestrator.mark_stage_completed(run, "finalize", duration_ms=elapsed, metrics={
+                "peak_memory_mb": peak_mb,
+                "total_duration_sec": repository.indexing_duration_sec,
+                "is_ready": is_ready
+            })
+            
+            # ── Build Repository Brain summaries (non-fatal) ──────────────────────
+            if is_ready:
+                try:
+                    from app.services.repo_brain_service import RepoBrainService
+                    brain = RepoBrainService(db)
+                    brain.build_brain(repository_id)
+                    logger.info("[finalize] Repository brain built for repo=%s", repository_id)
+                except Exception as _brain_err:
+                    # Brain build failure must NOT fail the pipeline
+                    logger.warning("[finalize] Brain build failed (non-fatal): %s", _brain_err)
+
+            prev_result["status"] = "completed" if is_ready else "failed"
+            prev_result["elapsed_ms"] = prev_result.get("elapsed_ms", 0) + elapsed
+            return prev_result
+        except Exception as e:
+            _log("error", repository_id, "finalize_failed", f"Finalize stage failed: {e}", elapsed_ms=(time.monotonic() - t0) * 1000)
+            logger.error("[FINALIZE][ERROR] finalize failed: %s", e)
+            from app.services.indexing_healer import IndexingHealer, classify_failure
+            failure_type = classify_failure(e)
+            reason = IndexingHealer(db).user_facing_message(failure_type, str(e))
+            current_retries = repository.retry_count or 0
+            if failure_type in {"auth", "not_found"} or current_retries >= 3:
+                _set_repo_failed(db, repository, job, failure_type, "finalize", reason, str(e))
+            else:
+                delay = [10, 30, 90][min(current_retries, 2)]
+                _set_repo_retrying(db, repository, job, failure_type, "finalize", reason,
+                                   current_retries + 1, delay)
+                from app.services.job_service import JobService
+                from app.workers.tasks_ingest import index_repository
+                job_service = JobService(db)
+                new_job = job_service.create_job(
+                    repository_id=repository_id,
+                    job_type="index_repository",
+                    status="queued",
+                    message=f"Auto-retry {current_retries + 1}/3 (backoff {delay}s, resume from finalize)",
+                )
+                new_job.retry_count = repository.retry_count
+                new_job.failed_stage = "finalize"
+                db.commit()
+                task = index_repository.apply_async(
+                    args=[repository_id, new_job.id],
+                    countdown=delay,
+                )
+                job_service.update_task_id(new_job.id, task.id)
+            orchestrator.mark_stage_failed(run, "finalize", str(e), degraded=True)
+            prev_result["indexing_tier"] = "partial"
+            prev_result["elapsed_ms"] = prev_result.get("elapsed_ms", 0) + (time.monotonic() - t0) * 1000
+            return prev_result
     finally:
         orchestrator.release_lock(repository_id)
         db.close()

@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from app.db.models.dependency_edge import DependencyEdge
 from app.db.models.file import File
 from app.db.models.symbol import Symbol
+from app.db.models.symbol_edge import SymbolEdge
 
 logger = logging.getLogger(__name__)
 
@@ -244,18 +245,30 @@ def _resolve_call_ref(
     symbol_index: dict[str, list[tuple[str, str]]],  # name → [(file_id, file_path)]
     path_index: dict[str, str],
     import_map: dict[str, set[str]],  # source_file_id → set of resolved target_file_ids
+    # NEW: cross-file resolution support
+    receiver: str | None = None,
+    target_qualified: str | None = None,
+    # NEW: qualified symbol index for cross-file resolution
+    qualified_symbol_index: dict[str, list[tuple[str, str]]] | None = None,  # qualified_name → [(file_id, file_path)]
+    # NEW: imported symbols map: source_file_id → {imported_symbol: target_file_id}
+    imported_symbols_map: dict[str, dict[str, str]] | None = None,
 ) -> str | None:
     """
     Resolve a call edge to the file that most likely defines the called symbol.
 
-    Strategy (conservative — high precision over high recall):
-    1. Look up symbol name in symbol_index.
-    2. If exactly one match → high confidence → return it.
-    3. If multiple matches → prefer files that the source file imports.
-    4. If still ambiguous → prefer shorter paths (more central definitions).
-    5. If no symbol match → return None (do not guess).
+    Enhanced with cross-file resolution using:
+    - receiver: the object on which method is called (e.g., "UserService")
+    - target_qualified: fully qualified name (e.g., "UserService.get_user")
+    - qualified_symbol_index: maps qualified names to defining files
+    - imported_symbols_map: maps imported symbols to their source files
 
-    Never resolves to the source file itself (a file doesn't call itself).
+    Strategy (VERIFIED > INFERRED > UNKNOWN):
+    1. Try qualified name resolution (VERIFIED)
+    2. Try receiver + method resolution via imports (VERIFIED)
+    3. Fall back to simple name resolution (INFERRED/VERIFIED)
+    4. If ambiguous → return None (do not guess)
+
+    Never resolves to the source file itself.
     """
     if not target_ref or not symbol_index:
         return None
@@ -277,6 +290,38 @@ def _resolve_call_ref(
     if name_lower in _SKIP_NAMES:
         return None
 
+    # ─── STRATEGY 1: Qualified name resolution (HIGHEST CONFIDENCE) ──────────
+    if target_qualified and qualified_symbol_index:
+        qname_lower = target_qualified.lower().strip()
+        if qname_lower and len(qname_lower) >= 2:
+            qmatches = qualified_symbol_index.get(qname_lower, [])
+            qmatches = [(fid, fp) for fid, fp in qmatches if fid != source_file_id]
+            if len(qmatches) == 1:
+                return qmatches[0][0]
+            if qmatches:
+                # Prefer imported
+                imported_fids = import_map.get(source_file_id, set())
+                imported_qmatches = [(fid, fp) for fid, fp in qmatches if fid in imported_fids]
+                if len(imported_qmatches) == 1:
+                    return imported_qmatches[0][0]
+
+    # ─── STRATEGY 2: Receiver + method resolution via imports (VERIFIED) ─────
+    # If we have a receiver (e.g., "UserService") and we know which file 
+    # defines that receiver via imports, resolve the method there.
+    if receiver and imported_symbols_map:
+        source_imports = imported_symbols_map.get(source_file_id, {})
+        receiver_lower = receiver.lower().strip()
+        # Check if receiver is an imported symbol
+        if receiver_lower in source_imports:
+            receiver_file_id = source_imports[receiver_lower]
+            if receiver_file_id != source_file_id:
+                # Verify the method exists in that file
+                method_matches = symbol_index.get(name_lower, [])
+                method_matches = [(fid, fp) for fid, fp in method_matches if fid == receiver_file_id]
+                if len(method_matches) == 1:
+                    return method_matches[0][0]
+
+    # ─── STRATEGY 3: Simple name resolution (INFERRED/VERIFIED) ──────────────
     matches = symbol_index.get(name_lower, [])
     if not matches:
         return None
@@ -286,7 +331,7 @@ def _resolve_call_ref(
     if not matches:
         return None
 
-    # Exactly one match → high confidence
+    # Exactly one match → VERIFIED
     if len(matches) == 1:
         return matches[0][0]
 
@@ -304,7 +349,7 @@ def _resolve_call_ref(
     if len(matches) <= 3:
         return min(matches, key=lambda x: len(x[1]))[0]
 
-    # Too ambiguous — do not resolve
+    # Too ambiguous — do not resolve (UNKNOWN)
     return None
 
 
@@ -798,6 +843,31 @@ class GraphService:
     def __init__(self, db: Session):
         self.db = db
 
+    def _build_qualified_key(self, file_path: str | None, symbol_name: str) -> str | None:
+        """
+        Build a qualified name key from file path and symbol name.
+        
+        Example:
+        - file_path: "services/user_service.py", symbol_name: "UserService"
+          -> "services.user_service.UserService"
+        - file_path: "app/api/users.py", symbol_name: "get_users"
+          -> "app.api.users.get_users"
+        """
+        if not file_path or not symbol_name:
+            return None
+        
+        # Convert file path to module-style notation
+        # Remove extension
+        base = file_path
+        if "." in base.split("/")[-1]:
+            base = base.rsplit(".", 1)[0]
+        
+        # Replace path separators with dots
+        module_path = base.replace("/", ".")
+        
+        # Combine: module_path.symbol_name
+        return f"{module_path}.{symbol_name}"
+
     def resolve_repository_dependencies(self, repository_id: str) -> int:
         """
         Resolve unresolved DependencyEdge rows to concrete target_file_id values.
@@ -838,9 +908,30 @@ class GraphService:
             if key and len(key) >= 2:
                 symbol_index.setdefault(key, []).append((sym_file_id, sym_file_path))
 
+        # 2b. Qualified symbol index: qualified_name_lower → [(file_id, file_path)]
+        # For cross-file call resolution (e.g., "UserService.get_user")
+        qualified_symbols = list(self.db.execute(
+            select(Symbol.name, Symbol.file_id, File.path)
+            .join(File, File.id == Symbol.file_id)
+            .where(Symbol.repository_id == repository_id)
+        ).all())
+        qualified_symbol_index: dict[str, list[tuple[str, str]]] = {}
+        for sym_name, sym_file_id, sym_file_path in qualified_symbols:
+            # Build qualified names from file path + symbol name
+            # e.g., "services/user_service.py::UserService" -> "services.user_service.UserService"
+            qualified_key = self._build_qualified_key(sym_file_path, sym_name)
+            if qualified_key:
+                qkey = qualified_key.lower().strip()
+                if qkey and len(qkey) >= 2:
+                    qualified_symbol_index.setdefault(qkey, []).append((sym_file_id, sym_file_path))
+
         # 3. Import map: source_file_id → set of resolved target_file_ids
         #    (built from edges we resolve in this pass — import/from_import first)
         import_map: dict[str, set[str]] = {}
+
+        # 3b. Imported symbols map: source_file_id → {imported_symbol_lower: target_file_id}
+        # Maps imported class/function names to their defining file
+        imported_symbols_map: dict[str, dict[str, str]] = {}
 
         # ── Pass 1: resolve import and from_import edges ─────────────────────
         resolved_count = 0
@@ -855,7 +946,7 @@ class GraphService:
             if (time.monotonic() - t0_resolve) > MAX_RESOLVE_DURATION:
                 logger.warning(f"resolve_repository_dependencies: Timeout at Pass 1 for repo {repository_id}")
                 break
-            if edge.edge_type not in ("import", "from_import", "require"):
+            if edge.edge_type not in ("import", "from_import", "require", "AST_IMPORT"):
                 continue
             source_path = file_id_to_path.get(edge.source_file_id or "", "")
             target_id = _resolve_import_ref(
@@ -870,6 +961,13 @@ class GraphService:
                 # Update import map for call resolution
                 if edge.source_file_id:
                     import_map.setdefault(edge.source_file_id, set()).add(target_id)
+                    # Also track imported symbols for receiver-based call resolution
+                    # edge.target_ref is the module path, edge.source_ref might be the imported symbol
+                    imported_sym = edge.source_ref or edge.target_ref
+                    if imported_sym:
+                        imported_symbols_map.setdefault(edge.source_file_id, {})[
+                            imported_sym.lower().strip()
+                        ] = target_id
 
         # Flush import resolutions before call resolution
         try:
@@ -881,7 +979,7 @@ class GraphService:
         # Also populate import_map from already-resolved edges in DB
         try:
             existing_resolved = list(self.db.execute(
-                select(DependencyEdge.source_file_id, DependencyEdge.target_file_id)
+                select(DependencyEdge.source_file_id, DependencyEdge.target_file_id, DependencyEdge.target_ref, DependencyEdge.source_ref)
                 .where(
                     DependencyEdge.repository_id == repository_id,
                     DependencyEdge.edge_type.in_(["AST_IMPORT", "import", "from_import", "require"]),
@@ -889,8 +987,13 @@ class GraphService:
                     DependencyEdge.source_file_id.isnot(None),
                 )
             ).all())
-            for src_fid, tgt_fid in existing_resolved:
+            for src_fid, tgt_fid, tref, sref in existing_resolved:
                 import_map.setdefault(src_fid, set()).add(tgt_fid)
+                imported_sym = sref or tref
+                if imported_sym:
+                    imported_symbols_map.setdefault(src_fid, {})[
+                        imported_sym.lower().strip()
+                    ] = tgt_fid
         except Exception as e:
             logger.warning(f"import_map population failed: {e}")
 
@@ -899,7 +1002,7 @@ class GraphService:
             if (time.monotonic() - t0_resolve) > MAX_RESOLVE_DURATION:
                 logger.warning(f"resolve_repository_dependencies: Timeout at Pass 2 for repo {repository_id}")
                 break
-            if edge.edge_type != "call" or edge.target_file_id is not None:
+            if edge.edge_type not in ("call", "AST_CALL") or edge.target_file_id is not None:
                 continue
             target_id = _resolve_call_ref(
                 edge.target_ref or "",
@@ -907,6 +1010,10 @@ class GraphService:
                 symbol_index,
                 path_index,
                 import_map,
+                receiver=edge.receiver,
+                target_qualified=edge.target_qualified,
+                qualified_symbol_index=qualified_symbol_index,
+                imported_symbols_map=imported_symbols_map,
             )
             if target_id and target_id != edge.source_file_id:
                 edge.target_file_id = target_id
@@ -1016,6 +1123,17 @@ class GraphService:
             )
         ).all())
 
+    def get_file_dependencies(self, repository_id: str, file_id: str) -> list[DependencyEdge]:
+        """Find what a file calls or depends on."""
+        return list(self.db.scalars(
+            select(DependencyEdge).where(
+                DependencyEdge.repository_id == repository_id,
+                DependencyEdge.source_file_id == file_id,
+                DependencyEdge.edge_type.in_(["AST_CALL", "call", "AST_IMPORT", "import", "from_import"]),
+            )
+        ).all())
+
+
     def get_graph_health(self, repository_id: str) -> dict:
         """
         Assess graph health and sparsity for a repository.
@@ -1097,6 +1215,203 @@ class GraphService:
                 "quality": "low",
                 "recommendations": ["Graph health check failed"],
             }
+
+    def get_callers(self, repository_id: str, symbol_name: str) -> list[SymbolEdge]:
+        """Find all symbols that call the given symbol."""
+        return list(self.db.scalars(
+            select(SymbolEdge).where(
+                SymbolEdge.repository_id == repository_id,
+                SymbolEdge.edge_type == "CALLS",
+                SymbolEdge.target_symbol_id.in_(
+                    select(Symbol.id).where(
+                        Symbol.repository_id == repository_id,
+                        Symbol.name == symbol_name
+                    )
+                ),
+                SymbolEdge.verified == True  # Only verified call edges
+            )
+        ).all())
+
+    def get_callees(self, repository_id: str, symbol_name: str) -> list[SymbolEdge]:
+        """Find all symbols called by the given symbol."""
+        return list(self.db.scalars(
+            select(SymbolEdge).where(
+                SymbolEdge.repository_id == repository_id,
+                SymbolEdge.edge_type == "CALLS",
+                SymbolEdge.source_symbol_id.in_(
+                    select(Symbol.id).where(
+                        Symbol.repository_id == repository_id,
+                        Symbol.name == symbol_name
+                    )
+                ),
+                SymbolEdge.verified == True  # Only verified call edges
+            )
+        ).all())
+
+    def get_api_routes(self, repository_id: str) -> list[dict]:
+        """Get all API routes detected in the repository."""
+        from app.db.models.dependency_edge import DependencyEdge
+        from app.db.models.symbol_edge import SymbolEdge
+        from app.db.models.file import File
+        from app.db.models.symbol import Symbol
+        
+        routes = []
+        
+        # First, try to find routes from DependencyEdge (route decorators)
+        dep_edges = self.db.scalars(
+            select(DependencyEdge).where(
+                DependencyEdge.repository_id == repository_id,
+                DependencyEdge.edge_type.in_(["route", "api_route"]),
+                DependencyEdge.verified == True,
+            )
+        ).all()
+        
+        for edge in dep_edges:
+            source_file = self.db.get(File, edge.source_file_id)
+            if source_file:
+                routes.append({
+                    "method": edge.source_ref or "GET",
+                    "path": edge.target_ref or "/",
+                    "handler": edge.source_ref,
+                    "file_path": source_file.path,
+                })
+        
+        # Also find routes from HANDLES DependencyEdges (API endpoint -> handler)
+        handles_edges = self.db.scalars(
+            select(DependencyEdge).where(
+                DependencyEdge.repository_id == repository_id,
+                DependencyEdge.edge_type == "HANDLES",
+                DependencyEdge.verified == True,
+            )
+        ).all()
+        
+        for edge in handles_edges:
+            source_file = self.db.get(File, edge.source_file_id)
+            if source_file and edge.target_ref:
+                # Get the handler symbol details
+                handler_symbol_id = None
+                handler_name = edge.target_ref
+                handler_line = edge.source_line
+                if edge.target_ref:
+                    handler_symbols = self.db.scalars(
+                        select(Symbol).where(
+                            Symbol.repository_id == repository_id,
+                            Symbol.name == edge.target_ref,
+                        )
+                    ).all()
+                    if handler_symbols:
+                        handler_symbol_id = handler_symbols[0].id
+                        handler_name = handler_symbols[0].name
+                        handler_line = handler_symbols[0].start_line
+                
+                routes.append({
+                    "method": edge.source_ref or "GET",
+                    "path": edge.target_ref or "/",
+                    "handler": handler_name,
+                    "file_path": source_file.path,
+                    "handler_symbol_id": handler_symbol_id,
+                    "handler_line": handler_line,
+                })
+        
+        # Also find routes from HANDLES SymbolEdges (API endpoint -> handler)
+        handles_edges_se = self.db.scalars(
+            select(SymbolEdge).where(
+                SymbolEdge.repository_id == repository_id,
+                SymbolEdge.edge_type == "HANDLES",
+                SymbolEdge.verified == True,
+            )
+        ).all()
+        
+        for edge in handles_edges_se:
+            source_symbol = self.db.get(Symbol, edge.source_symbol_id)
+            target_symbol = self.db.get(Symbol, edge.target_symbol_id)
+            source_file = self.db.get(File, edge.source_file_id)
+            if source_symbol and target_symbol and source_file:
+                routes.append({
+                    "method": source_symbol.name.split()[0] if " " in source_symbol.name else "GET",
+                    "path": source_symbol.name.split(" ", 1)[1] if " " in source_symbol.name else "/",
+                    "handler": target_symbol.name,
+                    "file_path": source_file.path,
+                })
+        
+        return routes
+
+    def _resolve_api_endpoint(self, repository_id: str, endpoint: str) -> list[str]:
+        """Resolve API endpoint to handler symbol via HANDLES relationship."""
+        parts = endpoint.strip().split()
+        if len(parts) != 2:
+            return []
+        
+        method, path = parts
+        
+        routes = self.get_api_routes(repository_id)
+        for route in routes:
+            if route.get("method") == method.upper() and route.get("path") == path:
+                handler = route.get("handler")
+                if handler:
+                    from app.db.models.symbol import Symbol
+                    symbols = self.db.scalars(
+                        select(Symbol).where(
+                            Symbol.repository_id == repository_id,
+                            Symbol.name == handler
+                        )
+                    ).all()
+                    return [s.id for s in symbols]
+        
+        return []
+
+    def trace_flow(self, repository_id: str, start_symbol: str, max_depth: int = 5) -> list[list[SymbolEdge]]:
+        """
+        Trace call flow from a starting symbol up to max_depth.
+        
+        Returns list of paths, where each path is a list of SymbolEdge objects.
+        """
+        from collections import deque
+        
+        # Find starting symbol
+        start_symbols = list(self.db.scalars(
+            select(Symbol).where(
+                Symbol.repository_id == repository_id,
+                Symbol.name == start_symbol
+            )
+        ).all())
+        
+        if not start_symbols:
+            return []
+        
+        paths = []
+        # BFS from each starting symbol
+        for start in start_symbols:
+            queue = deque([(start, [])])
+            visited = set()
+            
+            while queue:
+                current_symbol, path = queue.popleft()
+                
+                if len(path) >= max_depth:
+                    if path:
+                        paths.append(path)
+                    continue
+                
+                symbol_key = (current_symbol.id, len(path))
+                if symbol_key in visited:
+                    continue
+                visited.add(symbol_key)
+                
+                # Get outgoing CALLS edges
+                callees = self.get_callees(repository_id, current_symbol.name)
+                
+                for edge in callees:
+                    target_symbol = self.db.get(Symbol, edge.target_symbol_id)
+                    if target_symbol:
+                        new_path = path + [edge]
+                        queue.append((target_symbol, new_path))
+                
+                # If no callees, this is a leaf path
+                if not callees and path:
+                    paths.append(path)
+        
+        return paths
 
 
 # ---------------------------------------------------------------------------

@@ -480,7 +480,7 @@ class AgentOrchestrator:
             pending = set(v2_futures.keys())
             while pending:
                 elapsed = time.time() - start_time
-                if elapsed > 45:
+                if elapsed > 300:
                     break
                 
                 done, pending = wait(pending, timeout=1.0)
@@ -510,7 +510,7 @@ class AgentOrchestrator:
                 logger.warning(f"V2 agent '{name}' timed out")
                 v2_results[name] = {
                     "status": "timeout",
-                    "error": "Agent timed out after 45s",
+                    "error": "Agent timed out after 300s",
                     "findings": [],
                     "agent": name,
                 }

@@ -78,7 +78,7 @@ function normalizeAnalysisState(rawStatus: string, insights: OverviewInsights | 
   if (s === "cloning") stageIndex = 1;
   else if (["scanning", "indexed", "indexing"].includes(s)) stageIndex = 2;
   else if (["parsing", "classifying", "ingesting"].includes(s) || s === "parsed") stageIndex = 3;
-  else if (["embedding", "finalizing"].includes(s)) stageIndex = 4;
+  else if (["embedding", "finalizing", "indexing_graph"].includes(s)) stageIndex = 4;
   else if (s === "running") stageIndex = 1;
   const STAGES = ["QUEUED", "CLONING", "SCANNING", "PARSING", "EMBEDDING", "READY"];
   return STAGES[stageIndex] || "UNKNOWN";

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import os
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -284,6 +285,38 @@ def extract_symbol_edges(db: Session, repository_id: str) -> list[dict]:
 # 4. API EDGE EXTRACTION (FastAPI/Flask/Django routes)
 # ---------------------------------------------------------------------------
 
+def extract_file_access_edges_python(source: str) -> list[dict]:
+    """
+    Extract file access edges from Python AST by finding string constants that look like data files.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    
+    edges = []
+    file_extensions = ('.db', '.sqlite', '.sqlite3', '.json', '.csv', '.yml', '.yaml', '.xml', '.txt', '.log')
+    
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            val = node.value
+            if any(val.endswith(ext) for ext in file_extensions) and '/' not in val and '\\' not in val:
+                edges.append({
+                    "edge_type": "uses_file",
+                    "target_ref": val,
+                    "line_start": getattr(node, "lineno", None),
+                    "verified": False,
+                })
+            elif val.startswith('/') or './' in val or '../' in val:
+                edges.append({
+                    "edge_type": "uses_file",
+                    "target_ref": val.split('/')[-1] if '/' in val else val,
+                    "line_start": getattr(node, "lineno", None),
+                    "verified": False,
+                })
+                
+    return edges
+
 def extract_api_edges_python(source: str, file_id: str, file_path: str) -> list[dict]:
     """
     Extract API edges from FastAPI/Flask/Django decorators — WITH LINE NUMBERS.
@@ -443,6 +476,7 @@ class GraphBuilderV2:
                 # We only extract framework-specific API edges here.
                 if file.language == "Python" or file.path.endswith(".py"):
                     file_edges.extend(extract_api_edges_python(file.content, file.id, file.path))
+                    file_edges.extend(extract_file_access_edges_python(file.content))
                 
                 # JavaScript/TypeScript files
                 elif file.language in ("JavaScript", "TypeScript") or file.path.endswith((".js", ".ts", ".jsx", ".tsx")):
@@ -497,6 +531,7 @@ class GraphBuilderV2:
             "import_edges": edge_counts.get("AST_IMPORT", 0) + edge_counts.get("import", 0),
             "symbol_edges": edge_counts.get("symbol", 0) + edge_counts.get("uses_symbol", 0),
             "api_edges": edge_counts.get("api", 0) + edge_counts.get("route_to_service", 0),
+            "file_edges": edge_counts.get("uses_file", 0),
             "total_edges": total_edges,
             "edge_counts": edge_counts,
         }
@@ -580,6 +615,7 @@ class GraphBuilderV2:
         ).all())
         
         path_to_id = {path: fid for fid, path in files}
+        id_to_path = {fid: path for fid, path in files}
         module_to_id: dict[str, str] = {}
         for fid, path in files:
             if path.endswith(".py"):
@@ -595,12 +631,56 @@ class GraphBuilderV2:
             if not target_ref:
                 continue
             
-            if target_ref in module_to_id:
-                edge.target_file_id = module_to_id[target_ref]
+            if edge.edge_type == "uses_file":
+                for path, fid in path_to_id.items():
+                    if path.endswith(f"/{target_ref}") or path == target_ref:
+                        edge.target_file_id = fid
+                        resolved += 1
+                        break
+                continue
+
+            # For resolving the target file, target_qualified (which often holds the import path) is better than target_ref (which is the symbol name)
+            # Example: target_ref='getUser', target_qualified='./userController'
+            module_target = edge.target_qualified if edge.target_qualified and ('/' in edge.target_qualified or '.' in edge.target_qualified) else target_ref
+            
+            source_path = id_to_path.get(edge.source_file_id) if edge.source_file_id else None
+            
+            # 1. Exact module match
+            if module_target in module_to_id:
+                edge.target_file_id = module_to_id[module_target]
                 resolved += 1
                 continue
+                
+            # 2. JS/TS Relative imports
+            if module_target.startswith(".") and source_path:
+                dir_name = os.path.dirname(source_path)
+                resolved_base = os.path.normpath(os.path.join(dir_name, module_target))
+                
+                # Check with extensions
+                matched = False
+                for ext in ["", ".ts", ".js", ".tsx", ".jsx", ".mjs", ".cjs"]:
+                    candidate = resolved_base + ext
+                    if candidate in path_to_id:
+                        edge.target_file_id = path_to_id[candidate]
+                        resolved += 1
+                        matched = True
+                        break
+                        
+                if not matched:
+                    # Check index files
+                    for ext in [".ts", ".js", ".tsx", ".jsx"]:
+                        candidate = os.path.join(resolved_base, f"index{ext}")
+                        if candidate in path_to_id:
+                            edge.target_file_id = path_to_id[candidate]
+                            resolved += 1
+                            matched = True
+                            break
+                            
+                if matched:
+                    continue
             
-            parts = target_ref.split(".")
+            # 3. Python parent module match
+            parts = module_target.split(".")
             found = False
             for i in range(len(parts), 0, -1):
                 module_name = ".".join(parts[:i])
@@ -610,15 +690,16 @@ class GraphBuilderV2:
                     found = True
                     break
             
+            # 4. Frontend aliases
             if not found:
-                if target_ref.startswith("@/") or target_ref.startswith("~/"):
-                    bare = target_ref[2:]
-                elif target_ref.startswith("$"):
-                    bare = target_ref[1:]
+                if module_target.startswith("@/") or module_target.startswith("~/"):
+                    bare = module_target[2:]
+                elif module_target.startswith("$"):
+                    bare = module_target[1:]
                 else:
-                    bare = target_ref
+                    bare = module_target
                 
-                if bare != target_ref:
+                if bare != module_target:
                     for path, fid in path_to_id.items():
                         if bare in path:
                             edge.target_file_id = fid

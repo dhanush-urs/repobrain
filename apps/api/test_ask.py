@@ -1,7 +1,12 @@
 import sys
 import json
 import logging
+import os
 logging.basicConfig(level=logging.INFO)
+
+# Use SQLite test database
+os.environ["DATABASE_URL"] = "sqlite:///test_repobrain.db"
+
 from app.api.deps import get_db
 from app.services.ask_repo_pipeline import AskRepoPipeline
 

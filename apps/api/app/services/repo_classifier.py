@@ -443,15 +443,34 @@ class RepoClassifier:
         signals: dict[str, int] = defaultdict(int)
         evidence: dict[str, list] = defaultdict(list)
 
-        # Monorepo: multiple package.json in subdirs, or /packages/ /apps/ /libs/ dirs
+        # Monorepo: needs BOTH monorepo-style directories AND multiple package.json files
+        # A single `apps/` or `packages/` dir alone is NOT a monorepo signal —
+        # many fullstack apps use this structure without being a true monorepo.
         monorepo_dirs = {"packages", "apps", "libs", "services", "modules"}
         hits = monorepo_dirs & folder_names
-        if hits:
+        multi_pkg_json = sum(1 for p in all_paths if p.endswith("package.json")) > 3
+        if hits and multi_pkg_json:
             signals["Monorepo"] += len(hits) * 3
             evidence["Monorepo"].append(f"Monorepo directories: {', '.join(hits)}")
-        if sum(1 for p in all_paths if p.endswith("package.json")) > 3:
+        if multi_pkg_json:
             signals["Monorepo"] += 4
             evidence["Monorepo"].append("Multiple package.json files (monorepo packages)")
+
+        # Fullstack Web Application: frontend + backend frameworks coexist
+        _FRONTEND_FW = {"react", "vue", "angular", "svelte", "next", "nuxt", "remix"}
+        _BACKEND_FW  = {"express", "fastapi", "flask", "django", "fastify", "nestjs", "spring", "rails", "gin"}
+        has_frontend_fw = bool(_FRONTEND_FW & packages)
+        has_backend_fw  = bool(_BACKEND_FW  & packages)
+        if has_frontend_fw and has_backend_fw:
+            signals["Fullstack Web Application"] += 6
+            evidence["Fullstack Web Application"].append(
+                f"Frontend framework ({(_FRONTEND_FW & packages).pop()}) + "
+                f"Backend framework ({(_BACKEND_FW & packages).pop()})"
+            )
+        if has_frontend_fw and has_backend_fw and hits:
+            # Has both frameworks AND a workspace dir — but fewer package.jsons
+            signals["Fullstack Web Application"] += 2
+            evidence["Fullstack Web Application"].append(f"Workspace dirs: {', '.join(hits)}")
 
         # Plugin-based: /plugins/ dir or many similar-structured subdirs
         if "plugins" in folder_names or "extensions" in folder_names or "addons" in folder_names:

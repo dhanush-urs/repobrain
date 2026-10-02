@@ -1,0 +1,169 @@
+{
+  "repositories": [
+    {
+      "name": "spring-petclinic",
+      "full_name": "spring-projects/spring-petclinic",
+      "language": "Java",
+      "framework": "Spring Boot",
+      "handles_supported": true,
+      "orm": "JPA/Hibernate",
+      "expected_apis": 5
+    },
+    {
+      "name": "fastapi",
+      "full_name": "tiangolo/fastapi",
+      "language": "Python",
+      "framework": "FastAPI",
+      "handles_supported": true,
+      "orm": "SQLAlchemy",
+      "expected_apis": 1184
+    },
+    {
+      "name": "express",
+      "full_name": "expressjs/express",
+      "language": "JavaScript",
+      "framework": "Express.js",
+      "handles_supported": false,
+      "orm": "None",
+      "expected_apis": 0,
+      "known_limitation": "HANDLES edges not implemented for JavaScript/TypeScript"
+    },
+    {
+      "name": "flask",
+      "full_name": "pallets/flask",
+      "language": "Python",
+      "framework": "Flask",
+      "handles_supported": "unknown",
+      "orm": "SQLAlchemy (optional)",
+      "expected_apis": "unknown"
+    },
+    {
+      "name": "django",
+      "full_name": "django/django",
+      "language": "Python",
+      "framework": "Django",
+      "handles_supported": "unknown",
+      "orm": "Django ORM",
+      "expected_apis": "unknown"
+    },
+    {
+      "name": "prisma-examples",
+      "full_name": "prisma/prisma-examples",
+      "language": "TypeScript",
+      "framework": "Prisma",
+      "handles_supported": false,
+      "orm": "Prisma",
+      "expected_apis": "unknown",
+      "known_limitation": "HANDLES edges not implemented for TypeScript; Prisma non-standard subdirectories"
+    },
+    {
+      "name": "typeorm",
+      "full_name": "typeorm/typeorm",
+      "language": "TypeScript",
+      "framework": "TypeORM",
+      "handles_supported": false,
+      "orm": "TypeORM",
+      "expected_apis": "unknown",
+      "known_limitation": "HANDLES edges not implemented for TypeScript"
+    },
+    {
+      "name": "sequelize",
+      "full_name": "sequelize/sequelize",
+      "language": "JavaScript",
+      "framework": "Sequelize",
+      "handles_supported": false,
+      "orm": "Sequelize",
+      "expected_apis": "unknown",
+      "known_limitation": "HANDLES edges not implemented for JavaScript"
+    },
+    {
+      "name": "mongoose",
+      "full_name": "mongoose/mongoose",
+      "language": "JavaScript",
+      "framework": "Mongoose",
+      "handles_supported": false,
+      "orm": "Mongoose",
+      "expected_apis": "unknown",
+      "known_limitation": "HANDLES edges not implemented for JavaScript; possible over-detection"
+    }
+  ],
+  "categories": {
+    "A": {
+      "name": "Repository Understanding",
+      "description": "High-level system overview questions",
+      "questions": [
+        "What type of system is this?",
+        "What are the major domains?",
+        "What architecture does it use?",
+        "What are the major modules?",
+        "What technologies are actually detected?"
+      ]
+    },
+    "B": {
+      "name": "Symbol Reasoning",
+      "description": "Code-level symbol queries",
+      "questions": [
+        "Where is the main entry point implemented?",
+        "Who calls the primary service?",
+        "What depends on the main controller?",
+        "Which files use the core model?",
+        "What implementations exist for the main interface?"
+      ]
+    },
+    "C": {
+      "name": "API Reasoning",
+      "description": "Endpoint-level API queries",
+      "questions": [
+        "Which endpoint handles user creation?",
+        "Where is GET /users/{id} implemented?",
+        "Which handler processes POST /items?",
+        "Which controller owns the health endpoint?",
+        "Which APIs call the user service?"
+      ]
+    },
+    "D": {
+      "name": "Execution Flow",
+      "description": "Complete request tracing",
+      "questions": [
+        "Trace a user creation request from endpoint to database",
+        "What happens after the auth controller?",
+        "Which service does the login endpoint call?",
+        "Trace the request flow for item creation",
+        "What is the complete path from API to ORM?"
+      ]
+    },
+    "E": {
+      "name": "Database Reasoning",
+      "description": "ORM/Database queries",
+      "questions": [
+        "Which ORM is used?",
+        "Which model is involved in user operations?",
+        "Which repository accesses the user model?",
+        "Which database client is used?",
+        "Which ORM operation occurs for user creation?"
+      ]
+    },
+    "F": {
+      "name": "Workflow Reasoning",
+      "description": "Business flow tracing",
+      "questions": [
+        "Trace the authentication flow",
+        "How does a payment request flow?",
+        "Which background worker processes events?",
+        "Trace the notification workflow",
+        "How are cron jobs scheduled?"
+      ]
+    },
+    "G": {
+      "name": "Impact Analysis",
+      "description": "Change impact queries",
+      "questions": [
+        "What depends on the user service?",
+        "Which APIs would be affected by changing the user model?",
+        "Which services call the user repository?",
+        "What files are downstream of the auth controller?",
+        "What execution paths contain the user service?"
+      ]
+    }
+  }
+}

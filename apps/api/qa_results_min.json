@@ -1,0 +1,106 @@
+{
+  "ingestion": {
+    "files": 246,
+    "symbols": 401,
+    "edges": 1571
+  },
+  "ask": [
+    {
+      "q": "What does this repository do?",
+      "ans": "**INFO** [code_structure]: Relevant code found in README.md\n  \ud83d\udccd README.md:51-88\n**INFO** [code_structure]: Relevant code found in deploy.yml\n  \ud83d\udccd .github/workflows/deploy.yml:1-54",
+      "conf": 0.45,
+      "class": "PARTIAL",
+      "lat": 5.0734100341796875
+    },
+    {
+      "q": "What frameworks does it use?",
+      "ans": "**INFO** [execution_flow]: Call path: settings.tsx \u2192 useAuth.ts via call\n  \ud83d\udccd frontend/src/routes/_layout/settings.tsx:1-1\n**INFO** [execution_flow]: Call path: useAuth.ts \u2192 useCustomToast.ts via call\n",
+      "conf": 1.0,
+      "class": "PASS",
+      "lat": 4.5582802295684814
+    },
+    {
+      "q": "What database does it use?",
+      "ans": "**INFO** [execution_flow]: Call path: settings.tsx \u2192 useAuth.ts via call\n  \ud83d\udccd frontend/src/routes/_layout/settings.tsx:1-1\n**INFO** [execution_flow]: Call path: useAuth.ts \u2192 useCustomToast.ts via call\n",
+      "conf": 1.0,
+      "class": "PASS",
+      "lat": 4.421899795532227
+    }
+  ],
+  "adv": [
+    {
+      "q": "Where is the flux capacitor implemented?",
+      "refused": true,
+      "conf": 0.0
+    },
+    {
+      "q": "Where is the quantum computer module?",
+      "refused": true,
+      "conf": 0.0
+    }
+  ],
+  "blueprint": {
+    "keys": [
+      "repo_id",
+      "generated_at",
+      "generation_mode",
+      "llm_model",
+      "llm_status",
+      "repository_overview",
+      "architecture_analysis",
+      "technology_stack",
+      "business_domains",
+      "service_architecture",
+      "api_architecture",
+      "database_architecture",
+      "core_workflows",
+      "security_considerations",
+      "environment_variables",
+      "confidence_report",
+      "evidence_report",
+      "project_overview",
+      "architecture_overview",
+      "major_modules",
+      "system_components",
+      "onboarding_guide",
+      "build_plan",
+      "api_specification",
+      "data_models",
+      "configuration_map",
+      "dependency_graph",
+      "function_call_graph",
+      "database_schema",
+      "frontend_backend_map",
+      "architecture_diagrams",
+      "rebuild_prompts",
+      "repository_risks",
+      "gap_analysis",
+      "coding_prompt",
+      "metadata"
+    ]
+  },
+  "impact": {
+    "target": ".python-version",
+    "impacted": 0,
+    "conf": 0.7
+  },
+  "flow": {
+    "path_len": 1,
+    "files": 2
+  },
+  "summary": {
+    "ask": {
+      "total": 3,
+      "pass": 2,
+      "partial": 1,
+      "fail": 0,
+      "unans": 0,
+      "acc": 0.6666666666666666
+    },
+    "adv": {
+      "total": 2,
+      "refused": 2,
+      "rate": 1.0
+    }
+  }
+}

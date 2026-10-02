@@ -42,6 +42,7 @@ type ImpactResult = {
     affected_endpoints: number;
     affected_tests: number;
   };
+  is_entrypoint?: boolean;
 };
 
 type ImpactNode = {
@@ -237,7 +238,8 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
             {/* SUMMARY */}
             <Card className={cn("border bg-opacity-5 p-8 primary-focus mb-10 shadow-none",
               result.status === "TARGET_NOT_FOUND" ? "border-critical/20 bg-critical text-critical" :
-              result.status === "TARGET_FOUND_NO_IMPACT" || result.total_impacted === 0 ? "border-success/20 bg-success text-success" :
+              (result.total_impacted === 0 && !(result.likely_breakages && result.likely_breakages.length > 0)) ? "border-success/20 bg-success text-success" :
+              result.total_impacted === 0 && result.likely_breakages && result.likely_breakages.length > 0 ? "border-critical/20 bg-critical text-critical" :
               "border-warning/20 bg-warning text-warning"
             )}>
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
@@ -278,7 +280,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                   {result.confidence !== undefined && (
                     <p className="text-meta text-muted mt-2">
                       Confidence:{" "}
-                      {Math.round(result.confidence * 100)}% — derived from
+                      {Math.round(result.confidence)}% — derived from
                       static analysis
                     </p>
                   )}
@@ -295,6 +297,8 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                         ? "text-critical"
                         : (result.medium_impact?.length ?? 0) > 0
                         ? "text-warning"
+                        : (result.total_impacted === 0 && result.likely_breakages && result.likely_breakages.length > 0)
+                        ? "text-critical"
                         : "text-success"
                     )}
                   >
@@ -303,11 +307,24 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                       ? "HIGH"
                       : (result.medium_impact?.length ?? 0) > 0
                       ? "MEDIUM"
+                      : (result.total_impacted === 0 && result.likely_breakages && result.likely_breakages.length > 0)
+                      ? "HIGH"
                       : "LOW"}
                   </span>
                 </div>
               </div>
             </Card>
+
+            {/* ENTRY-POINT BANNER */}
+            {result.is_entrypoint && (
+              <div className="flex items-start gap-3 rounded-[4px] border border-warning/20 bg-warning/5 px-4 py-3 text-meta text-warning">
+                <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                <span>
+                  <strong>Entry-point file detected.</strong> Nothing imports this file — it is the application root.
+                  The components below are what <em>it depends on</em>; breaking or deleting this file will cascade to all of them.
+                </span>
+              </div>
+            )}
 
             {/* IMPACTED COMPONENTS */}
             {allImpacted.length > 0 ? (

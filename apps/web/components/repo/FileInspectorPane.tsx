@@ -146,7 +146,7 @@ export function FileInspectorPane({ repoId, fileId, highlightLines, onClose }: P
       {/* Viewer */}
       <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar bg-slate-950">
         {isImage ? (
-          <div className="flex flex-col items-center justify-center p-8 h-full">
+          <div className="flex flex-col items-center justify-center p-8 min-h-full">
             <div className="relative shadow-lg rounded border border-white/10 overflow-hidden bg-[url('/checkerboard.png')] bg-repeat p-1">
               <img src={rawUrl} alt={file.path} className="max-w-full h-auto rounded-sm" />
             </div>

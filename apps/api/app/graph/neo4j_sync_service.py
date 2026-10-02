@@ -283,8 +283,8 @@ class GraphService:
                 "source_file_id": source_file_id,
                 "target_file_id": target_file_id,
                 "edge_type": edge_type,
+                "target_ref": target_ref or "unknown",
                 "source_ref": source_ref,
-                "target_ref": target_ref,
             },
         )
 
@@ -310,7 +310,7 @@ class GraphService:
             {
                 "source_file_id": source_file_id,
                 "external_key": external_key,
-                "target_ref": target_ref,
+                "target_ref": target_ref or "unknown",
                 "edge_type": edge_type,
                 "source_ref": source_ref,
             },

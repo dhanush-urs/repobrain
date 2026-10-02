@@ -3,30 +3,17 @@ from collections.abc import Generator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 # Force test-safe env BEFORE importing app settings
 os.environ["APP_ENV"] = "test"
-os.environ["DATABASE_URL"] = "sqlite:///./test_repobrain.db"
+# Use in-memory SQLite for tests to avoid index conflicts and ensure clean state
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 from app.api.deps import get_db
 from app.db.base import Base
+from app.db.session import engine, SessionLocal as TestingSessionLocal
 from app.main import app
-
-TEST_DATABASE_URL = "sqlite:///./test_repobrain.db"
-
-engine = create_engine(
-    TEST_DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    # future=True, # SQLAlchemy 2.0 does not need this anymore
-)
-
-TestingSessionLocal = sessionmaker(
-    bind=engine,
-    autoflush=False,
-    autocommit=False,
-)
 
 
 def override_get_db():
@@ -37,8 +24,9 @@ def override_get_db():
         db.close()
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="function", autouse=True)
 def setup_test_db():
+    """Ensure clean state for each test by dropping and creating all tables."""
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
 
@@ -50,8 +38,9 @@ def setup_test_db():
     Base.metadata.drop_all(bind=engine)
 
 
-@pytest.fixture()
-def db_session() -> Generator:
+@pytest.fixture(scope="function")
+def db_session() -> Generator[Session, None, None]:
+    """Provide a database session for tests."""
     db = TestingSessionLocal()
     try:
         yield db
@@ -59,7 +48,8 @@ def db_session() -> Generator:
         db.close()
 
 
-@pytest.fixture()
-def client() -> Generator:
+@pytest.fixture(scope="function")
+def client() -> Generator[TestClient, None, None]:
+    """Provide a test client for tests."""
     with TestClient(app) as c:
         yield c

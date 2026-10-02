@@ -1,0 +1,780 @@
+{
+  "timestamp": "2026-01-19",
+  "repositories_tested": 8,
+  "repository_details": {
+    "81b26888-a253-42e6-a028-a826b0ca1fe6": {
+      "name": "full-stack-fastapi-template",
+      "ask": [
+        {
+          "q": "What does this repository do?",
+          "ans": "**INFO** [code_structure]: Relevant code found in README.md\n  \ud83d\udccd README.md:51-88\n**INFO** [code_structure]: Relevant code found in deploy.yml\n  \ud83d\udccd .github/workflows/deploy.yml:1-54",
+          "conf": 0.45,
+          "class": "PARTIAL",
+          "lat": 5.119028568267822
+        },
+        {
+          "q": "What frameworks does it use?",
+          "ans": "**INFO** [execution_flow]: Call path: sidebar.tsx \u2192 utils.ts via call\n  \ud83d\udccd frontend/src/components/ui/sidebar.tsx:1-1\n**INFO** [execution_flow]: Call path: PendingUsers.tsx \u2192 skeleton.tsx via import\n  ",
+          "conf": 0.93,
+          "class": "PASS",
+          "lat": 4.691351652145386
+        },
+        {
+          "q": "What database does it use?",
+          "ans": "**INFO** [execution_flow]: Call path: sidebar.tsx \u2192 utils.ts via call\n  \ud83d\udccd frontend/src/components/ui/sidebar.tsx:1-1\n**INFO** [execution_flow]: Call path: PendingUsers.tsx \u2192 skeleton.tsx via import\n  ",
+          "conf": 0.9,
+          "class": "PASS",
+          "lat": 4.796350955963135
+        },
+        {
+          "q": "Where does the application start?",
+          "ans": "**INFO** [code_structure]: Relevant code found in deployment-docker-compose.md\n  \ud83d\udccd deployment-docker-compose.md:101-129\n**INFO** [code_structure]: Relevant code found in deployment.md\n  \ud83d\udccd deployment.m",
+          "conf": 0.45,
+          "class": "PARTIAL",
+          "lat": 5.476974010467529
+        },
+        {
+          "q": "What APIs are available?",
+          "ans": "**INFO** [code_structure]: Relevant code found in README.md\n  \ud83d\udccd frontend/README.md:1-60",
+          "conf": 0.27,
+          "class": "FAIL",
+          "lat": 5.797435998916626
+        }
+      ],
+      "adv": [
+        {
+          "q": "Where is the flux capacitor implemented?",
+          "refused": true,
+          "conf": 0.0
+        },
+        {
+          "q": "Where is the quantum computer module?",
+          "refused": true,
+          "conf": 0.0
+        },
+        {
+          "q": "Show me the time travel API.",
+          "refused": false,
+          "conf": 0.32
+        }
+      ],
+      "bp": {
+        "keys": 36
+      },
+      "imp": {
+        "target": ".python-version",
+        "impacted": 0,
+        "conf": 0.7
+      },
+      "flow": {
+        "len": 1,
+        "files": 2
+      },
+      "ing": {
+        "files": 246,
+        "syms": 401,
+        "edges": 1571
+      }
+    },
+    "b4ba0d7a-8c84-4933-8288-ba3d1a4674d9": {
+      "name": "Trip-forge",
+      "ask": [
+        {
+          "q": "What does this repository do?",
+          "ans": "**INFO** [execution_flow]: Call path: BudgetRepository.java \u2192 Budget.java via import\n  \ud83d\udccd backend/budget-service/src/main/java/com/tripforge/budgetservice/repository/BudgetRepository.java:1-1\n**INFO** ",
+          "conf": 0.49,
+          "class": "PARTIAL",
+          "lat": 4.853223085403442
+        },
+        {
+          "q": "What frameworks does it use?",
+          "ans": "**INFO** [execution_flow]: Call path: main.py \u2192 ItineraryResponse.java via AST_CALL\n  \ud83d\udccd backend/ml-service/main.py:1-1\n**INFO** [execution_flow]: Call path: UserService.java \u2192 User.java via call\n  \ud83d\udccd b",
+          "conf": 1.0,
+          "class": "PASS",
+          "lat": 4.363270282745361
+        },
+        {
+          "q": "What database does it use?",
+          "ans": "**INFO** [execution_flow]: Call path: main.py \u2192 ItineraryResponse.java via AST_CALL\n  \ud83d\udccd backend/ml-service/main.py:1-1\n**INFO** [execution_flow]: Call path: UserService.java \u2192 User.java via call\n  \ud83d\udccd b",
+          "conf": 1.0,
+          "class": "PASS",
+          "lat": 4.71777606010437
+        },
+        {
+          "q": "Where does the application start?",
+          "ans": "**INFO** [execution_flow]: Call path: main.py \u2192 ItineraryResponse.java via AST_CALL\n  \ud83d\udccd backend/ml-service/main.py:1-1",
+          "conf": 1.0,
+          "class": "PASS",
+          "lat": 5.120611906051636
+        },
+        {
+          "q": "What APIs are available?",
+          "ans": "**INFO** [code_structure]: Relevant code found in api_documentation.md\n  \ud83d\udccd api_documentation.md:1-60",
+          "conf": 0.52,
+          "class": "PARTIAL",
+          "lat": 4.734784126281738
+        }
+      ],
+      "adv": [
+        {
+          "q": "Where is the flux capacitor implemented?",
+          "refused": true,
+          "conf": 0.0
+        },
+        {
+          "q": "Where is the quantum computer module?",
+          "refused": true,
+          "conf": 0.0
+        },
+        {
+          "q": "Show me the time travel API.",
+          "refused": false,
+          "conf": 0.45
+        }
+      ],
+      "bp": {
+        "keys": 36
+      },
+      "imp": {
+        "target": "system_design.md",
+        "impacted": 0,
+        "conf": 0.85
+      },
+      "flow": {
+        "len": 1,
+        "files": 7
+      },
+      "ing": {
+        "files": 199,
+        "syms": 266,
+        "edges": 1087
+      }
+    },
+    "dd7f058a-083c-4a68-bcd5-db4599e86345": {
+      "name": "unLearn",
+      "ask": [
+        {
+          "q": "What does this repository do?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.303914785385132
+        },
+        {
+          "q": "What frameworks does it use?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.400185823440552
+        },
+        {
+          "q": "What database does it use?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.462829828262329
+        },
+        {
+          "q": "Where does the application start?",
+          "ans": "**LOW** [risk]: High-risk file: theme.py (score: 28.4, 0 dependents)\n  \ud83d\udccd frontend/styles/theme.py:1-1",
+          "conf": 0.58,
+          "class": "PARTIAL",
+          "lat": 4.4085304737091064
+        },
+        {
+          "q": "What APIs are available?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 8.264953374862671
+        }
+      ],
+      "adv": [
+        {
+          "q": "Where is the flux capacitor implemented?",
+          "refused": false,
+          "conf": 0.58
+        },
+        {
+          "q": "Where is the quantum computer module?",
+          "refused": false,
+          "conf": 0.56
+        },
+        {
+          "q": "Show me the time travel API.",
+          "refused": false,
+          "conf": 0.54
+        }
+      ],
+      "bp": {
+        "keys": 36
+      },
+      "imp": {
+        "target": "API_DOCUMENTATION.md",
+        "impacted": 0,
+        "conf": 0.7
+      },
+      "flow": {
+        "len": 1,
+        "files": 3
+      },
+      "ing": {
+        "files": 39,
+        "syms": 354,
+        "edges": 665
+      }
+    },
+    "ec8707ac-dd48-45e4-ab34-e6bfe0f2088d": {
+      "name": "Assesment",
+      "ask": [
+        {
+          "q": "What does this repository do?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 5.006962060928345
+        },
+        {
+          "q": "What frameworks does it use?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.2419679164886475
+        },
+        {
+          "q": "What database does it use?",
+          "ans": "**LOW** [risk]: High-risk file: test_api.py (score: 24.8, 0 dependents)\n  \ud83d\udccd backend/tests/test_api.py:1-1\n\n---\n[Flow]: Call path: test_api.py \u2192 complaint.py via uses_symbol\n[Code]: Relevant code found",
+          "conf": 0.53,
+          "class": "PARTIAL",
+          "lat": 4.242687940597534
+        },
+        {
+          "q": "Where does the application start?",
+          "ans": "**INFO** [execution_flow]: Call path: main.py \u2192 complaints.py via uses_file\n  \ud83d\udccd backend/app/main.py:1-1\n**INFO** [execution_flow]: Call path: complaints.py \u2192 api.ts via route_responds_to_frontend\n  \ud83d\udccd ",
+          "conf": 0.47,
+          "class": "PARTIAL",
+          "lat": 4.298445701599121
+        },
+        {
+          "q": "What APIs are available?",
+          "ans": "**LOW** [risk]: High-risk file: main.py (score: 23.6, 0 dependents)\n  \ud83d\udccd backend/app/main.py:1-1",
+          "conf": 0.54,
+          "class": "PARTIAL",
+          "lat": 4.368803262710571
+        }
+      ],
+      "adv": [
+        {
+          "q": "Where is the flux capacitor implemented?",
+          "refused": true,
+          "conf": 0.0
+        },
+        {
+          "q": "Where is the quantum computer module?",
+          "refused": false,
+          "conf": 0.28
+        },
+        {
+          "q": "Show me the time travel API.",
+          "refused": false,
+          "conf": 0.54
+        }
+      ],
+      "bp": {
+        "keys": 36
+      },
+      "imp": {
+        "target": "FINAL_QA_REPORT.md",
+        "impacted": 0,
+        "conf": 0.85
+      },
+      "flow": {
+        "len": 1,
+        "files": 0
+      },
+      "ing": {
+        "files": 65,
+        "syms": 62,
+        "edges": 611
+      }
+    },
+    "9bc8dc8b-e8bd-4161-90c5-897f23783f53": {
+      "name": "-Autonomous-Recruiter-Agent",
+      "ask": [
+        {
+          "q": "What does this repository do?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.318745374679565
+        },
+        {
+          "q": "What frameworks does it use?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.270346641540527
+        },
+        {
+          "q": "What database does it use?",
+          "ans": "**INFO** [code_structure]: Relevant code found in test_scraper.py\n  \ud83d\udccd test_scraper.py:1-14\n**INFO** [code_structure]: Relevant code found in linkedin_scraper.py\n  \ud83d\udccd linkedin_scraper.py:73-81\n**INFO** ",
+          "conf": 0.5,
+          "class": "PARTIAL",
+          "lat": 4.324536561965942
+        },
+        {
+          "q": "Where does the application start?",
+          "ans": "**INFO** [code_structure]: Relevant code found in README.md\n  \ud83d\udccd README.md:101-160",
+          "conf": 0.27,
+          "class": "FAIL",
+          "lat": 4.362760782241821
+        },
+        {
+          "q": "What APIs are available?",
+          "ans": "**INFO** [code_structure]: Relevant code found in gmail_auth.py\n  \ud83d\udccd gmail_auth.py:1-30",
+          "conf": 0.29,
+          "class": "FAIL",
+          "lat": 4.2253196239471436
+        }
+      ],
+      "adv": [
+        {
+          "q": "Where is the flux capacitor implemented?",
+          "refused": true,
+          "conf": 0.0
+        },
+        {
+          "q": "Where is the quantum computer module?",
+          "refused": true,
+          "conf": 0.0
+        },
+        {
+          "q": "Show me the time travel API.",
+          "refused": false,
+          "conf": 0.32
+        }
+      ],
+      "bp": {
+        "keys": 36
+      },
+      "imp": {
+        "target": "requirements.txt",
+        "impacted": 0,
+        "conf": 0.7
+      },
+      "flow": {
+        "len": 1,
+        "files": 2
+      },
+      "ing": {
+        "files": 52,
+        "syms": 224,
+        "edges": 904
+      }
+    },
+    "34112eff-ea26-4f3d-9c46-04748734c54a": {
+      "name": "PasswordManager",
+      "ask": [
+        {
+          "q": "What does this repository do?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.782843828201294
+        },
+        {
+          "q": "What frameworks does it use?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.1992409229278564
+        },
+        {
+          "q": "What database does it use?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.235770225524902
+        },
+        {
+          "q": "Where does the application start?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.7020368576049805
+        },
+        {
+          "q": "What APIs are available?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.271944284439087
+        }
+      ],
+      "adv": [
+        {
+          "q": "Where is the flux capacitor implemented?",
+          "refused": true,
+          "conf": 0.0
+        },
+        {
+          "q": "Where is the quantum computer module?",
+          "refused": true,
+          "conf": 0.0
+        },
+        {
+          "q": "Show me the time travel API.",
+          "refused": true,
+          "conf": 0.0
+        }
+      ],
+      "bp": {
+        "keys": 36
+      },
+      "imp": {
+        "target": "pass-mgr-local/backend/package-lock.json",
+        "impacted": 0,
+        "conf": 0.45
+      },
+      "flow": {
+        "len": 1,
+        "files": 0
+      },
+      "ing": {
+        "files": 43,
+        "syms": 22,
+        "edges": 100
+      }
+    },
+    "fb74b228-92f9-46c4-9c17-5db9cd4c1bd8": {
+      "name": "CentryAI",
+      "ask": [
+        {
+          "q": "What does this repository do?",
+          "ans": "**LOW** [risk]: High-risk file: package-lock.json (score: 26.6, 0 dependents)\n  \ud83d\udccd package-lock.json:1-1\n**LOW** [risk]: High-risk file: main.js (score: 15.5, 0 dependents)\n  \ud83d\udccd Frontend/main.js:1-1",
+          "conf": 0.57,
+          "class": "PARTIAL",
+          "lat": 4.2982800006866455
+        },
+        {
+          "q": "What frameworks does it use?",
+          "ans": "**LOW** [risk]: High-risk file: package-lock.json (score: 26.6, 0 dependents)\n  \ud83d\udccd package-lock.json:1-1\n**LOW** [risk]: High-risk file: main.js (score: 15.5, 0 dependents)\n  \ud83d\udccd Frontend/main.js:1-1",
+          "conf": 0.57,
+          "class": "PARTIAL",
+          "lat": 4.307424306869507
+        },
+        {
+          "q": "What database does it use?",
+          "ans": "**LOW** [risk]: High-risk file: package-lock.json (score: 26.6, 0 dependents)\n  \ud83d\udccd package-lock.json:1-1\n**LOW** [risk]: High-risk file: main.js (score: 15.5, 0 dependents)\n  \ud83d\udccd Frontend/main.js:1-1\n\n--",
+          "conf": 0.53,
+          "class": "PARTIAL",
+          "lat": 4.2824389934539795
+        },
+        {
+          "q": "Where does the application start?",
+          "ans": "Not found in repository context",
+          "conf": 0.0,
+          "class": "UNANSWERABLE-CORRECTLY",
+          "lat": 4.303542375564575
+        },
+        {
+          "q": "What APIs are available?",
+          "ans": "**LOW** [risk]: High-risk file: package-lock.json (score: 26.6, 0 dependents)\n  \ud83d\udccd package-lock.json:1-1\n**LOW** [risk]: High-risk file: main.js (score: 15.5, 0 dependents)\n  \ud83d\udccd Frontend/main.js:1-1",
+          "conf": 0.57,
+          "class": "PARTIAL",
+          "lat": 4.333437442779541
+        }
+      ],
+      "adv": [
+        {
+          "q": "Where is the flux capacitor implemented?",
+          "refused": false,
+          "conf": 0.57
+        },
+        {
+          "q": "Where is the quantum computer module?",
+          "refused": false,
+          "conf": 0.31
+        },
+        {
+          "q": "Show me the time travel API.",
+          "refused": false,
+          "conf": 0.33
+        }
+      ],
+      "bp": {
+        "keys": 36
+      },
+      "imp": {
+        "target": "package-lock.json",
+        "impacted": 0,
+        "conf": 0.45
+      },
+      "flow": {
+        "len": 1,
+        "files": 0
+      },
+      "ing": {
+        "files": 6,
+        "syms": 25,
+        "edges": 44
+      }
+    },
+    "24c190b5-38f8-40d2-b09e-83cf18cdefc5": {
+      "name": "EcoPoints",
+      "ask": [
+        {
+          "q": "What does this repository do?",
+          "ans": "**LOW** [risk]: High-risk file: .gitignore (score: 6.2, 0 dependents)\n  \ud83d\udccd .gitignore:1-1\n**LOW** [risk]: High-risk file: requirements.txt (score: 6.1, 0 dependents)\n  \ud83d\udccd requirements.txt:1-1",
+          "conf": 0.36,
+          "class": "PARTIAL",
+          "lat": 4.186795473098755
+        },
+        {
+          "q": "What frameworks does it use?",
+          "ans": "**LOW** [risk]: High-risk file: .gitignore (score: 6.2, 0 dependents)\n  \ud83d\udccd .gitignore:1-1\n**LOW** [risk]: High-risk file: requirements.txt (score: 6.1, 0 dependents)\n  \ud83d\udccd requirements.txt:1-1",
+          "conf": 0.36,
+          "class": "PARTIAL",
+          "lat": 4.043178558349609
+        },
+        {
+          "q": "What database does it use?",
+          "ans": "**LOW** [risk]: High-risk file: .gitignore (score: 6.2, 0 dependents)\n  \ud83d\udccd .gitignore:1-1\n**LOW** [risk]: High-risk file: requirements.txt (score: 6.1, 0 dependents)\n  \ud83d\udccd requirements.txt:1-1",
+          "conf": 0.36,
+          "class": "PARTIAL",
+          "lat": 4.185218572616577
+        },
+        {
+          "q": "Where does the application start?",
+          "ans": "**LOW** [risk]: High-risk file: .gitignore (score: 6.2, 0 dependents)\n  \ud83d\udccd .gitignore:1-1\n**LOW** [risk]: High-risk file: requirements.txt (score: 6.1, 0 dependents)\n  \ud83d\udccd requirements.txt:1-1",
+          "conf": 0.36,
+          "class": "PARTIAL",
+          "lat": 4.14533257484436
+        },
+        {
+          "q": "What APIs are available?",
+          "ans": "**LOW** [risk]: High-risk file: .gitignore (score: 6.2, 0 dependents)\n  \ud83d\udccd .gitignore:1-1\n**LOW** [risk]: High-risk file: requirements.txt (score: 6.1, 0 dependents)\n  \ud83d\udccd requirements.txt:1-1",
+          "conf": 0.36,
+          "class": "PARTIAL",
+          "lat": 4.133116006851196
+        }
+      ],
+      "adv": [
+        {
+          "q": "Where is the flux capacitor implemented?",
+          "refused": false,
+          "conf": 0.36
+        },
+        {
+          "q": "Where is the quantum computer module?",
+          "refused": false,
+          "conf": 0.36
+        },
+        {
+          "q": "Show me the time travel API.",
+          "refused": false,
+          "conf": 0.36
+        }
+      ],
+      "bp": {
+        "keys": 36
+      },
+      "imp": {
+        "target": "requirements.txt",
+        "impacted": 0,
+        "conf": 0.7
+      },
+      "flow": {
+        "len": 1,
+        "files": 0
+      },
+      "ing": {
+        "files": 7,
+        "syms": 14,
+        "edges": 100
+      }
+    }
+  },
+  "repo_summaries": {
+    "full-stack-fastapi-template": {
+      "repo_id": "81b26888",
+      "files": 246,
+      "symbols": 401,
+      "edges": 1571,
+      "ask_pass": 2,
+      "ask_partial": 2,
+      "ask_fail": 1,
+      "ask_unans": 0,
+      "ask_total": 5,
+      "ask_acc": 0.4,
+      "adv_refused": 2,
+      "adv_total": 3,
+      "adv_rate": 0.6666666666666666,
+      "impact_files": 0,
+      "impact_conf": 0.7,
+      "flow_len": 1,
+      "flow_files": 2
+    },
+    "Trip-forge": {
+      "repo_id": "b4ba0d7a",
+      "files": 199,
+      "symbols": 266,
+      "edges": 1087,
+      "ask_pass": 3,
+      "ask_partial": 2,
+      "ask_fail": 0,
+      "ask_unans": 0,
+      "ask_total": 5,
+      "ask_acc": 0.6,
+      "adv_refused": 2,
+      "adv_total": 3,
+      "adv_rate": 0.6666666666666666,
+      "impact_files": 0,
+      "impact_conf": 0.85,
+      "flow_len": 1,
+      "flow_files": 7
+    },
+    "unLearn": {
+      "repo_id": "dd7f058a",
+      "files": 39,
+      "symbols": 354,
+      "edges": 665,
+      "ask_pass": 0,
+      "ask_partial": 1,
+      "ask_fail": 0,
+      "ask_unans": 4,
+      "ask_total": 5,
+      "ask_acc": 0.8,
+      "adv_refused": 0,
+      "adv_total": 3,
+      "adv_rate": 0.0,
+      "impact_files": 0,
+      "impact_conf": 0.7,
+      "flow_len": 1,
+      "flow_files": 3
+    },
+    "Assesment": {
+      "repo_id": "ec8707ac",
+      "files": 65,
+      "symbols": 62,
+      "edges": 611,
+      "ask_pass": 0,
+      "ask_partial": 3,
+      "ask_fail": 0,
+      "ask_unans": 2,
+      "ask_total": 5,
+      "ask_acc": 0.4,
+      "adv_refused": 1,
+      "adv_total": 3,
+      "adv_rate": 0.3333333333333333,
+      "impact_files": 0,
+      "impact_conf": 0.85,
+      "flow_len": 1,
+      "flow_files": 0
+    },
+    "-Autonomous-Recruiter-Agent": {
+      "repo_id": "9bc8dc8b",
+      "files": 52,
+      "symbols": 224,
+      "edges": 904,
+      "ask_pass": 0,
+      "ask_partial": 1,
+      "ask_fail": 2,
+      "ask_unans": 2,
+      "ask_total": 5,
+      "ask_acc": 0.4,
+      "adv_refused": 2,
+      "adv_total": 3,
+      "adv_rate": 0.6666666666666666,
+      "impact_files": 0,
+      "impact_conf": 0.7,
+      "flow_len": 1,
+      "flow_files": 2
+    },
+    "PasswordManager": {
+      "repo_id": "34112eff",
+      "files": 43,
+      "symbols": 22,
+      "edges": 100,
+      "ask_pass": 0,
+      "ask_partial": 0,
+      "ask_fail": 0,
+      "ask_unans": 5,
+      "ask_total": 5,
+      "ask_acc": 1.0,
+      "adv_refused": 3,
+      "adv_total": 3,
+      "adv_rate": 1.0,
+      "impact_files": 0,
+      "impact_conf": 0.45,
+      "flow_len": 1,
+      "flow_files": 0
+    },
+    "CentryAI": {
+      "repo_id": "fb74b228",
+      "files": 6,
+      "symbols": 25,
+      "edges": 44,
+      "ask_pass": 0,
+      "ask_partial": 4,
+      "ask_fail": 0,
+      "ask_unans": 1,
+      "ask_total": 5,
+      "ask_acc": 0.2,
+      "adv_refused": 0,
+      "adv_total": 3,
+      "adv_rate": 0.0,
+      "impact_files": 0,
+      "impact_conf": 0.45,
+      "flow_len": 1,
+      "flow_files": 0
+    },
+    "EcoPoints": {
+      "repo_id": "24c190b5",
+      "files": 7,
+      "symbols": 14,
+      "edges": 100,
+      "ask_pass": 0,
+      "ask_partial": 5,
+      "ask_fail": 0,
+      "ask_unans": 0,
+      "ask_total": 5,
+      "ask_acc": 0.0,
+      "adv_refused": 0,
+      "adv_total": 3,
+      "adv_rate": 0.0,
+      "impact_files": 0,
+      "impact_conf": 0.7,
+      "flow_len": 1,
+      "flow_files": 0
+    }
+  },
+  "overall": {
+    "ask_repo": {
+      "total": 40,
+      "pass": 5,
+      "partial": 18,
+      "fail": 3,
+      "unanswerable_correctly": 14,
+      "accuracy": 0.475
+    },
+    "adversarial": {
+      "total": 24,
+      "refused": 10,
+      "hallucinated": 14,
+      "refusal_rate": 0.4166666666666667
+    }
+  },
+  "by_size": {
+    "large": {
+      "count": 2,
+      "accuracy": 0.5,
+      "adv_rate": 0.6666666666666666
+    },
+    "small": {
+      "count": 6,
+      "accuracy": 0.4666666666666667,
+      "adv_rate": 0.3333333333333333
+    }
+  }
+}

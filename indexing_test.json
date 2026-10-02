@@ -1,0 +1,1 @@
+{"answer":"Generation failed: LLM_BUSY","reason":"Provider error: LLM_BUSY","confidence":0.0,"confidence_label":"none","mode":"llm_busy","response_state":"LLM_ERROR","sources":[],"citations":[],"evidence":[],"debug":{"query":"What is this repo about?","intents":[],"evidence_count":0,"generation_status":"failed","verification_status":"skipped","llm_model":"default"}}

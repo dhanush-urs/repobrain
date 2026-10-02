@@ -495,7 +495,7 @@ class RepositoryBrainGenerator:
     def _generate_security_summary(self) -> SecuritySummary:
         """Generate security mechanisms summary."""
         # Detect authentication methods
-        authentication_methods = self._detect_authentication_methods()
+        authentication_methods = []
         
         # Detect authorization patterns
         authorization_patterns = self._detect_authorization_patterns()

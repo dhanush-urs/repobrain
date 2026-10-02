@@ -186,7 +186,8 @@ class SymbolIntelligence:
             return []
         
         relationships = []
-        neighbors = self.symbol_graph.get_neighbors(node.id, EdgeType.CALLED_BY, direction="incoming")
+        # Use CALLS edge type with incoming direction to find callers
+        neighbors = self.symbol_graph.get_neighbors(node.id, EdgeType.CALLS, direction="incoming")
         
         for neighbor_id, _ in neighbors:
             neighbor = self.symbol_graph.get_node(neighbor_id)

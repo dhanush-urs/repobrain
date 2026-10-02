@@ -1,18 +1,39 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
 
 settings = get_settings()
 
-engine = create_engine(
-    settings.DATABASE_URL,
-    pool_pre_ping=True,
-    pool_size=10,
-    max_overflow=20,
-    pool_recycle=3600,
-    echo=False,
-)
+# Determine if we're using SQLite (which requires special pool settings)
+is_sqlite = settings.DATABASE_URL.startswith("sqlite")
+
+if settings.DATABASE_URL.startswith("sqlite"):
+    # SQLite doesn't support pool_size, max_overflow, pool_recycle
+    # Use StaticPool for in-memory SQLite or NullPool for file-based
+    if ":memory:" in settings.DATABASE_URL:
+        poolclass = StaticPool
+    else:
+        from sqlalchemy.pool import NullPool
+        poolclass = NullPool
+    
+    engine = create_engine(
+        settings.DATABASE_URL,
+        connect_args={"check_same_thread": False},
+        poolclass=poolclass,
+        echo=False,
+    )
+else:
+    engine = create_engine(
+        settings.DATABASE_URL,
+        pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=20,
+        pool_recycle=3600,
+        echo=False,
+    )
 
 SessionLocal = sessionmaker(
     autocommit=False,

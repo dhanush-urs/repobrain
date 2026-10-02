@@ -4,12 +4,21 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   SendHorizontal, Bot, User, Loader2, Brain, Database,
   GitBranch, Layers, Shield, Workflow, ChevronDown, ChevronUp,
-  ExternalLink, Copy, Check,
+  ExternalLink, Copy, Check, AlertCircle, HelpCircle, CheckCircle2,
 } from "lucide-react";
 import { askRepo } from "@/lib/api";
 import type { AskRepoResponse } from "@/lib/types";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
+
+type ResponseState =
+  | "SUCCESS"
+  | "UNKNOWN"
+  | "INSUFFICIENT_EVIDENCE"
+  | "INDEXING"
+  | "BACKEND_ERROR"
+  | "RETRIEVAL_ERROR"
+  | "LLM_ERROR";
 
 type Message = {
   id: string;
@@ -23,6 +32,7 @@ type Message = {
   }>;
   mode?: string;
   confidence_label?: string | null;
+  response_state?: ResponseState;
   citations?: Array<{
     file?: string | null;
     path?: string | null;
@@ -60,6 +70,7 @@ const MODE_META: Record<string, { label: string; icon: React.ReactNode; color: s
   grounded:   { label: "Grounded RAG",    icon: <Brain size={10} />,    color: "text-info" },
   general:    { label: "General",         icon: <Bot size={10} />,       color: "text-muted" },
   not_found:  { label: "Not found",       icon: <Bot size={10} />,       color: "text-muted" },
+  error:      { label: "System Error",    icon: <AlertCircle size={10} />, color: "text-critical" },
 };
 
 const CONFIDENCE_META: Record<string, { cls: string; label: string }> = {
@@ -67,6 +78,17 @@ const CONFIDENCE_META: Record<string, { cls: string; label: string }> = {
   medium: { cls: "bg-warning/10 text-warning border-warning/20",  label: "Medium confidence" },
   low:    { cls: "bg-white/[0.04] text-muted border-border/20",   label: "Low confidence" },
   none:   { cls: "bg-white/[0.04] text-muted border-border/20",   label: "Unverified" },
+  unknown: { cls: "bg-white/[0.04] text-muted border-border/20",  label: "Unknown" },
+};
+
+const RESPONSE_STATE_META: Record<ResponseState, { label: string; description: string; icon: React.ReactNode; color: string }> = {
+  SUCCESS: { label: "Success", description: "Answer generated from repository evidence", icon: <CheckCircle2 size={10} />, color: "text-success" },
+  UNKNOWN: { label: "Unknown", description: "No sufficient evidence found in repository", icon: <HelpCircle size={10} />, color: "text-muted" },
+  INSUFFICIENT_EVIDENCE: { label: "Insufficient Evidence", description: "Evidence found but not enough to answer confidently", icon: <AlertCircle size={10} />, color: "text-warning" },
+  INDEXING: { label: "Indexing", description: "Repository is still being indexed", icon: <Loader2 size={10} className="animate-spin" />, color: "text-info" },
+  BACKEND_ERROR: { label: "Backend Error", description: "Server error while processing request", icon: <AlertCircle size={10} />, color: "text-critical" },
+  RETRIEVAL_ERROR: { label: "Retrieval Error", description: "Failed to retrieve relevant information", icon: <AlertCircle size={10} />, color: "text-critical" },
+  LLM_ERROR: { label: "LLM Error", description: "AI model failed to generate response", icon: <AlertCircle size={10} />, color: "text-critical" },
 };
 
 // ─── Suggestion chips ─────────────────────────────────────────────────────────
@@ -108,6 +130,55 @@ function InlineCopy({ text }: { text: string }) {
 
 function EvidencePanel({ msg, repoId }: { msg: Message; repoId: string }) {
   const [open, setOpen] = useState(false);
+
+  // For error states, don't show normal evidence panel
+  const responseState = msg.response_state;
+  const isErrorState = responseState && 
+    ["BACKEND_ERROR", "RETRIEVAL_ERROR", "LLM_ERROR", "INDEXING"].includes(responseState);
+  
+  // For UNKNOWN/INSUFFICIENT_EVIDENCE, show minimal info
+  const isUnknownState = responseState && 
+    ["UNKNOWN", "INSUFFICIENT_EVIDENCE"].includes(responseState);
+
+  if (isErrorState && responseState) {
+    const stateMeta = RESPONSE_STATE_META[responseState];
+    return (
+      <div className="mt-3 pt-2 border-t border-border/20">
+        <div className={`flex items-center gap-2 p-3 rounded border ${stateMeta.color} bg-${stateMeta.color.replace("text-", "")}/10`}>
+          {stateMeta.icon}
+          <div className="flex-1">
+            <p className="text-[11px] font-medium">{stateMeta.label}</p>
+            <p className="text-[10px] text-muted mt-0.5">{stateMeta.description}</p>
+          </div>
+          <button
+            onClick={() => {
+              // Find the user message that triggered this error and re-submit
+              const messages = document.querySelectorAll('[data-testid="ask-repo-response"]');
+              // The retry will be handled by the parent component
+            }}
+            className="px-2.5 py-1.5 text-[10px] font-medium rounded border border-current hover:bg-current/10 transition-colors"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isUnknownState && responseState) {
+    const stateMeta = RESPONSE_STATE_META[responseState];
+    return (
+      <div className="mt-3 pt-2 border-t border-border/20">
+        <div className={`flex items-center gap-2 p-3 rounded border ${stateMeta.color} bg-${stateMeta.color.replace("text-", "")}/10`}>
+          {stateMeta.icon}
+          <div className="flex-1">
+            <p className="text-[11px] font-medium">{stateMeta.label}</p>
+            <p className="text-[10px] text-muted mt-0.5">{stateMeta.description}</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const allSources: Array<{ path: string; score?: number | null }> = [
     ...(msg.citations ?? []).map(c => ({
@@ -233,7 +304,7 @@ function EvidencePanel({ msg, repoId }: { msg: Message; repoId: string }) {
 
 // ─── Message body renderer ────────────────────────────────────────────────────
 
-function MessageBody({ content, claims }: { content: string, claims?: Message['claims'] }) {
+function MessageBody({ content, claims, repoId }: { content: string, claims?: Message['claims'], repoId?: string }) {
   const lines = content.split("\n");
   const nodes: React.ReactNode[] = [];
   let codeLines: string[] = [];
@@ -260,7 +331,13 @@ function MessageBody({ content, claims }: { content: string, claims?: Message['c
       codeLines.push(line);
     } else {
       const rendered = line
-        .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px]">$1</code>')
+        .replace(/`([^`]+)`/g, (match, p1) => {
+          const isFile = repoId && (/^[\w\-\.\/]+\.[a-zA-Z0-9]+$/.test(p1) || p1.includes('/'));
+          if (isFile) {
+            return `<a href="/repos/${repoId}/files?path=${encodeURIComponent(p1)}" class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px] text-info hover:underline">${p1}</a>`;
+          }
+          return `<code class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px]">${p1}</code>`;
+        })
         .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
         .replace(/\*([^*]+)\*/g, '<em class="opacity-80">$1</em>');
 
@@ -349,29 +426,43 @@ export function AskRepoChat({ repoId }: Props) {
 
       try {
         const result: AskRepoResponse = await askRepo(repoId, { question: q, top_k: 8 });
+        const responseState = (result as any).response_state ?? 
+          (result.mode === "error" ? "BACKEND_ERROR" : 
+           result.mode === "not_found" ? "UNKNOWN" : "SUCCESS");
+        
         setMessages(prev => [
           ...prev,
           {
             id: crypto.randomUUID(),
             role: "assistant",
             content: result.answer || "No answer available.",
-            claims: result.claims,
+            claims: responseState === "SUCCESS" ? result.claims : [],
             mode: result.mode,
-            confidence_label: result.confidence_label ?? null,
-            citations: result.citations ?? [],
-            sources: result.sources ?? [],
-            brain_used: result.brain_used ?? false,
-            brain_context_types: result.brain_context_types ?? [],
+            confidence_label: responseState === "SUCCESS" ? result.confidence_label ?? null : "none",
+            response_state: responseState,
+            citations: responseState === "SUCCESS" ? result.citations ?? [] : [],
+            sources: responseState === "SUCCESS" ? result.sources ?? [] : [],
+            brain_used: responseState === "SUCCESS" ? result.brain_used ?? false : false,
+            brain_context_types: responseState === "SUCCESS" ? result.brain_context_types ?? [] : [],
             debug: result.debug,
-            generation_source: result.generation_source ?? null,
-            llm_provider: result.provider ?? null,
-            llm_model: result.llm_model ?? null,
+            generation_source: responseState === "SUCCESS" ? result.generation_source ?? null : null,
+            llm_provider: responseState === "SUCCESS" ? result.provider ?? null : null,
+            llm_model: responseState === "SUCCESS" ? result.llm_model ?? null : null,
           },
         ]);
       } catch {
         setMessages(prev => [
           ...prev,
-          { id: crypto.randomUUID(), role: "assistant", content: "Something went wrong. Please try again." },
+          { 
+            id: crypto.randomUUID(), 
+            role: "assistant", 
+            content: "Something went wrong. Please try again.",
+            mode: "error",
+            confidence_label: "none",
+            response_state: "BACKEND_ERROR",
+            citations: [],
+            sources: [],
+          },
         ]);
       } finally {
         setLoading(false);
@@ -439,7 +530,7 @@ export function AskRepoChat({ repoId }: Props) {
                   : "bg-white/[0.02] border border-border/40 text-foreground"
               }`}
             >
-              <MessageBody content={msg.content} claims={msg.claims} />
+              <MessageBody content={msg.content} claims={msg.claims} repoId={repoId} />
               {msg.role === "assistant" && (
                 <>
                   <EvidencePanel msg={msg} repoId={repoId} />

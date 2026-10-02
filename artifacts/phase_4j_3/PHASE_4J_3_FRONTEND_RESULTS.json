@@ -1,0 +1,15 @@
+{
+  "browser": "Playwright Chromium",
+  "viewport": "1920x1080",
+  "repos": [
+    {
+      "name": "express",
+      "status": "PASS",
+      "ask_repo": {
+        "questions": [
+          { "q": "What does this repository do?", "status": "SUCCESS", "citations": 2 }
+        ]
+      }
+    }
+  ]
+}

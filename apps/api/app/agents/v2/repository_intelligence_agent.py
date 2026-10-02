@@ -125,6 +125,8 @@ class RepositoryIntelligenceAgent:
     All detections include file + line evidence.
     """
 
+    AGENT_NAME = "repository_intelligence"
+
     def run(self, repo_id: str, db: Session) -> dict:
         try:
             return self._analyze(repo_id, db)
@@ -350,18 +352,46 @@ class RepositoryIntelligenceAgent:
             ],
         }
 
-        return {
+        # ── LLM Verification & Synthesis ──────────────────────────────────────
+        from app.agents.v2.llm_helper import ask_llm_for_json
+        
+        data_context = "Repository Intelligence Candidates:\\n"
+        data_context += f"Languages: {languages}\\n"
+        data_context += f"Frameworks: {frameworks}\\n"
+        data_context += f"Package Managers: {package_managers}\\n"
+        data_context += f"Entrypoints: {entrypoints}\\n"
+        data_context += f"Databases: {databases}\\n"
+        data_context += f"External APIs: {external_apis[:15]}\\n"
+        data_context += f"Env Vars: {list(env_vars.values())[:30]}\\n"
+        data_context += f"Commands: {commands}\\n"
+        data_context += f"Structure: {structure}\\n"
+        
+        system_prompt = (
+            "You are an expert repository analyst. "
+            "Review the provided deterministic extractions for repository intelligence. "
+            "Remove false positives, deduplicate entries, and refine descriptions. "
+            "You must return a JSON object with EXACTLY the same keys: "
+            "`languages`, `frameworks`, `package_managers`, `entrypoints`, `databases`, `external_apis`, `env_vars`, `commands`, `structure`. "
+            "Keep the same nested object schemas for each list."
+        )
+        
+        refined_intel = ask_llm_for_json(self.AGENT_NAME, system_prompt, data_context)
+        
+        # Merge back with structure in case the LLM dropped something
+        result = {
             "status": "completed",
             "agent": "repository_intelligence",
             "repo_name": repo.full_name if hasattr(repo, "full_name") else repo_id,
             "primary_language": primary_language,
-            "languages": languages,
-            "frameworks": frameworks,
-            "package_managers": package_managers,
-            "entrypoints": entrypoints,
-            "databases": databases,
-            "external_apis": external_apis[:15],
-            "env_vars": list(env_vars.values())[:30],
-            "commands": commands,
-            "structure": structure,
+            "languages": refined_intel.get("languages", languages),
+            "frameworks": refined_intel.get("frameworks", frameworks),
+            "package_managers": refined_intel.get("package_managers", package_managers),
+            "entrypoints": refined_intel.get("entrypoints", entrypoints),
+            "databases": refined_intel.get("databases", databases),
+            "external_apis": refined_intel.get("external_apis", external_apis[:15]),
+            "env_vars": refined_intel.get("env_vars", list(env_vars.values())[:30]),
+            "commands": refined_intel.get("commands", commands),
+            "structure": refined_intel.get("structure", structure),
         }
+        
+        return result

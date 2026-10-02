@@ -182,21 +182,22 @@ class RepoBrainService:
             .limit(100)
         ).all()
 
-        routes: list[str] = []
+        routes_dict: dict[str, str] = {}
         for path, content, _ in files:
             if not content:
                 continue
             for m in _ROUTE_RE.finditer(content):
                 route = m.group(1).strip()
                 if route and len(route) > 1:
-                    routes.append(f"{route} (in {PurePosixPath(path).name})")
+                    if route not in routes_dict:
+                        routes_dict[route] = PurePosixPath(path).name
 
-        if not routes:
+        if not routes_dict:
             return ""
 
-        unique_routes = list(dict.fromkeys(routes))[:30]
+        unique_routes = [f"{r} (in {f})" for r, f in list(routes_dict.items())[:30]]
         return (
-            f"API Routes ({len(unique_routes)} found):\n"
+            f"API Routes ({len(routes_dict)} found):\n"
             + "\n".join(f"  - {r}" for r in unique_routes)
         )
 

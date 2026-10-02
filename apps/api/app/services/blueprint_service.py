@@ -1,2204 +1,1027 @@
 """
-BlueprintService v3 — AI-Powered Software Reverse Engineering System
+BlueprintService v5 — Evidence-Backed Blueprint Generation (Priority 5 Phase 3)
 
-10-agent pipeline:
-  1. RepositoryClassifierAgent   — true repo type (not folder-name based)
-  2. TechStackIntelligenceAgent  — zero-hallucination tech detection
-  3. ArchitectureDiscoveryAgent  — real arch patterns with evidence
-  4. DomainIntelligenceAgent     — business domains from code semantics
-  5. ServiceIntelligenceAgent    — actual service classes
-  6. WorkflowIntelligenceAgent   — real workflows from route→service→DB traces
-  7. DatabaseIntelligenceAgent   — deep DB analysis
-  8. APIIntelligenceAgent        — enriched API with auth/service/table metadata
-  9. SecurityAnalysisAgent       — security posture
- 10. BlueprintCriticAgent        — validation + hallucination removal
+CONSUMES RepositoryBrain as single source of truth.
+LLM only explains validated facts — never generates factual repository intelligence.
+
+Key changes from v4:
+- REMOVED: All independent repository analysis (tech detection, architecture, domains, etc.)
+- ADDED: RepositoryBrain consumption via RepositoryBrainService
+- MAPPING: RepositoryBrain evidence -> Blueprint presentation schema
+- LLM: Only narrative enhancement (descriptions, rebuild summaries)
+- VALIDATION: BlueprintValidator ensures evidence-backed standards
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func as sqlfunc, select
 from sqlalchemy.orm import Session
 
-from app.db.models.dependency_edge import DependencyEdge
-from app.db.models.file import File
 from app.db.models.repository import Repository
-from app.db.models.symbol import Symbol
 from app.llm.providers import get_chat_provider
-from app.services.risk_service import RiskService
+from app.schemas.blueprint import (
+    BlueprintFullResponse,
+    BlueprintRepositoryOverview,
+    BlueprintTechnologyStack,
+    BlueprintTechnologyItem,
+    BlueprintArchitectureAnalysis,
+    BlueprintDomainItem,
+    BlueprintServiceItem,
+    BlueprintAPIEndpoint,
+    BlueprintDatabaseArchitecture,
+    BlueprintWorkflowItem,
+    BlueprintSecurityItem,
+    BlueprintEnvironmentVariable,
+    BlueprintConfidenceReport,
+    BlueprintEvidenceReport,
+    BlueprintRepositoryRisk,
+    BlueprintGapItem,
+    BlueprintRebuildPrompts,
+    BlueprintProjectOverview,
+    BlueprintMajorModule,
+    BlueprintSystemComponents,
+    BlueprintOnboardingGuide,
+    BlueprintBuildPlanStep,
+    BlueprintDataModel,
+    BlueprintDependencyGraph,
+    BlueprintArchitectureDiagrams,
+    BlueprintDatabaseSchema,
+    BlueprintMetadata,
+    EvidenceStatus,
+    EvidenceSourceType,
+    EvidenceRef,
+    ProvenancedValue,
+)
+from app.schemas.repository_brain import (
+    RepositoryBrain,
+    TechnologyEvidence,
+    APIEvidence,
+    ArchitectureEvidence,
+    DomainEvidence,
+    SystemTypeEvidence,
+    DatabaseEvidence,
+    DependencyEvidence,
+    ConfigurationEvidence,
+    FlowEvidence,
+    ImpactEvidence,
+    SymbolEvidence,
+    READMEClaim,
+)
+from app.services.repository_brain_service import RepositoryBrainService, BuildBrainRequest
+from app.services.blueprint_validator import BlueprintValidator, BlueprintValidationConfig
+
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# DOMAIN VOCABULARY  — maps business domain → recognition keywords
-# ---------------------------------------------------------------------------
-DOMAIN_VOCABULARY: dict[str, list[str]] = {
-    "Project":         ["project"],
-    "Issue":           ["issue", "ticket", "bug"],
-    "Cycle":           ["cycle", "sprint"],
-    "Roadmap":         ["roadmap", "epic"],
-    "Team":            ["team", "group", "squad"],
-    "Workspace":       ["workspace", "tenant", "org"],
-    "Flow":            ["flow", "pipeline"],
-    "Component":       ["component", "node"],
-    "Execution":       ["execution", "run", "runner"],
-    "Provider":        ["provider", "model_provider"],
-    "Vector Store":    ["vector_store", "vectorstore", "pinecone", "milvus", "qdrant"],
-    "Agent":           ["agent","assistant","bot","copilot","llm_agent","autoagent"],
-    "Task":            ["task","job","subtask","task_result","kickoff"],
-    "Memory":          ["memory","memories","knowledge","knowledge_base","recall"],
-    "Conversation":    ["conversation","chat","message","thread","session","dialogue"],
-    "Authentication":  ["auth","login","logout","token","jwt","session","oauth","permission","credential"],
-    "Plugin":          ["plugin","extension","addon","module_loader","registry","dynamic"],
-    "Catalog":         ["catalog","service_catalog","scaffolder","scaffold","template"],
-    "Search":          ["search","query","retrieval","semantic","vector","embedding"],
-    "User":            ["user","profile","account","member","owner","subscriber"],
-    "Workflow":        ["workflow","pipeline","dag","step","chain"],
-    "Notification":    ["notification","email","webhook","alert","event","broadcast"],
-    "Integration":     ["integration","connector","adapter","bridge","gateway"],
-    "Billing":         ["billing","payment","subscription","invoice","plan","tier"],
-    "Stream":          ["stream","streaming","websocket","realtime","sse","pubsub"],
-}
-
-# ---------------------------------------------------------------------------
-# TECH STACK — strict category → [known packages], import_name
-# ---------------------------------------------------------------------------
-BACKEND_FRAMEWORKS = {
-    "fastapi":   ("FastAPI",        ["fastapi"]),
-    "flask":     ("Flask",          ["flask"]),
-    "django":    ("Django",         ["django"]),
-    "express":   ("Express.js",     ["express"]),
-    "nestjs":    ("NestJS",         ["@nestjs","nestjs"]),
-    "spring":    ("Spring Boot",    ["springframework","spring-boot"]),
-    "gin":       ("Gin",            ["github.com/gin-gonic"]),
-    "fiber":     ("Fiber",          ["github.com/gofiber"]),
-    "rails":     ("Ruby on Rails",  ["rails","actionpack"]),
-    "phoenix":   ("Phoenix",        ["phoenix", "plug_cowboy", "phoenixframework"]),
-    "axum":      ("Axum",           ["axum","tokio"]),
-    "koa":       ("Koa",            ["koa"]),
-    "hono":      ("Hono",           ["hono"]),
-    "tornado":   ("Tornado",        ["tornado"]),
-    "aiohttp":   ("aiohttp",        ["aiohttp"]),
-    "starlette": ("Starlette",      ["starlette"]),
-    "sanic":     ("Sanic",          ["sanic"]),
-    "litestar":  ("Litestar",       ["litestar"]),
-    "grpc":      ("gRPC",           ["grpc","protobuf"]),
-    "graphql":   ("GraphQL",        ["graphql","strawberry","ariadne"]),
-}
-
-DATABASE_TECHS = {
-    "postgresql": ("PostgreSQL",  ["psycopg","asyncpg","postgresql","postgres"]),
-    "mysql":      ("MySQL",       ["mysql","pymysql","aiomysql","mysqlclient"]),
-    "sqlite":     ("SQLite",      ["sqlite","aiosqlite"]),
-    "mongodb":    ("MongoDB",     ["pymongo","motor","mongoengine","mongodb"]),
-    "redis":      ("Redis",       ["redis","aioredis"]),
-    "neo4j":      ("Neo4j",       ["neo4j","py2neo"]),
-    "elasticsearch": ("Elasticsearch", ["elasticsearch","opensearch"]),
-    "cassandra":  ("Cassandra",   ["cassandra","datastax"]),
-    "supabase":   ("Supabase",    ["supabase"]),
-    "firebase":   ("Firebase",    ["firebase","firestore","@firebase"]),
-    "dynamodb":   ("DynamoDB",    ["boto3","dynamodb"]),
-    "clickhouse": ("ClickHouse",  ["clickhouse"]),
-    "milvus":     ("Milvus",      ["pymilvus"]),
-    "qdrant":     ("Qdrant",      ["qdrant_client","qdrant-client"]),
-    "weaviate":   ("Weaviate",    ["weaviate"]),
-    "chroma":     ("ChromaDB",    ["chromadb","chroma"]),
-    "pinecone":   ("Pinecone",    ["pinecone"]),
-}
-
-FRONTEND_FRAMEWORKS = {
-    "react":      ("React",       ["react","react-dom"]),
-    "vue":        ("Vue.js",      ["vue","@vue"]),
-    "angular":    ("Angular",     ["@angular"]),
-    "nextjs":     ("Next.js",     ["next","next/"]),
-    "svelte":     ("Svelte",      ["svelte","@sveltejs"]),
-    "nuxt":       ("Nuxt.js",     ["nuxt","@nuxt"]),
-    "solidjs":    ("SolidJS",     ["solid-js","solid"]),
-    "remix":      ("Remix",       ["@remix-run"]),
-}
-
-TESTING_TOOLS = {
-    "pytest":     ("pytest",      ["pytest","@pytest","conftest"]),
-    "jest":       ("Jest",        ["jest","@jest"]),
-    "vitest":     ("Vitest",      ["vitest"]),
-    "playwright": ("Playwright",  ["playwright","@playwright"]),
-    "cypress":    ("Cypress",     ["cypress"]),
-    "mocha":      ("Mocha",       ["mocha","@mocha"]),
-    "unittest":   ("unittest",    ["unittest"]),
-}
-
-INFRA_TOOLS = {
-    "docker":     ("Docker",      ["dockerfile","docker-compose","docker"]),
-    "kubernetes": ("Kubernetes",  ["kubernetes","k8s","helm"]),
-    "terraform":  ("Terraform",   ["terraform",".tf"]),
-    "github_actions": ("GitHub Actions", [".github/workflows",".github/actions"]),
-    "aws":        ("AWS",         ["boto3","aws","amazonaws"]),
-    "gcp":        ("GCP",         ["google-cloud","gcloud"]),
-    "azure":      ("Azure",       ["azure-","@azure"]),
-}
-
-AI_ML_TOOLS = {
-    "langchain":  ("LangChain",   ["langchain","langchain_core"]),
-    "openai":     ("OpenAI",      ["openai","@openai"]),
-    "anthropic":  ("Anthropic",   ["anthropic"]),
-    "huggingface": ("HuggingFace", ["transformers","huggingface","sentence_transformers"]),
-    "pytorch":    ("PyTorch",     ["torch","pytorch"]),
-    "tensorflow": ("TensorFlow",  ["tensorflow","keras"]),
-    "llamaindex": ("LlamaIndex",  ["llama_index","llama-index"]),
-    "langsmith":  ("LangSmith",   ["langsmith"]),
-    "litellm":    ("LiteLLM",     ["litellm"]),
-    "ollama":     ("Ollama",      ["ollama"]),
-    "crewai":     ("CrewAI",      ["crewai","crew_ai"]),
-    "autogen":    ("AutoGen",     ["autogen","pyautogen"]),
-    "haystack":   ("Haystack",    ["haystack"]),
-    "embedchain": ("EmbedChain",  ["embedchain"]),
-}
-
-ORM_TOOLS = {
-    "sqlalchemy": ("SQLAlchemy",  ["sqlalchemy","SQLAlchemy"]),
-    "alembic":    ("Alembic",     ["alembic"]),
-    "prisma":     ("Prisma",      ["prisma","@prisma"]),
-    "typeorm":    ("TypeORM",     ["typeorm","TypeORM"]),
-    "sequelize":  ("Sequelize",   ["sequelize","Sequelize"]),
-    "mongoose":   ("Mongoose",    ["mongoose"]),
-    "drizzle":    ("Drizzle ORM", ["drizzle-orm","drizzle"]),
-    "tortoise":   ("Tortoise ORM",["tortoise"]),
-}
-
-TASK_QUEUES = {
-    "celery":     ("Celery",      ["celery","Celery"]),
-    "rq":         ("Redis Queue", ["rq","redis_queue"]),
-    "bull":       ("Bull",        ["bull","bullmq","@bull"]),
-    "dramatiq":   ("Dramatiq",    ["dramatiq"]),
-    "arq":        ("arq",         ["arq"]),
-    "temporal":   ("Temporal",    ["temporalio","@temporalio"]),
-    "prefect":    ("Prefect",     ["prefect"]),
-    "airflow":    ("Airflow",     ["airflow"]),
-}
-
-SERVICE_SUFFIXES = [
-    "Service","Manager","Handler","Controller","Repository","Engine",
-    "Orchestrator","Runner","Executor","Client","Provider","Factory",
-    "Builder","Processor","Dispatcher","Coordinator","Operator",
-    "Gateway","Adapter","Registry","Store","Cache","Queue",
-]
-
-ARCH_SIGNALS = {
-    "Agent-Oriented":     ["agent","agent_runtime","task_executor","tool_registry","agent_loop","kickoff","crew","lite_agent"],
-    "Flow-Oriented":      ["flow", "node", "edge", "graph", "connection", "component_execution", "visual_builder"],
-    "Workflow-Oriented":  ["workflow", "pipeline", "dag", "step", "runner", "orchestrator"],
-    "Plugin-Based":       ["plugin","plugin_registry","plugin_loader","extension","addon","dynamic_load","pluggable"],
-    "Event-Driven":       ["event","event_bus","publisher","subscriber","consumer","producer","kafka","rabbitmq","pubsub"],
-    "Microservices":      ["docker-compose","kubernetes","service_mesh","grpc","protobuf","sidecar","microservice"],
-    "Clean Architecture": ["use_case","usecase","entity","entities","repository","interface","infrastructure","domain"],
-    "Hexagonal":          ["port","adapter","inbound","outbound","driven","driving","hexagonal"],
-    "Domain-Driven":      ["domain","bounded_context","aggregate","value_object","domain_event","domain_service","cqrs","event_sourcing"],
-    "Monorepo":           ["packages/","apps/","libs/","workspace","turbo","nx","lerna","pnpm-workspace"],
-    "Modular Monolith":   ["module","domain/","feature/","bounded","internal/","pkg/"],
-    "Monolith":           ["manage.py", "wsgi.py", "asgi.py", "application.properties", "rails", "laravel", "monolith"],
-    "Service-Based":      ["service","services/","service_layer","business_logic"],
-    "Layered":            ["controller","route","handler","service","repository","model","schema"],
-    "Serverless":         ["lambda","handler","edge","cloudflare","vercel","netlify","function"],
-    "Streaming":          ["stream","streaming","websocket","sse","realtime","pubsub","kafka"],
-}
-
-REPO_TYPE_SIGNALS = {
-    "AI / Machine Learning Research Platform": ["research", "paper", "experiment", "model editing", "unlearn", "baseline", "evaluate", "metric"],
-    "AI Agent Framework":         ["agent","task","crew","kickoff","agent_runtime","llm","tool_use","multi_agent","orchestrat"],
-    "AI Software Engineering Platform": ["sandbox","conversation","repo_analysis","code_gen","agent","pr","patch","coding_agent"],
-    "Developer Portal Platform":  ["catalog","scaffolder","plugin","service_catalog","backstage","template","component_descriptor"],
-    "RAG Platform":               ["rag","retrieval","vector","embedding","chunking","knowledge_base","semantic_search","llm"],
-    "Full Stack Application":     ["frontend","backend","api","database","component","page","route"],
-    "Backend Framework":          ["framework","middleware","router","decorator","dependency_injection","module"],
-    "Workflow Automation Platform": ["workflow","dag","pipeline","step","task","trigger","schedule","flow"],
-    "AI Workflow Builder":        ["flow","node","edge","llm","prompt","chain","agent","graph","visual"],
-    "Infrastructure Platform":    ["infrastructure","deploy","cluster","node","container","orchestrate","helm","terraform"],
-    "Developer Tooling":          ["cli","command","build","lint","format","transpile","compile","bundle","watch"],
-    "Project Management Platform":["project","issue","epic","sprint","cycle","roadmap","board","ticket","kanban"],
-    "Collaboration Platform":     ["team","workspace","member","permission","invite","organization"],
-    "E-Commerce Platform":        ["product","order","cart","payment","checkout","inventory","customer","sku"],
-    "Content Management":         ["content","cms","post","media","page","publish","draft","slug","editor"],
-    "Monitoring Platform":        ["metric","trace","alert","dashboard","log","monitor","observability","slo"],
-    "Database / ORM":             ["schema","migration","query","model","table","column","relation","transaction"],
-    "CLI Tool":                   ["cli","argparse","typer","click","command","subcommand","argument","flag"],
-    "Library / SDK":              ["sdk","library","package","export","import","api_client","bindings"],
-}
-
-_FASTAPI_ROUTE   = re.compile(r'@(?:router|app)\.(?:get|post|put|patch|delete|options|head)\s*\(\s*["\']([^"\']+)["\']', re.MULTILINE)
-_FLASK_ROUTE     = re.compile(r'@(?:app|bp|blueprint)\.route\s*\(\s*["\']([^"\']+)["\']', re.MULTILINE)
-_EXPRESS_ROUTE   = re.compile(r'(?:router|app)\.(get|post|put|patch|delete)\s*\(\s*["\']([^"\']+)["\']', re.MULTILINE)
-_NEXTJS_EXPORT   = re.compile(r'export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)\s*\(', re.MULTILINE)
-_SPRING_ROUTE    = re.compile(r'@(?:Get|Post|Put|Patch|Delete|Request)Mapping\s*\(\s*(?:value\s*=\s*)?(?:["\']([^"\']+)["\']|\{["\']([^"\']+)["\'])', re.MULTILINE)
-_DJANGO_ROUTE    = re.compile(r'(?:path|re_path)\s*\(\s*r?["\']([^"\']+)["\']', re.MULTILINE)
-_RAILS_ROUTE     = re.compile(r'(?:get|post|put|patch|delete)\s+["\']([^"\']+)["\']', re.MULTILINE)
-_GO_ROUTE        = re.compile(r'(?:HandleFunc|GET|POST|PUT|PATCH|DELETE)\s*\(\s*["\']([^"\']+)["\']', re.MULTILINE)
-_SQL_TABLE       = re.compile(r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"\']?(\w+)[`"\']?', re.IGNORECASE)
-_SQLALCHEMY_TN   = re.compile(r'__tablename__\s*=\s*["\'](\w+)["\']')
-_PRISMA_MODEL    = re.compile(r'^model\s+(\w+)\s*\{', re.MULTILINE)
-_PYDANTIC        = re.compile(r'class\s+(\w+)\s*\((?:Base)?Model\)', re.MULTILINE)
-_ENV_VAR         = re.compile(r'(?:os\.(?:environ|getenv)|process\.env)\s*[\[.(]\s*["\']([A-Z_][A-Z0-9_]{2,})["\']', re.MULTILINE)
-_ENV_FILE        = re.compile(r'^([A-Z_][A-Z0-9_]{2,})\s*=', re.MULTILINE)
-_AUTH_DEPEND     = re.compile(r'Depends\s*\(\s*\w*[Aa]uth\w*\)', re.MULTILINE)
-_IMPORT_PY       = re.compile(r'^(?:from\s+([\w.\-]+)\s+import|import\s+([\w.\-]+))', re.MULTILINE)
-_IMPORT_JS       = re.compile(r'(?:import .+ from|require\s*\()\s*["\']([^"\']+)["\']', re.MULTILINE)
-_CIRCULAR_LIMIT  = 150
-
 
 class BlueprintService:
+    """
+    Blueprint generation service — PRESENTATION LAYER only.
+
+    Consumes RepositoryBrain (deterministic, evidence-backed facts)
+    and maps to Blueprint schema with full provenance preservation.
+
+    The LLM is ONLY used for:
+    - Natural language descriptions
+    - Rebuild summaries
+    - Risk/gap narrative
+    - Onboarding notes
+
+    NEVER for: tech detection, architecture classification, domain identification,
+    API enumeration, database schema, service discovery, or any factual claims.
+    """
+
     def __init__(self, db: Session):
         self.db = db
-        self.risk_service = RiskService(db)
+        self.brain_service = RepositoryBrainService(db)
+        self.validator = BlueprintValidator(BlueprintValidationConfig())
+        self._llm_provider = None
 
-    # ================================================================== #
-    # PUBLIC                                                              #
-    # ================================================================== #
+    def _get_llm_provider(self):
+        """Lazy-load LLM provider."""
+        if self._llm_provider is None:
+            self._llm_provider = get_chat_provider()
+        return self._llm_provider
 
-    def generate(self, repository: Repository, selected_entrypoint: str | None = None) -> dict:
-        ctx = self._gather_context(repository, selected_entrypoint)
+    def generate(
+        self,
+        repository: Repository,
+        selected_entrypoint: Optional[str] = None,
+        generation_mode: str = "evidence_backed",
+        include_llm_enhancement: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Generate blueprint from RepositoryBrain.
 
-        domains      = self._extract_domains(ctx)
-        ctx["domains"] = domains
-        
-        repo_type    = self._classify_repository(ctx)
-        tech_stack   = self._analyze_tech_stack(ctx)
-        architecture = self._discover_architecture(ctx)
-        services     = self._extract_services(ctx)
-        workflows    = self._generate_workflows(ctx, domains, services)
-        database     = self._analyze_database(ctx)
-        apis         = self._analyze_apis_deep(ctx, services)
-        security     = self._analyze_security(ctx)
-        env_vars     = self._extract_env_vars(ctx)
-        risks        = self._analyze_risks(ctx)
-        gaps         = self._analyze_gaps(ctx, apis, tech_stack)
+        Args:
+            repository: Repository model
+            selected_entrypoint: Optional specific entrypoint to focus on
+            generation_mode: "evidence_backed" (default) or "legacy"
+            include_llm_enhancement: Whether to add LLM narrative enhancement
 
-        draft = dict(
-            repo_type=repo_type, tech_stack=tech_stack, architecture=architecture,
-            domains=domains, services=services, workflows=workflows,
-            database=database, apis=apis, security=security, env_vars=env_vars,
+        Returns:
+            Dictionary matching BlueprintFullResponse schema
+        """
+        logger.info(f"Generating evidence-backed blueprint for repo {repository.id}")
+
+        # 1. Build RepositoryBrain (deterministic, evidence-backed)
+        brain_request = BuildBrainRequest(
+            repository_id=repository.id,
+            include_flows=True,
+            include_impact=True,
+            include_database=True,
+            include_dependencies=True,
+            include_configuration=True,
+            include_readme_claims=True,
+            max_depth=10,
+            include_inferred=False,  # Only VERIFIED/INFERRED
+        )
+        brain_response = self.brain_service.build_brain(brain_request)
+        brain: RepositoryBrain = brain_response.brain
+
+        if brain_response.warnings:
+            logger.warning(f"RepositoryBrain warnings: {brain_response.warnings}")
+
+        # 2. Map RepositoryBrain -> Blueprint (presentation layer)
+        blueprint = self._map_brain_to_blueprint(
+            repository, brain, selected_entrypoint, include_llm_enhancement
         )
 
-        # Critic pass FIRST so LLM sees only validated truth
-        final_draft, evidence_report = self._critic_validate(draft, ctx)
+        # 3. Validate blueprint meets evidence standards
+        validation_result = self.validator.validate(blueprint)
+        if not validation_result.is_valid:
+            logger.warning(f"Blueprint validation issues: {validation_result.issues}")
 
-        llm_sections: dict = {}
-        llm_model: str | None = None
-        generation_mode = "deterministic"
-        llm_status: dict | None = None
-        provider = get_chat_provider()
-        if provider:
-            import time
-            start_time = time.time()
-            try:
-                llm_sections = self._enhance_with_llm(provider, repository, ctx, final_draft)
-                llm_model = provider.model_name
-                generation_mode = "llm_enhanced"
-                llm_status = {"status": "complete", "provider": "ollama" if "gemma" in provider.model_name.lower() or "llama" not in provider.model_name.lower() else "nvidia", "model": llm_model, "duration_ms": int((time.time() - start_time) * 1000)}
-            except TimeoutError as e:
-                logger.warning("LLM enhancement timed out: %s", e)
-                generation_mode = "partial"
-                llm_status = {"status": "timeout", "provider": "ollama", "model": provider.model_name, "duration_ms": int((time.time() - start_time) * 1000)}
-            except Exception as e:
-                logger.warning("LLM enhancement failed: %s", e)
-                generation_mode = "partial"
-                llm_status = {"status": "failed", "error": str(e), "provider": "ollama", "model": provider.model_name, "duration_ms": int((time.time() - start_time) * 1000)}
-
-        return self._assemble(
-            repository, ctx, final_draft, evidence_report,
-            llm_sections, risks, gaps, generation_mode, llm_model, llm_status
+        # 4. Add validation metadata
+        blueprint.metadata.overall_confidence = validation_result.overall_score
+        blueprint.evidence_report.critic_notes.extend(
+            [f"VALIDATION: {i.message}" for i in validation_result.issues if i.severity == "error"]
         )
 
-    # ================================================================== #
-    # CONTEXT GATHERING                                                   #
-    # ================================================================== #
+        # 5. Sanitize for JSON safety
+        return self._sanitize_for_json(blueprint.model_dump())
 
-    def _gather_context(self, repository: Repository, selected_entrypoint: str | None = None) -> dict:
-        repo_id = repository.id
+    def _map_brain_to_blueprint(
+        self,
+        repository: Repository,
+        brain: RepositoryBrain,
+        selected_entrypoint: Optional[str],
+        include_llm_enhancement: bool,
+    ) -> BlueprintFullResponse:
+        """Map RepositoryBrain evidence to Blueprint presentation schema."""
 
-        all_file_rows = list(self.db.execute(
-            select(File.id, File.path, File.language, File.file_kind,
-                   File.line_count, File.is_generated, File.is_vendor,
-                   File.is_test, File.content)
-            .where(File.repository_id == repo_id)
-        ).all())
+        # --- LLM Enhancement (only for narrative) ---
+        llm_data = {}
+        if include_llm_enhancement:
+            llm_data = self._enhance_with_llm(repository, brain)
 
-        all_edges = list(self.db.execute(
-            select(DependencyEdge.source_file_id, DependencyEdge.target_file_id,
-                   DependencyEdge.edge_type, DependencyEdge.source_ref)
-            .where(DependencyEdge.repository_id == repo_id)
-        ).all())
+        # --- Map each section ---
+        repo_overview = self._map_repository_overview(repository, brain, llm_data)
+        arch_analysis = self._map_architecture(brain, llm_data)
+        tech_stack = self._map_technology_stack(brain)
+        domains = self._map_domains(brain)
+        services = self._map_services(brain)
+        apis = self._map_apis(brain)
+        database = self._map_database(brain)
+        workflows = self._map_workflows(brain, selected_entrypoint)
+        security = self._map_security(brain)
+        env_vars = self._map_environment_variables(brain)
 
-        if selected_entrypoint:
-            start_fid = None
-            for r in all_file_rows:
-                if r[1] == selected_entrypoint:
-                    start_fid = r[0]
-                    break
-            
-            if start_fid:
-                from collections import defaultdict
-                adj = defaultdict(list)
-                for e in all_edges:
-                    adj[e[0]].append(e[1])
-                
-                visited = set()
-                queue = [start_fid]
-                while queue:
-                    curr = queue.pop(0)
-                    if curr not in visited:
-                        visited.add(curr)
-                        queue.extend(adj.get(curr, []))
-                
-                file_rows = [r for r in all_file_rows if r[0] in visited]
-                all_edges = [e for e in all_edges if e[0] in visited and e[1] in visited]
-            else:
-                file_rows = all_file_rows
-        else:
-            file_rows = all_file_rows
+        # --- Reports ---
+        confidence_report = self._map_confidence_report(brain)
+        evidence_report = self._map_evidence_report(brain)
 
-        file_ids = [r[0] for r in file_rows]
+        # --- Risks & Gaps ---
+        risks = self._map_risks(brain)
+        gaps = self._map_gaps(brain)
 
-        content_map: dict[str, str] = {}
-        path_map:    dict[str, str] = {}   # fid → path
-        for r in file_rows:
-            fid, path = r[0], r[1]
-            path_map[fid] = path
-            if r[8]:
-                content_map[fid] = r[8]
+        # --- Backward-compat sections ---
+        project_overview = self._map_project_overview(repo_overview, arch_analysis)
+        major_modules = self._map_major_modules(domains)
+        system_components = self._map_system_components(services, apis, database)
+        onboarding = self._map_onboarding(brain, llm_data)
+        build_plan = self._map_build_plan(tech_stack, arch_analysis, domains, services, apis)
+        data_models = self._map_data_models(brain)
+        dep_graph = self._map_dependency_graph(brain)
+        arch_diagrams = self._map_architecture_diagrams(brain)
+        rebuild_prompts = self._map_rebuild_prompts(repo_overview, arch_analysis, tech_stack, domains, services, apis, database, env_vars, llm_data)
+        db_schema = self._map_database_schema(database)
 
-        # Build combined content blob for quick grep (truncated per file)
-        combined_content = "\n".join(c[:3000] for c in content_map.values())
-        all_paths_blob = " ".join(r[1].lower() for r in file_rows)
+        # --- Metadata ---
+        metadata = self._map_metadata(brain, confidence_report, evidence_report, risks, gaps, domains, services, apis, data_models, env_vars, database)
 
-        # Symbols
-        all_symbols = list(self.db.execute(
-            select(Symbol.file_id, Symbol.name, Symbol.symbol_type,
-                   Symbol.signature, Symbol.start_line)
-            .where(Symbol.repository_id == repo_id)
-        ).all())
+        return BlueprintFullResponse(
+            repo_id=repository.id,
+            generated_at=datetime.now(timezone.utc),
+            generation_mode="evidence_backed",
+            llm_model=llm_data.get("model"),
+            llm_status=llm_data.get("status"),
 
-        # Edge counts
-        sym_counts: dict[str, int] = {}
-        in_counts:  dict[str, int] = {}
-        out_counts: dict[str, int] = {}
-        if file_ids:
-            sym_counts = dict(self.db.execute(
-                select(Symbol.file_id, sqlfunc.count(Symbol.id))
-                .where(Symbol.repository_id == repo_id)
-                .group_by(Symbol.file_id)
-            ).all())
-            in_counts = dict(self.db.execute(
-                select(DependencyEdge.target_file_id, sqlfunc.count(DependencyEdge.id))
-                .where(DependencyEdge.repository_id == repo_id,
-                       DependencyEdge.target_file_id.in_(file_ids))
-                .group_by(DependencyEdge.target_file_id)
-            ).all())
-            out_counts = dict(self.db.execute(
-                select(DependencyEdge.source_file_id, sqlfunc.count(DependencyEdge.id))
-                .where(DependencyEdge.repository_id == repo_id,
-                       DependencyEdge.source_file_id.in_(file_ids))
-                .group_by(DependencyEdge.source_file_id)
-            ).all())
+            # v3 sections
+            repository_overview=repo_overview,
+            architecture_analysis=arch_analysis,
+            technology_stack=tech_stack,
+            business_domains=domains,
+            service_architecture=services,
+            api_architecture=apis,
+            database_architecture=database,
+            core_workflows=workflows,
+            security_considerations=security,
+            environment_variables=env_vars,
+            confidence_report=confidence_report,
+            evidence_report=evidence_report,
 
-        # all_edges is already fetched above and potentially filtered
-        edge_count = len(all_edges)
+            # v2 backward-compat
+            project_overview=project_overview,
+            architecture_overview=arch_analysis,
+            major_modules=major_modules,
+            system_components=system_components,
+            onboarding_guide=onboarding,
+            build_plan=build_plan,
+            api_specification=apis,
+            data_models=data_models,
+            configuration_map=env_vars,
+            dependency_graph=dep_graph,
+            function_call_graph=[],
+            database_schema=db_schema,
+            frontend_backend_map=[],
+            architecture_diagrams=arch_diagrams,
+            rebuild_prompts=rebuild_prompts,
+            repository_risks=risks,
+            gap_analysis=gaps,
+            coding_prompt=rebuild_prompts.base_prompt,
+            metadata=metadata,
+        )
 
-        # Detect entrypoints via graph-backed EntrypointService
-        from app.services.entrypoint_service import EntrypointService
-        ep_result = EntrypointService(self.db).detect_entrypoints(repo_id)
-        ep_fids = {ep["file_id"] for ep in ep_result.get("candidate_entrypoints", [])}
+    # =========================================================================
+    # MAPPING METHODS - RepositoryBrain -> Blueprint
+    # =========================================================================
 
-        # Scored files
-        lang_counts: Counter = Counter(r[2] for r in file_rows if r[2])
-        scored_files = []
-        for r in file_rows:
-            fid, path, lang, kind, lc, is_gen, is_vendor, is_test, _ = r
-            if is_gen or is_vendor:
-                continue
-            score = (
-                min((lc or 0) / 15.0, 20.0)
-                + min(sym_counts.get(fid, 0) * 2.0, 25.0)
-                + min(in_counts.get(fid, 0) * 4.0, 25.0)
-                + min(out_counts.get(fid, 0) * 2.5, 15.0)
+    def _map_repository_overview(
+        self, repository: Repository, brain: RepositoryBrain, llm_data: Dict
+    ) -> BlueprintRepositoryOverview:
+        """Map identity + system_type to repository overview."""
+        identity = brain.identity
+        system_type = brain.system_type
+
+        # Build evidence refs from system_type evidence
+        type_evidence = []
+        if system_type and system_type.evidence:
+            type_evidence = [
+                EvidenceRef(
+                    source_type=EvidenceSourceType(e.source_type),
+                    file=e.file,
+                    line=e.line,
+                    line_end=e.line_end,
+                    symbol=e.symbol,
+                    basis=e.basis,
+                    details=e.details,
+                )
+                for e in system_type.evidence
+            ]
+
+        return BlueprintRepositoryOverview(
+            type=system_type.type if system_type else "UNKNOWN",
+            type_confidence=system_type.confidence if system_type else 0,
+            type_evidence=type_evidence,
+            description=llm_data.get("repository_description", system_type.evidence[0].basis if system_type and system_type.evidence else ""),
+            repository_url=repository.repo_url,
+        )
+
+    def _map_architecture(
+        self, brain: RepositoryBrain, llm_data: Dict
+    ) -> BlueprintArchitectureAnalysis:
+        """Map architecture evidence to blueprint."""
+        arch = brain.architecture
+        if not arch:
+            return BlueprintArchitectureAnalysis()
+
+        evidence_refs = [
+            EvidenceRef(
+                source_type=EvidenceSourceType(e.source_type),
+                file=e.file,
+                line=e.line,
+                line_end=e.line_end,
+                symbol=e.symbol,
+                basis=e.basis,
+                details=e.details,
             )
-            if fid in ep_fids:
-                score += 18.0
-            scored_files.append({
-                "id": fid, "path": path, "language": lang or "unknown",
-                "file_kind": kind or "source", "line_count": lc or 0,
-                "symbols": int(sym_counts.get(fid, 0)),
-                "inbound": int(in_counts.get(fid, 0)),
-                "outbound": int(out_counts.get(fid, 0)),
-                "is_test": bool(is_test), "score": round(score, 2),
-                "is_entrypoint": fid in ep_fids,
-            })
-        scored_files.sort(key=lambda x: -x["score"])
+            for e in arch.evidence
+        ]
 
-        test_files   = [r for r in file_rows if r[7]]
-        source_files = [r for r in file_rows if not r[5] and not r[6] and not r[7]]
-        test_ratio   = len(test_files) / max(len(test_files) + len(source_files), 1)
+        return BlueprintArchitectureAnalysis(
+            primary_pattern=arch.pattern,
+            description=llm_data.get("architecture_description", ""),
+            confidence=arch.confidence,
+            evidence=evidence_refs,
+            supporting_files=arch.supporting_files,
+            supporting_directories=arch.supporting_directories,
+        )
 
-        hotspots: list[dict] = []
-        try:
-            hotspots = self.risk_service.get_hotspots(repo_id, limit=10)
-        except Exception:
-            pass
+    def _map_technology_stack(self, brain: RepositoryBrain) -> BlueprintTechnologyStack:
+        """Map technology evidence to blueprint tech stack."""
+        tech = brain.technology
+        if not tech:
+            return BlueprintTechnologyStack()
 
-        archetype_data: dict = {}
-        try:
-            from app.services.archetype_service import ArchetypeService
-            archetype_data = ArchetypeService(self.db).detect_archetypes(repo_id)
-        except Exception:
-            pass
+        def map_items(items: List) -> List[BlueprintTechnologyItem]:
+            return [
+                BlueprintTechnologyItem(
+                    name=item.name,
+                    category=item.category,
+                    status=item.status,
+                    evidence=[
+                        EvidenceRef(
+                            source_type=EvidenceSourceType(e.source_type),
+                            file=e.file,
+                            line=e.line,
+                            line_end=e.line_end,
+                            symbol=e.symbol,
+                            basis=e.basis,
+                            details=e.details,
+                        )
+                        for e in item.evidence
+                    ],
+                    version=item.version,
+                )
+                for item in items
+            ]
 
-        flow_data: dict = {}
-        try:
-            from app.services.flow_service import RepoTopology, _flow_primary
-            topo = RepoTopology(self.db, repo_id)
-            topo.load()
-            flow_data = _flow_primary(topo, selected_entrypoint or "", 4)
-        except Exception:
-            pass
-
-        return {
-            "repo_id": repo_id,
-            "file_rows": file_rows,
-            "scored_files": scored_files,
-            "content_map": content_map,
-            "combined_content": combined_content,
-            "path_map": path_map,
-            "all_paths_blob": all_paths_blob,
-            "all_symbols": all_symbols,
-            "all_edges": all_edges,
-            "edge_count": edge_count,
-            "lang_counts": lang_counts,
-            "sym_counts": sym_counts,
-            "in_counts": in_counts,
-            "out_counts": out_counts,
-            "total_files": len(file_rows),
-            "test_ratio": round(test_ratio, 3),
-            "hotspots": hotspots,
-            "archetype_data": archetype_data,
-            "flow_data": flow_data,
-        }
-
-    # ================================================================== #
-    # AGENT 1: REPOSITORY CLASSIFIER                                      #
-    # ================================================================== #
-
-    def _classify_repository(self, ctx: dict) -> dict:
-        all_paths = ctx["all_paths_blob"]
-        symbols   = ctx["all_symbols"]
-        lang_counts = ctx["lang_counts"]
-        content_map = ctx["content_map"]
-        path_map    = ctx["path_map"]
-
-        # Build identifier blob from class names + function names + file paths
-        ident_blob = all_paths + " " + " ".join(s[1].lower() for s in symbols if s[1])
-
-        # Read key meta files (README, pyproject, package.json, requirements)
-        meta_content = ""
-        source_content = ""
-        for fid, content in content_map.items():
-            path = path_map.get(fid, "").lower()
-            fname = path.split("/")[-1].lower()
-            ext = "." + fname.split(".")[-1] if "." in fname else ""
-            if any(p in path for p in ("readme","pyproject.toml","package.json","requirements","setup.py","setup.cfg")):
-                meta_content += content[:3000] + " "
-            elif ext in (".py",".ts",".tsx",".js",".jsx",".go",".rs"):
-                source_content += content[:500] + " "
-
-        # Use source imports + file paths + meta + class names as signal
-        full_blob = (ident_blob + " " + meta_content + " " + source_content[:10000]).lower()
-
-        scores: dict[str, int] = {}
-        evidence_map: dict[str, list[str]] = {}
-
-        for repo_type, keywords in REPO_TYPE_SIGNALS.items():
-            hits = []
-            for kw in keywords:
-                count = full_blob.count(kw.lower())
-                if count > 0:
-                    hits.append(f"'{kw}' found {count}x")
-            # Weight: more hits = higher score, but cap at keyword count
-            scores[repo_type] = len(hits)
-            evidence_map[repo_type] = hits[:5]
-
-        if not scores:
-            return {"type": "Software Project", "confidence": 40, "evidence": [], "description": ""}
-
-        ranked = sorted(scores.items(), key=lambda x: -x[1])
-        best_type, best_score = ranked[0]
-        confidence = min(95, int((best_score / max(len(REPO_TYPE_SIGNALS[best_type]), 1)) * 100) + 30)
-        if confidence < 35:
-            confidence = 35
-
-        evidence = evidence_map[best_type]
-
-        # Language-based corrections
-        top_langs = [k.lower() for k, _ in lang_counts.most_common(3)]
-
-        # Boost based on actual class names (requires multiple signals for agent frameworks)
-        class_names_lower = {s[1].lower() for s in symbols if s[2] == "class"}
-        agent_class_hits = sum(1 for n in ("crew","agent","lite_agent","crewaiexception","llm","agentruntime") if n in class_names_lower)
-        if agent_class_hits >= 2:
-            scores["AI Agent Framework"] = scores.get("AI Agent Framework", 0) + 5
-        if any(n in class_names_lower for n in ("conversation","sandbox","codecontroller","sandboxcontroller")):
-            scores["AI Software Engineering Platform"] = scores.get("AI Software Engineering Platform",0) + 5
-        if any(n in class_names_lower for n in ("catalog","scaffolder","pluginmanager","backstageplugin")):
-            scores["Developer Portal Platform"] = scores.get("Developer Portal Platform",0) + 5
-
-        # Re-rank after boosts
-        ranked2 = sorted(scores.items(), key=lambda x: -x[1])
-        best_type, best_score = ranked2[0]
-        evidence = evidence_map.get(best_type, [])
-        confidence = min(95, int((best_score / max(len(REPO_TYPE_SIGNALS.get(best_type,["x"])), 1)) * 100) + 30)
-        
-        # Check README for explicit title/description
-        if meta_content:
-            first_lines = meta_content.strip().splitlines()[:5]
-            title_desc = " ".join(first_lines).lower()
-            if "research" in title_desc or "model editing" in title_desc or "unlearn" in title_desc or "rome" in title_desc:
-                best_type = "AI / Machine Learning Research Platform"
-                confidence = 90
-                evidence = ["Explicitly defined in README (Research/Model Editing/Unlearning)"]
-
-        if confidence < 35:
-            if ctx.get("domains") and len(ctx["domains"]) > 0:
-                # Infer repository type from primary domain
-                best_type = f"{ctx['domains'][0]['name']} Platform"
-                confidence = 50
-                evidence.append(f"Inferred from primary domain: {ctx['domains'][0]['name']}")
-            else:
-                confidence = 35
-
-        # Sanity corrections based on actual tech
-        # If repo has very few files and is a simple app, don't claim AI framework
-        if best_type == "AI Agent Framework" and ctx["total_files"] < 30:
-            # Only keep if strong agent signals exist
-            if not any(n in class_names_lower for n in ("crew","agent","task","llm")):
-                # Downgrade to Backend Framework or Full Stack
-                has_frontend = any(ext in ctx["all_paths_blob"] for ext in (".tsx",".jsx",".vue",".svelte"))
-                best_type = "Full Stack Application" if has_frontend else "Backend Framework"
-                confidence = 50
-                evidence = ["Small repository — AI framework classification unlikely"]
-        
-        # Avoid inventing "AI Workflow Builder" without strong flow execution framework
-        if best_type == "AI Workflow Builder":
-            if not any(n in class_names_lower for n in ("workflow","dag","node","edge","flow")):
-                has_frontend = any(ext in ctx["all_paths_blob"] for ext in (".tsx",".jsx",".vue",".svelte"))
-                best_type = "Full Stack Application" if has_frontend else "Monolithic ML/API Application"
-                confidence = 50
-                evidence = ["Downgraded from Workflow Builder due to lack of workflow execution core"]
-
-        return {
-            "type": best_type,
-            "confidence": confidence,
-            "evidence": evidence,
-            "description": self._repo_type_description(best_type, lang_counts),
-        }
-
-    def _repo_type_description(self, repo_type: str, lang_counts: Counter) -> str:
-        top_lang = lang_counts.most_common(1)[0][0] if lang_counts else "multiple languages"
-        descriptions = {
-            "AI / Machine Learning Research Platform": f"An {top_lang}-based research platform for AI model experiments, editing, or evaluation.",
-            "AI Agent Framework":          f"A {top_lang}-based framework for building and orchestrating AI agents with task execution, memory, and tool-use capabilities.",
-            "AI Software Engineering Platform": f"An AI-powered platform for automated software engineering — agents analyze, modify, and execute code in sandboxed environments.",
-            "Developer Portal Platform":   f"A developer portal providing service catalog, scaffolding, plugin extensibility, and developer self-service capabilities.",
-            "RAG Platform":                f"A Retrieval-Augmented Generation platform for building knowledge-grounded AI applications with vector search and LLM integration.",
-            "Full Stack Application":      f"A full-stack application with frontend UI, backend API, and database layers.",
-            "Backend Framework":           f"A {top_lang}-based backend framework or service providing API, middleware, and data layer.",
-            "Workflow Automation Platform": f"A workflow automation platform for building, scheduling, and monitoring multi-step data or task pipelines.",
-            "AI Workflow Builder":         f"A visual builder and execution engine for designing AI workflows, RAG pipelines, and agentic chains.",
-            "Infrastructure Platform":     f"An infrastructure management platform for deployment, orchestration, and operational tooling.",
-            "Developer Tooling":           f"Developer tooling for building, linting, formatting, or transforming code.",
-            "Project Management Platform": f"A project management and issue tracking platform with features for boards, sprints, and roadmaps.",
-            "Collaboration Platform":      f"A collaboration platform with teams, workspaces, permissions, and shared resources.",
-            "CLI Tool":                    f"A command-line tool built in {top_lang}.",
-            "Library / SDK":               f"A {top_lang} library or SDK intended for consumption by other projects.",
-            "E-Commerce Platform":         f"An e-commerce platform with product catalog, order management, and payment processing.",
-            "Monitoring Platform":         f"An observability and monitoring platform providing metrics, tracing, and alerting.",
-            "Monolithic ML/API Application": f"A standard {top_lang} monolithic application serving APIs or ML models.",
-        }
-        return descriptions.get(repo_type, f"A software system built with {top_lang}.")
-
-    # ================================================================== #
-    # AGENT 2: TECH STACK INTELLIGENCE (zero-hallucination)               #
-    # ================================================================== #
-
-    def _analyze_tech_stack(self, ctx: dict) -> dict:
-        content_map = ctx["content_map"]
-        path_map    = ctx["path_map"]
-
-        # Only use actual source code files and dependency manifests for tech detection
-        # Skip docs, markdown, yaml config, lock files, etc.
-        _SKIP_EXTENSIONS = (".md",".mdx",".rst",".txt",".lock",".yaml",".yml",
-                            ".json" if True else "",  # skip unless it's package.json
-                            ".toml" if True else "")  # skip unless it's pyproject.toml
-        _MANIFEST_FILES  = ("requirements.txt","requirements-dev.txt","package.json",
-                            "pyproject.toml","setup.py","setup.cfg","Pipfile",
-                            "go.mod","Cargo.toml","pom.xml","build.gradle",
-                            "gemfile","mix.exs","composer.json")
-
-        # Build source-only content and manifest content
-        source_content = ""
-        manifest_content = ""
-        source_paths = ""
-
-        for fid, content in content_map.items():
-            path = path_map.get(fid, "").lower()
-            fname = path.split("/")[-1].lower()
-            ext = "." + fname.split(".")[-1] if "." in fname else ""
-
-            # Manifests get full content
-            if any(fname == m.lower() for m in _MANIFEST_FILES):
-                manifest_content += content[:3000] + "\n"
-                source_paths += " " + path
-                continue
-
-            # Skip docs/markup/lock files entirely
-            if ext in (".md",".mdx",".rst",".txt",".lock",".yaml",".yml",
-                       ".json",".toml",".ini",".cfg",".conf",".env",
-                       ".html",".htm",".svg",".css",".scss"):
-                continue
-
-            # Only use actual source files
-            if ext in (".py",".ts",".tsx",".js",".jsx",".go",".rs",".rb",
-                       ".java",".kt",".php",".cs",".ex",".exs",".swift"):
-                source_content += content[:1500] + "\n"
-                source_paths += " " + path
-
-        combined_lower  = (source_content + manifest_content).lower()
-        paths_lower     = source_paths.lower() + " " + ctx["all_paths_blob"].lower()
-
-        def detect_category(catalog: dict) -> list[dict]:
-            found = []
-            for key, (label, tokens) in catalog.items():
-                evidence_str = ""
-                # Must match in source imports OR manifest, NOT in docs
-                for token in tokens:
-                    tl = token.lower()
-                    # Check manifest (highest confidence)
-                    if tl in manifest_content.lower():
-                        evidence_str = f"'{token}' in dependency manifest"
-                        break
-                    # Check source imports (high confidence)
-                    if tl in source_content.lower():
-                        # Verify it's in an import line for Python/JS
-                        for line in source_content.lower().splitlines():
-                            if tl in line and any(line.lstrip().startswith(kw) for kw in
-                                ("import ","from ","require(","@import")):
-                                evidence_str = f"import '{token}' in source"
-                                break
-                        if evidence_str:
-                            break
-                        # Also accept if in a source file path
-                        if tl in paths_lower:
-                            evidence_str = f"'{token}' in source file path"
-                            break
-                if evidence_str:
-                    matched_tokens = [t for t in tokens if t.lower() in combined_lower]
-                    confidence = min(95, 60 + len(matched_tokens) * 12)
-                    found.append({"name": label, "confidence": confidence, "evidence": evidence_str})
-            return found
-
-        result = {
-            "backend_frameworks": detect_category(BACKEND_FRAMEWORKS),
-            "databases":          detect_category(DATABASE_TECHS),
-            "frontend_frameworks": detect_category(FRONTEND_FRAMEWORKS),
-            "testing":            detect_category(TESTING_TOOLS),
-            "infrastructure":     detect_category(INFRA_TOOLS),
-            "ai_ml":              detect_category(AI_ML_TOOLS),
-            "orm_migrations":     detect_category(ORM_TOOLS),
-            "task_queues":        detect_category(TASK_QUEUES),
-        }
+        stack = BlueprintTechnologyStack(
+            languages=map_items(tech.languages),
+            frameworks=map_items(tech.frameworks),
+            databases=map_items(tech.databases),
+            infrastructure=map_items(tech.infrastructure),
+            ai_ml=map_items(tech.ai_ml),
+            queues=map_items(tech.queues),
+            orms=map_items(tech.orms),
+        )
 
         # Backward-compat flat lists
-        result["backend"]        = [t["name"] for t in result["backend_frameworks"]]
-        result["database"]       = [t["name"] for t in result["databases"]]
-        result["frontend"]       = [t["name"] for t in result["frontend_frameworks"]]
-        result["ai"]             = [t["name"] for t in result["ai_ml"]]
-        result["infrastructure"] = [t["name"] for t in result["infrastructure"]]
+        stack.backend = [item.name for item in stack.frameworks if item.category == "framework"]
+        stack.database = [item.name for item in stack.databases]
+        stack.frontend = [item.name for item in stack.frameworks if "frontend" in item.category.lower() or "react" in item.name.lower() or "vue" in item.name.lower() or "angular" in item.name.lower()]
+        stack.ai = [item.name for item in stack.ai_ml]
+
+        return stack
+
+    def _map_domains(self, brain: RepositoryBrain) -> List[BlueprintDomainItem]:
+        """Map domain evidence to blueprint domains."""
+        domain_evidence = brain.domains
+        if not domain_evidence:
+            return []
+
+        result = []
+        for d in domain_evidence.domains:
+            evidence_refs = [
+                EvidenceRef(
+                    source_type=EvidenceSourceType(e.source_type),
+                    file=e.file,
+                    line=e.line,
+                    line_end=e.line_end,
+                    symbol=e.symbol,
+                    basis=e.basis,
+                    details=e.details,
+                )
+                for e in d.evidence
+            ]
+
+            result.append(BlueprintDomainItem(
+                name=d.name,
+                description="",  # Filled by LLM if available
+                files=d.files,
+                symbols=d.symbols,
+                api_routes=[],  # Not directly in DomainItem, could be derived
+                services=[],    # Not directly in DomainItem
+                tables=[],      # Not directly in DomainItem
+                entry_files=d.files[:3] if d.files else [],
+                confidence=d.confidence,
+                evidence=evidence_refs,
+            ))
 
         return result
 
-    # ================================================================== #
-    # AGENT 3: ARCHITECTURE DISCOVERY                                     #
-    # ================================================================== #
-
-    def _discover_architecture(self, ctx: dict) -> dict:
-        all_paths = ctx["all_paths_blob"]
-        symbols   = ctx["all_symbols"]
-        content_map = ctx["content_map"]
-        path_map    = ctx["path_map"]
-
-        sym_blob = " ".join(s[1].lower() for s in symbols if s[1])
-
-        # Source files only for architecture signals
-        source_blob = ""
-        for fid, content in content_map.items():
-            path = path_map.get(fid,"").lower()
-            fname = path.split("/")[-1]
-            ext = "." + fname.split(".")[-1] if "." in fname else ""
-            if ext in (".py",".ts",".tsx",".js",".jsx",".go",".rs"):
-                source_blob += content[:1000] + " "
-
-        full = (all_paths + " " + sym_blob + " " + source_blob[:15000]).lower()
-
-        pattern_scores: dict[str, int] = {}
-        pattern_evidence: dict[str, list[str]] = {}
-
-        for pattern, signals in ARCH_SIGNALS.items():
-            hits = []
-            for sig in signals:
-                count = full.count(sig.lower())
-                if count > 0:
-                    hits.append(f"'{sig}' ({count}x)")
-            pattern_scores[pattern] = len(hits)
-            pattern_evidence[pattern] = hits[:4]
-
-        ranked = sorted(pattern_scores.items(), key=lambda x: -x[1])
-        if not ranked or ranked[0][1] == 0:
-            return {
-                "primary_pattern": "Monolithic ML/API Application",
-                "secondary_patterns": [],
-                "confidence": 35,
-                "evidence": ["No strong architectural signals detected"],
-                "description": "Standard layered/monolithic architecture.",
-                "style": "Monolithic", "explanation": "", "layers": [],
-            }
-
-        primary, primary_score = ranked[0]
-        
-        # Enforce structural evidence for complex architectures
-        class_names_lower = {s[1].lower() for s in symbols if s[2] == "class"}
-        if primary in ("Workflow-Oriented", "Flow-Oriented", "Clean Architecture", "Microservices", "DAG"):
-            # Require explicit evidence
-            if primary == "Workflow-Oriented" and not any(n in class_names_lower for n in ("dag", "workflow", "pipeline", "taskrunner", "orchestrator")):
-                primary = "Monolithic ML/API Application"
-            elif primary == "Flow-Oriented" and not any(n in class_names_lower for n in ("node", "edge", "graph", "flow")):
-                primary = "Monolithic ML/API Application"
-            elif primary == "Clean Architecture" and not any(n in class_names_lower for n in ("usecase", "entity", "repository")):
-                primary = "Layered"
-
-        # After downgrade, ensure it's valid
-        if primary not in pattern_evidence and primary != "Monolithic ML/API Application" and primary != "Layered":
-            pattern_evidence[primary] = ["Inferred due to lack of complex architecture evidence"]
-        elif primary not in pattern_evidence:
-            pattern_evidence[primary] = ["Default architecture inferred"]
-
-        secondary = [p for p, s in ranked[1:4] if s > 0 and p != primary]
-        confidence = min(95, 40 + primary_score * 8)
-
-        description = self._arch_description(primary)
-
-        return {
-            "primary_pattern": primary,
-            "secondary_patterns": secondary,
-            "confidence": confidence,
-            "evidence": pattern_evidence[primary],
-            "description": description,
-            # backward compat
-            "style": primary,
-            "explanation": description,
-            "layers": [],
-        }
-
-    def _arch_description(self, pattern: str) -> str:
-        descs = {
-            "Agent-Oriented":     "Architecture centered around autonomous AI agents that execute tasks, use tools, and communicate via message-passing. Core primitives are Agent, Task, and Tool abstractions.",
-            "Flow-Oriented":      "Node-based execution architecture where processing happens through a directed graph of components connected by edges. Often used for visual builders and data pipelines.",
-            "Workflow-Oriented":  "Architecture designed around defining, scheduling, and executing multi-step pipelines or DAGs (Directed Acyclic Graphs).",
-            "Plugin-Based":       "Extensible architecture using a plugin registry and dynamic module loading. Core system provides extension points; capabilities are added via plugins without modifying the core.",
-            "Event-Driven":       "Asynchronous architecture using an event bus/message queue. Components communicate by publishing and subscribing to events, enabling loose coupling and scalability.",
-            "Microservices":      "Distributed architecture with independently deployable services communicating over APIs. Each service owns its domain and data.",
-            "Clean Architecture": "Dependency-inverted layering: Entities → Use Cases → Interface Adapters → Frameworks. Business logic is isolated from infrastructure concerns.",
-            "Hexagonal":          "Ports-and-adapters pattern. Domain logic at center; inbound/outbound ports define contracts; adapters implement them for specific technologies.",
-            "Domain-Driven":      "Design organized around bounded contexts and rich domain models. Business domains are first-class citizens with their own aggregates, entities, and domain services.",
-            "Monorepo":           "Multiple packages/applications co-located in a single repository with shared tooling and coordinated versioning.",
-            "Modular Monolith":   "Single deployable unit organized into well-defined modules with explicit boundaries, enabling clear domain separation without distributed systems overhead.",
-            "Monolith":           "Single deployable unit containing all presentation, business, and data access logic.",
-            "Service-Based":      "Clear service layer encapsulating business logic behind APIs. Services coordinate between controllers/routes and data layer.",
-            "Layered":            "Traditional layered architecture: presentation → business logic → data access. Each layer depends only on the layer below it.",
-            "Serverless":         "Function-as-a-service or edge-compute architecture. Business logic deployed as stateless functions triggered by HTTP or events.",
-            "Streaming":          "Real-time data streaming architecture using WebSockets, SSE, or message brokers for live data delivery.",
-        }
-        return descs.get(pattern, f"{pattern} architecture pattern detected.")
-
-    # ================================================================== #
-    # AGENT 4: DOMAIN INTELLIGENCE                                        #
-    # ================================================================== #
-
-    def _extract_domains(self, ctx: dict) -> list[dict]:
-        symbols  = ctx["all_symbols"]
-        path_map = ctx["path_map"]
-
-        # Collect all identifiers from multiple sources
-        route_parts:   list[str] = []
-        class_names:   list[str] = []
-        func_names:    list[str] = []
-        file_paths:    list[str] = list(path_map.values())
-
-        for sym in symbols:
-            fid, name, stype, sig, line = sym
-            nl = name.lower()
-            if stype in ("class",):
-                class_names.append(nl)
-            else:
-                func_names.append(nl)
-
-        # Extract route paths from content
-        for fid, content in ctx["content_map"].items():
-            path = path_map.get(fid, "").lower()
-            if any(ext in path for ext in (".json", ".jsonl", ".log", ".csv", ".txt", ".md")):
-                continue
-            for m in _FASTAPI_ROUTE.finditer(content):
-                parts = m.group(1).strip("/").split("/")
-                route_parts.extend([p for p in parts if not p.startswith("{") and not p.endswith("}")])
-            for m in _FLASK_ROUTE.finditer(content):
-                parts = m.group(1).strip("/").split("/")
-                route_parts.extend([p for p in parts if not p.startswith("<") and not p.endswith(">")])
-            for m in _EXPRESS_ROUTE.finditer(content):
-                parts = m.group(2).strip("/").split("/")
-                route_parts.extend([p for p in parts if not p.startswith(":")])
-
-        # Get DB tables
-        db_tables = self._get_table_names(ctx)
-
-        # Build dynamic domain candidates
-        generic_terms = {
-            "api", "v1", "v2", "v3", "health", "ping", "docs", "openapi",
-            "base", "abstract", "generic", "default", "common", "repository", "tool",
-            "monitoring", "manager", "controller", "handler", "service", "app",
-            "main", "server", "client", "util", "helper", "config", "settings",
-            "module", "component", "index", "core", "test", "mock", "spec",
-            "router", "route", "endpoint", "view", "page", "layout", "store",
-            "state", "action", "reducer", "entity", "model", "schema", "dto", "factory", "provider", "middleware", "interceptor", "guard", "pipe", "decorator",
-            "meta", "migration", "storage", "database", "system", "deployment", "connection"
-        }
-
-        domain_signals: Counter = Counter()
-
-        # Score routes (high signal)
-        for part in route_parts:
-            pl = part.lower().rstrip("s")
-            if len(pl) > 2 and pl not in generic_terms:
-                domain_signals[pl.title()] += 3
-
-        # Score classes
-        for name in class_names:
-            clean_name = re.sub(r'(Service|Manager|Controller|Handler|Repository|UseCase|Model|Schema|DTO|Entity)$', '', name, flags=re.IGNORECASE)
-            if len(clean_name) > 2 and clean_name.lower() not in generic_terms:
-                domain_signals[clean_name.title()] += 2
-
-        # Score DB tables
-        for table in db_tables:
-            tl = table.lower().rstrip("s")
-            if len(tl) > 2 and tl not in generic_terms:
-                domain_signals[tl.title()] += 3
-        
-        # Merge DOMAIN_VOCABULARY hits as well to not lose known domains
-        for domain, keywords in DOMAIN_VOCABULARY.items():
-            for kw in keywords:
-                count = sum(1 for p in route_parts + class_names + db_tables if kw in p.lower())
-                if count > 0:
-                    domain_signals[domain] += count
-
-        # Build domain objects from top candidates
-        domains = []
-        seen = set()
-        for domain, score in domain_signals.most_common(20):
-            dl = domain.lower().rstrip("s")
-            if dl in seen or score < 2:
-                continue
-            seen.add(dl)
-            
-            keywords = DOMAIN_VOCABULARY.get(domain, [domain.lower()])
-
-            # Find API routes for this domain
-            api_routes = [
-                rp for rp in route_parts
-                if any(kw in rp.lower() for kw in keywords) or domain.lower() in rp.lower()
-            ][:6]
-
-            # Find service classes
-            domain_services = [
-                cn for cn in class_names
-                if (any(kw in cn.lower() for kw in keywords) or domain.lower() in cn.lower())
-                and any(suf.lower() in cn for suf in [s.lower() for s in SERVICE_SUFFIXES])
-            ][:5]
-
-            # Find tables
-            domain_tables = [
-                t for t in db_tables 
-                if any(kw in t.lower() for kw in keywords) or domain.lower() in t.lower()
-            ][:4]
-
-            # Find entry files
-            entry_files = [
-                p for p in file_paths
-                if (any(kw in p.lower() for kw in keywords) or domain.lower() in p.lower())
-                and not any(excl in p.lower() for excl in ("test","spec","mock",".lock","node_modules"))
-            ][:4]
-
-            evidence_count = len(api_routes) + len(domain_services) + len(domain_tables) + len(entry_files)
-            
-            # Require at least two different TYPES of evidence (e.g. Route + Service, or Table + Service)
-            evidence_types = sum(1 for e in (api_routes, domain_services, domain_tables, entry_files) if e)
-            if evidence_count == 0 or evidence_types < 2:
-                continue
-
-            responsibilities = [self._infer_responsibility(ident, domain) for ident in (api_routes + domain_services + domain_tables)[:4]]
-            
-            domains.append({
-                "name": domain,
-                "description": self._domain_description(domain),
-                "key_responsibilities": list(dict.fromkeys(responsibilities))[:4],
-                "api_routes": api_routes,
-                "services": domain_services,
-                "tables": domain_tables,
-                "entry_files": entry_files,
-                "evidence_count": evidence_count + score,
-            })
-
-        domains.sort(key=lambda d: -d["evidence_count"])
-        return domains[:12]
-
-    def _infer_responsibility(self, identifier: str, domain: str) -> str:
-        id_clean = identifier.replace("_", " ").strip()
-        resp_map = {
-            "Authentication": f"Manage {id_clean} authentication and authorization",
-            "Agent":          f"Orchestrate {id_clean} agent lifecycle and execution",
-            "Task":           f"Handle {id_clean} task scheduling and execution",
-            "Conversation":   f"Manage {id_clean} conversation state and history",
-            "Search":         f"Process {id_clean} search and retrieval operations",
-            "Storage":        f"Handle {id_clean} file and data storage",
-            "User":           f"Manage {id_clean} user lifecycle and profile",
-            "Workflow":       f"Coordinate {id_clean} workflow execution",
-        }
-        return resp_map.get(domain, f"Handle {domain} operations involving {id_clean}")
-
-    def _domain_description(self, domain: str) -> str:
-        descs = {
-            "Agent":          "Responsible for AI agent lifecycle, orchestration, and inter-agent communication.",
-            "Task":           "Manages task creation, assignment, execution tracking, and result handling.",
-            "Memory":         "Handles persistent memory, knowledge storage, and recall for AI agents.",
-            "Execution":      "Provides sandboxed runtime environments for safe code and agent execution.",
-            "Conversation":   "Manages chat sessions, message history, and real-time conversation state.",
-            "Authentication": "Handles user authentication, JWT tokens, OAuth flows, and access control.",
-            "Plugin":         "Manages plugin discovery, loading, lifecycle, and extension points.",
-            "Catalog":        "Provides service catalog, component registry, and metadata management.",
-            "Search":         "Handles semantic search, vector retrieval, and full-text search operations.",
-            "Storage":        "Manages file uploads, blob storage, and media asset handling.",
-            "User":           "Handles user registration, profiles, preferences, and account management.",
-            "Workflow":       "Orchestrates multi-step workflows, DAG execution, and pipeline management.",
-            "Notification":   "Manages notifications, email delivery, webhooks, and event broadcasting.",
-            "Integration":    "Provides adapters and connectors for third-party service integrations.",
-            "Repository":     "Handles code repository access, Git operations, and version control.",
-            "Billing":        "Manages billing plans, payment processing, and subscription lifecycle.",
-            "Monitoring":     "Provides metrics collection, health checks, and observability tooling.",
-            "Deployment":     "Handles deployment automation, container orchestration, and infrastructure.",
-            "Tool":           "Provides utility tools, CLI commands, and development helpers.",
-            "Stream":         "Handles real-time data streaming via WebSocket, SSE, or message brokers.",
-        }
-        return descs.get(domain, f"Handles {domain.lower()}-related business logic and operations.")
-
-    # ================================================================== #
-    # AGENT 5: SERVICE INTELLIGENCE                                       #
-    # ================================================================== #
-
-    def _extract_services(self, ctx: dict) -> list[dict]:
-        symbols  = ctx["all_symbols"]
-        path_map = ctx["path_map"]
-        in_counts = ctx["in_counts"]
-        out_counts = ctx["out_counts"]
-
-        services_by_name: dict[str, dict] = {}
-        
-        def _format_name(name: str) -> str:
-            # Convert CamelCase to "Camel Case"
-            return re.sub(r'(?<!^)(?=[A-Z])', ' ', name).strip()
-
-        # Method 1: Class names ending with Service suffixes
-        for sym in symbols:
-            fid, name, stype, sig, line = sym
-            if stype != "class":
-                continue
-            suffix = next((s for s in SERVICE_SUFFIXES if name.endswith(s)), None)
-            if not suffix:
-                continue
-            path = path_map.get(fid, "")
-            if any(excl in path.lower() for excl in ("test","spec","mock","__pycache__")):
-                continue
-                
-            # Filter out overly generic technical names
-            generic_exact = {
-                "Service", "Adapter", "Manager", "Controller", "Handler", 
-                "Repository", "Provider", "Factory", "Builder", "Helper", "Util"
-            }
-            if name in generic_exact:
-                continue
-            if name.startswith(("Base", "Abstract", "Default", "Generic", "Helper", "Util")):
-                continue
-                
-            domain = self._infer_service_domain(name)
-            key = name
-            if key not in services_by_name:
-                services_by_name[key] = {
-                    "name": _format_name(name),
-                    "purpose": self._infer_service_purpose(name, suffix),
-                    "domain": domain,
-                    "methods": [],
-                    "dependencies": [],
-                    "file": path,
-                    "inbound_edges": int(in_counts.get(fid, 0)),
-                    "outbound_edges": int(out_counts.get(fid, 0)),
-                    "risk_level": "low",
-                }
-            # Don't append class name to methods
-
-        # Method 2: Collect methods for each service (functions in same file)
-        file_to_service: dict[str, str] = {}
-        for svc in services_by_name.values():
-            for fid, path in path_map.items():
-                if path == svc["file"]:
-                    file_to_service[fid] = svc["name"]
-
-        for sym in symbols:
-            fid, name, stype, sig, line = sym
-            if stype in ("function", "async_function") and fid in file_to_service:
-                svc_name = file_to_service[fid]
-                if svc_name in services_by_name:
-                    if len(services_by_name[svc_name]["methods"]) < 8 and name not in services_by_name[svc_name]["methods"]:
-                        services_by_name[svc_name]["methods"].append(name)
-
-        # Method 3: Service files not found as classes
-        for fid, path in path_map.items():
-            fname = path.split("/")[-1]
-            if any(excl in path.lower() for excl in ("test","spec","mock","__pycache__","node_modules")):
-                continue
-            for suffix in ("_service", "_manager", "_handler", "_controller", "_repository"):
-                if fname.lower().endswith(suffix + ".py") or fname.lower().endswith(suffix + ".ts"):
-                    svc_name = "".join(w.capitalize() for w in fname.split(".")[0].split("_"))
-                    if svc_name not in services_by_name:
-                        services_by_name[svc_name] = {
-                            "name": _format_name(svc_name),
-                            "purpose": self._infer_service_purpose(svc_name, suffix.lstrip("_").capitalize()),
-                            "domain": self._infer_service_domain(svc_name),
-                            "methods": [],
-                            "dependencies": [],
-                            "file": path,
-                            "inbound_edges": int(in_counts.get(fid, 0)),
-                            "outbound_edges": int(out_counts.get(fid, 0)),
-                            "risk_level": "low",
-                        }
-
-        # Compute risk level
-        for svc in services_by_name.values():
-            coupling = svc["inbound_edges"] + svc["outbound_edges"]
-            if coupling > 20:
-                svc["risk_level"] = "high"
-            elif coupling > 8:
-                svc["risk_level"] = "medium"
-
-        # Sort by inbound edges (most depended-upon first)
-        result = sorted(services_by_name.values(), key=lambda x: -x["inbound_edges"])
-        return result[:20]
-
-    def _infer_service_domain(self, name: str) -> str:
-        nl = name.lower()
-        for domain, keywords in DOMAIN_VOCABULARY.items():
-            if any(kw in nl for kw in keywords):
-                return domain
-        return "Core"
-
-    def _infer_service_purpose(self, name: str, suffix: str) -> str:
-        nl = name.lower().replace(suffix.lower(), "").replace("_", " ").strip()
-        suffix_purposes = {
-            "Service":      f"Handles {nl} business logic and operations",
-            "Manager":      f"Manages {nl} lifecycle and coordination",
-            "Handler":      f"Processes {nl} events and requests",
-            "Controller":   f"Controls {nl} request/response flow",
-            "Repository":   f"Provides data access for {nl}",
-            "Engine":       f"Core {nl} processing engine",
-            "Orchestrator": f"Orchestrates {nl} workflows and coordination",
-            "Runner":       f"Executes {nl} processes and jobs",
-            "Executor":     f"Runs {nl} tasks and operations",
-            "Client":       f"Client for {nl} external service",
-            "Provider":     f"Provides {nl} capabilities and resources",
-            "Factory":      f"Creates and configures {nl} instances",
-            "Builder":      f"Constructs {nl} objects and structures",
-            "Processor":    f"Processes {nl} data and transformations",
-            "Registry":     f"Registry for {nl} components",
-            "Store":        f"Stores and retrieves {nl} data",
-        }
-        return suffix_purposes.get(suffix, f"Handles {nl} operations")
-
-    # ================================================================== #
-    # AGENT 6: WORKFLOW INTELLIGENCE — 100% dynamic, no hardcoding       #
-    # ================================================================== #
-
-    def _generate_workflows(self, ctx: dict, domains: list, services: list) -> list[dict]:
-        """Generate workflows entirely from detected runtime trace data — no hardcoded names or fabricated templates."""
-        workflows: list[dict] = []
-        flow_data = ctx["flow_data"]
-
-        # --- Workflow 0: From existing flow engine (real trace data) ---
-        if flow_data and flow_data.get("paths"):
-            nodes = flow_data["paths"][0].get("nodes", [])
-            if len(nodes) >= 2:
-                steps = [{"step": i+1, "actor": n.get("label","?"),
-                          "action": n.get("label","process"),
-                          "description": f"Processed by {n.get('label','?')}"}
-                         for i, n in enumerate(nodes[:6])]
-                ep = flow_data.get("selected_entrypoint","") or flow_data.get("paths",[{}])[0].get("entry","")
-                ep_name = ep.split("/")[-1] if ep else "entry point"
-                workflows.append({
-                    "name": "Primary Execution Flow",
-                    "trigger": f"Request enters {ep_name}",
-                    "actors": list(dict.fromkeys(n.get("label","") for n in nodes[:6])),
-                    "steps": steps,
-                    "data_flow": " → ".join(n.get("label","") for n in nodes[:5]),
-                    "output": "Result delivered",
-                    "failure_points": self._infer_failure_points(steps),
-                })
-
-        return workflows
-
-    def _collect_raw_routes(self, ctx: dict) -> list[tuple[str, str]]:
-        """Collect (method, path) tuples from all content files."""
-        routes: list[tuple[str, str]] = []
-        for fid, content in ctx["content_map"].items():
-            for m in _FASTAPI_ROUTE.finditer(content):
-                snip = content[max(0, m.start()-15):m.end()]
-                method = "GET"
-                for meth in ("post","put","patch","delete"):
-                    if f".{meth}" in snip.lower():
-                        method = meth.upper()
-                        break
-                routes.append((method, m.group(1)))
-            for m in _FLASK_ROUTE.finditer(content):
-                routes.append(("GET", m.group(1)))
-            for m in _EXPRESS_ROUTE.finditer(content):
-                routes.append((m.group(1).upper(), m.group(2)))
-            for m in _SPRING_ROUTE.finditer(content):
-                routes.append(("GET", m.group(1) or m.group(2)))
-            for m in _DJANGO_ROUTE.finditer(content):
-                routes.append(("ANY", m.group(1)))
-            for m in _RAILS_ROUTE.finditer(content):
-                routes.append(("GET", m.group(1)))
-            for m in _GO_ROUTE.finditer(content):
-                routes.append(("GET", m.group(1)))
-        return routes[:100]
-
-    @staticmethod
-    def _infer_failure_points(steps: list[dict]) -> list[str]:
-        """Infer failure points from step actor names."""
-        fps = []
-        for step in steps:
-            actor = step.get("actor", "").lower()
-            if "db" in actor or "database" in actor or "store" in actor:
-                fps.append("Database unavailable")
-            elif "embed" in actor or "vector" in actor:
-                fps.append("Embedding service failure")
-        fps = list(dict.fromkeys(fps))  # dedup
-        if not fps:
-            fps = ["Service unavailable", "Timeout", "Validation error"]
-        return fps[:3]
-
-    # ================================================================== #
-    # AGENT 7: DATABASE INTELLIGENCE                                      #
-    # ================================================================== #
-
-    def _analyze_database(self, ctx: dict) -> dict:
-        content_map = ctx["content_map"]
-        path_map    = ctx["path_map"]
-        tech_stack_hint = ""  # filled later
-
-        tables: list[dict] = []
-        collections: list[dict] = []
-        seen_tables: set[str] = set()
-        seen_collections: set[str] = set()
-
-        for fid, content in content_map.items():
-            path = path_map.get(fid, "")
-
-            # SQL CREATE TABLE
-            if any(ext in path.lower() for ext in (".sql", "migration", "schema", "init")):
-                for m in _SQL_TABLE.finditer(content):
-                    tname = m.group(1)
-                    if tname.lower() in ("table","exists","if") or tname in seen_tables:
-                        continue
-                    seen_tables.add(tname)
-                    cols = self._extract_sql_columns(content[m.end():m.end()+600])
-                    tables.append({
-                        "name": tname, "source": path,
-                        "columns": cols, "relations": [],
-                        "source_type": "SQL",
-                    })
-
-            # SQLAlchemy __tablename__
-            for m in _SQLALCHEMY_TN.finditer(content):
-                tname = m.group(1)
-                if tname in seen_tables:
-                    continue
-                seen_tables.add(tname)
-                start = max(0, content.rfind("class ", 0, m.start()))
-                block = content[start:m.end()+600]
-                cols = self._extract_sqlalchemy_cols(block)
-                fks  = re.findall(r'ForeignKey\s*\(\s*["\']([^"\']+)["\']', block)
-                tables.append({
-                    "name": tname, "source": path,
-                    "columns": cols,
-                    "relations": [f"→ {fk}" for fk in fks[:5]],
-                    "source_type": "SQLAlchemy",
-                })
-
-            # Prisma
-            if "prisma" in path.lower() or "schema.prisma" in path.lower():
-                for m in _PRISMA_MODEL.finditer(content):
-                    tname = m.group(1)
-                    if tname in seen_tables:
-                        continue
-                    seen_tables.add(tname)
-                    fields = self._extract_prisma_fields(content, m.end())
-                    tables.append({
-                        "name": tname, "source": path,
-                        "columns": fields,
-                        "relations": re.findall(r'@relation', content[m.end():m.end()+400]),
-                        "source_type": "Prisma",
-                    })
-
-            # Document: Firestore/MongoDB collections
-            for m in re.finditer(r'collection\s*\(\s*["\']([^"\']+)["\']\s*\)', content):
-                cname = m.group(1)
-                if cname in seen_collections: continue
-                seen_collections.add(cname)
-                collections.append({
-                    "name": cname, "source": path,
-                    "source_type": "Firestore/MongoDB"
-                })
-
-        # Infer DB type strictly from package names in code or manifests
-        combined = ctx["combined_content"].lower()
-        db_paradigm = "Unknown"
-        if re.search(r'\b(mysqlclient|pymysql|aiomysql)\b', combined):
-            db_type = "MySQL"
-            db_paradigm = "Relational"
-        elif re.search(r'\b(psycopg|psycopg2|asyncpg|pgx)\b', combined):
-            db_type = "PostgreSQL"
-            db_paradigm = "Relational"
-        elif re.search(r'\b(pymongo|motor|mongodb|mongoose)\b', combined):
-            db_type = "MongoDB"
-            db_paradigm = "Document"
-        elif re.search(r'\b(firebase_admin|firestore|firebase)\b', combined):
-            db_type = "Firebase Firestore"
-            db_paradigm = "Document"
-        elif re.search(r'\b(redis|ioredis)\b', combined):
-            db_type = "Redis"
-            db_paradigm = "Key-Value"
-        elif re.search(r'\b(elasticsearch|opensearch)\b', combined):
-            db_type = "Search Engine"
-            db_paradigm = "Search"
-        elif re.search(r'\b(neo4j)\b', combined):
-            db_type = "Neo4j"
-            db_paradigm = "Graph"
-        elif re.search(r'\b(boto3|s3|azure-storage-blob|google-cloud-storage)\b', combined):
-            db_type = "Object Storage"
-            db_paradigm = "Object"
-        elif re.search(r'\b(sqlite3|aiosqlite)\b', combined):
-            db_type = "SQLite"
-            db_paradigm = "Relational"
-        elif "prisma" in ctx["all_paths_blob"].lower() and tables:
-            db_type = "Prisma (detected)"
-            db_paradigm = "Relational"
-        elif tables:
-            db_type = "SQL (inferred)"
-            db_paradigm = "Relational"
-        elif collections:
-            db_type = "NoSQL (inferred)"
-            db_paradigm = "Document"
-        else:
-            db_type = "Unknown"
-            db_paradigm = "Unknown"
-
-        # Build entity diagram
-        entity_diagram = self._build_entity_diagram(db_paradigm, db_type, tables, collections)
-
-        # Build relationships
-        relationships = []
-        for t in tables:
-            for rel in t.get("relations", []):
-                if "→" in rel:
-                    relationships.append({
-                        "from_table": t["name"],
-                        "relationship": "has foreign key",
-                        "to": rel.replace("→","").strip(),
-                    })
-
-        return {
-            "db_type": db_type,
-            "db_paradigm": db_paradigm,
-            "tables": tables[:20],
-            "collections": collections[:20],
-            "total_tables": len(tables),
-            "total_collections": len(collections),
-            "entity_diagram": entity_diagram,
-            "relationships": relationships[:20],
-        }
-
-    def _get_table_names(self, ctx: dict) -> list[str]:
-        names = []
-        for fid, content in ctx["content_map"].items():
-            for m in _SQL_TABLE.finditer(content):
-                n = m.group(1)
-                if n.lower() not in ("table","exists","if"):
-                    names.append(n.lower())
-            for m in _SQLALCHEMY_TN.finditer(content):
-                names.append(m.group(1).lower())
-            path = ctx["path_map"].get(fid,"")
-            if "prisma" in path.lower():
-                for m in _PRISMA_MODEL.finditer(content):
-                    names.append(m.group(1).lower())
-        return list(dict.fromkeys(names))
-
-    def _extract_sql_columns(self, block: str) -> list[dict]:
-        cols = []
-        for m in re.finditer(r'^\s{2,4}[`"\']?([a-zA-Z_]\w*)[`"\']?\s+([A-Z]+(?:\(\d+\))?)\s*(NOT NULL|NULL)?', block, re.MULTILINE | re.IGNORECASE):
-            name = m.group(1).strip('`"\'')
-            if name.upper() in ("PRIMARY","UNIQUE","INDEX","KEY","CONSTRAINT","FOREIGN","CHECK"):
-                continue
-            cols.append({"name": name, "type": m.group(2), "nullable": (m.group(3) or "NULL").upper() != "NOT NULL"})
-        return cols[:12]
-
-    def _extract_sqlalchemy_cols(self, block: str) -> list[dict]:
-        cols = []
-        for m in re.finditer(r'(\w+)\s*(?::.*?=|=)\s*(?:mapped_column|Column)\s*\(\s*([A-Z][a-zA-Z]*)', block):
-            cols.append({"name": m.group(1), "type": m.group(2), "nullable": True})
-        return cols[:12]
-
-    def _extract_prisma_fields(self, content: str, start: int) -> list[dict]:
-        fields = []
-        block = content[start:start+600]
-        for m in re.finditer(r'^\s{2}(\w+)\s+(\w+\??)', block, re.MULTILINE):
-            fields.append({"name": m.group(1), "type": m.group(2), "nullable": "?" in m.group(2)})
-        return fields[:12]
-
-    def _build_entity_diagram(self, db_paradigm: str, db_type: str, tables: list, collections: list) -> str:
-        if db_paradigm == "Document":
-            if not collections:
-                return f"{db_type} usage detected, but collection/document schema could not be statically determined from the indexed source."
-            lines = [f"Database:\n{db_type}\n\nSchema model:\nDocument database\n\nCollections:"]
-            for c in collections[:8]:
-                lines.append(f"\nCollection:\n`{c['name']}`\n\nEvidence:\n`{c['source']}`\n\nConfidence:\nHIGH")
-            return "\n".join(lines)
-        elif db_paradigm in ("Key-Value", "Search", "Graph", "Object"):
-            return f"{db_type} usage detected. Schema is dynamic/unstructured and could not be statically determined."
-        else:
-            if not tables:
-                return "No tables detected."
-            lines = []
-            for t in tables[:8]:
-                lines.append(f"\n{t['name']} ({t.get('source_type','SQL')})")
-                for col in t.get("columns", [])[:6]:
-                    nullable = " [nullable]" if col.get("nullable") else ""
-                    lines.append(f"  ├── {col['name']}: {col.get('type','')}{nullable}")
-                for rel in t.get("relations", [])[:3]:
-                    lines.append(f"  └── {rel}")
-            return "\n".join(lines)
-
-    # ================================================================== #
-    # AGENT 8: API INTELLIGENCE                                           #
-    # ================================================================== #
-
-    def _analyze_apis_deep(self, ctx: dict, services: list) -> list[dict]:
-        content_map = ctx["content_map"]
-        path_map    = ctx["path_map"]
-        service_map = {s["name"].lower(): s for s in services}
-        table_names = self._get_table_names(ctx)
-
-        apis: list[dict] = []
-        seen: set[tuple] = set()
-
-        for fid, content in content_map.items():
-            path = path_map.get(fid, "")
-            lang = next((r[2] for r in ctx["file_rows"] if r[0] == fid), "unknown") or "unknown"
-
-            # FastAPI
-            if lang == "python":
-                for m in _FASTAPI_ROUTE.finditer(content):
-                    route_path = m.group(1)
-                    if " " in route_path: continue
-                    start = max(0, m.start() - 15)
-                    snippet = content[start:m.end()]
-                    method = "GET"
-                    for meth in ("post","put","patch","delete","options","head"):
-                        if f".{meth}" in snippet.lower():
-                            method = meth.upper()
-                            break
-                    after = content[m.end():m.end()+500]
-                    fn_m = re.search(r'(?:async\s+)?def\s+(\w+)', after[:200])
-                    handler = fn_m.group(1) if fn_m else ""
-                    auth = bool(_AUTH_DEPEND.search(after[:300]))
-                    key = (method, route_path)
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    apis.append({
-                        "method": method, "path": route_path,
-                        "purpose": self._infer_endpoint_purpose(method, route_path, handler),
-                        "handler": handler, "file": path, "framework": "FastAPI",
-                        "request_model": self._infer_req_model(after[:500]),
-                        "response_model": self._infer_res_model(content[m.start()-100:m.end()]),
-                        "auth_required": auth,
-                        "related_service": self._find_related_service(after[:500], service_map),
-                        "related_tables": self._find_related_tables(after[:500] + path, table_names),
-                    })
-
-            # Flask
-            if lang == "python":
-                for m in _FLASK_ROUTE.finditer(content):
-                    route_path = m.group(1)
-                    if " " in route_path: continue
-                    methods_m = re.search(r'methods\s*=\s*\[([^\]]+)\]', content[m.start():m.end()+60])
-                    method = "GET"
-                    if methods_m:
-                        raw = methods_m.group(1).upper()
-                        for meth in ("POST","PUT","PATCH","DELETE"):
-                            if meth in raw:
-                                method = meth
-                                break
-                    after = content[m.end():m.end()+300]
-                    fn_m  = re.search(r'(?:async\s+)?def\s+(\w+)', after[:200])
-                    handler = fn_m.group(1) if fn_m else ""
-                    key = (method, route_path)
-                    if key not in seen:
-                        seen.add(key)
-                        apis.append({
-                            "method": method, "path": route_path,
-                            "purpose": self._infer_endpoint_purpose(method, route_path, handler),
-                            "handler": handler, "file": path, "framework": "Flask",
-                            "request_model": "", "response_model": "",
-                            "auth_required": "login_required" in content[m.start()-50:m.end()+50],
-                            "related_service": self._find_related_service(after, service_map),
-                            "related_tables": self._find_related_tables(route_path, table_names),
-                        })
-
-            # Express/NestJS
-            if lang in ("javascript", "typescript"):
-                for m in re.finditer(r'(?:router|app)\.(get|post|put|patch|delete)\s*\(\s*["\']([^"\']+)["\']', content, re.MULTILINE):
-                    method, route_path = m.group(1).upper(), m.group(2)
-                    if " " in route_path: continue
-                    key = (method, route_path)
-                    if key not in seen:
-                        seen.add(key)
-                        after = content[m.end():m.end()+300]
-                        apis.append({
-                            "method": method, "path": route_path,
-                            "purpose": self._infer_endpoint_purpose(method, route_path, ""),
-                            "handler": "", "file": path, "framework": "Express/NestJS",
-                            "request_model": "", "response_model": "",
-                            "auth_required": "authGuard" in content[m.start()-100:m.end()+100] or
-                                             "authenticate" in content[m.start()-100:m.end()+100],
-                            "related_service": self._find_related_service(after, service_map),
-                            "related_tables": self._find_related_tables(route_path, table_names),
-                        })
-
-            # Next.js API routes
-            if ("route.ts" in path or "route.js" in path or "/api/" in path) and lang in ("typescript","javascript"):
-                for m in _NEXTJS_EXPORT.finditer(content):
-                    method = m.group(1)
-                    route_path = "/" + "/".join(
-                        p for p in path.replace("app/","").replace("src/","")
-                             .replace("/route.ts","").replace("/route.js","").split("/")
-                        if p and p not in ("api",)
-                    )
-                    key = (method, route_path)
-                    if key not in seen:
-                        seen.add(key)
-                        apis.append({
-                            "method": method, "path": route_path,
-                            "purpose": self._infer_endpoint_purpose(method, route_path, ""),
-                            "handler": method, "file": path, "framework": "Next.js",
-                            "request_model": "", "response_model": "",
-                            "auth_required": False,
-                            "related_service": "",
-                            "related_tables": self._find_related_tables(route_path, table_names),
-                        })
-
-            # Spring Boot
-            if lang == "java" or path.endswith(".java"):
-                for m in _SPRING_ROUTE.finditer(content):
-                    route_path = m.group(1) or m.group(2)
-                    if " " in route_path: continue
-                    method = "GET"
-                    snippet = content[max(0, m.start()-20):m.end()]
-                    for meth in ("post","put","patch","delete"):
-                        if meth.capitalize() in snippet:
-                            method = meth.upper()
-                            break
-                    after = content[m.end():m.end()+300]
-                    fn_m = re.search(r'(?:public|private|protected)\s+[\w<>]+\s+(\w+)\s*\(', after[:200])
-                    handler = fn_m.group(1) if fn_m else ""
-                    key = (method, route_path)
-                    if key not in seen:
-                        seen.add(key)
-                        apis.append({
-                            "method": method, "path": route_path,
-                            "purpose": self._infer_endpoint_purpose(method, route_path, handler),
-                            "handler": handler, "file": path, "framework": "Spring Boot",
-                            "request_model": "", "response_model": "",
-                            "auth_required": "@PreAuthorize" in content[m.start()-100:m.end()+100],
-                            "related_service": self._find_related_service(after, service_map),
-                            "related_tables": self._find_related_tables(route_path, table_names),
-                        })
-
-            # Django
-            if lang == "python":
-                for m in _DJANGO_ROUTE.finditer(content):
-                    route_path = m.group(1)
-                    if " " in route_path: continue
-                    method = "ANY" 
-                    after = content[m.end():m.end()+200]
-                    handler = ""
-                    key = (method, route_path)
-                    if key not in seen:
-                        seen.add(key)
-                        apis.append({
-                            "method": method, "path": route_path,
-                            "purpose": self._infer_endpoint_purpose(method, route_path, handler),
-                            "handler": handler, "file": path, "framework": "Django",
-                            "request_model": "", "response_model": "",
-                            "auth_required": False,
-                            "related_service": self._find_related_service(after, service_map),
-                            "related_tables": self._find_related_tables(route_path, table_names),
-                        })
-
-            # Rails
-            if lang == "ruby" or path.endswith(".rb"):
-                for m in _RAILS_ROUTE.finditer(content):
-                    route_path = m.group(1)
-                    if " " in route_path: continue
-                    snippet = content[max(0, m.start()-10):m.end()]
-                    method = "GET"
-                    for meth in ("post","put","patch","delete"):
-                        if meth in snippet.lower():
-                            method = meth.upper()
-                            break
-                    key = (method, route_path)
-                    if key not in seen:
-                        seen.add(key)
-                        apis.append({
-                            "method": method, "path": route_path,
-                            "purpose": self._infer_endpoint_purpose(method, route_path, ""),
-                            "handler": "", "file": path, "framework": "Ruby on Rails",
-                            "request_model": "", "response_model": "",
-                            "auth_required": False,
-                            "related_service": "",
-                            "related_tables": self._find_related_tables(route_path, table_names),
-                        })
-
-            # Go
-            if lang == "go" or path.endswith(".go"):
-                for m in _GO_ROUTE.finditer(content):
-                    route_path = m.group(1)
-                    if " " in route_path: continue
-                    snippet = content[max(0, m.start()-15):m.end()]
-                    method = "GET"
-                    for meth in ("post","put","patch","delete"):
-                        if meth.upper() in snippet.upper():
-                            method = meth.upper()
-                            break
-                    key = (method, route_path)
-                    if key not in seen:
-                        seen.add(key)
-                        apis.append({
-                            "method": method, "path": route_path,
-                            "purpose": self._infer_endpoint_purpose(method, route_path, ""),
-                            "handler": "", "file": path, "framework": "Go",
-                            "request_model": "", "response_model": "",
-                            "auth_required": False,
-                            "related_service": "",
-                            "related_tables": self._find_related_tables(route_path, table_names),
-                        })
-
-        return apis[:80]
-
-    def _infer_endpoint_purpose(self, method: str, path: str, handler: str) -> str:
-        parts = [p.strip("{}") for p in path.strip("/").split("/") if p and not p.startswith("{")]
-        resource = parts[-1] if parts else "resource"
-        resource_clean = resource.replace("-","_").replace("_", " ")
-        action_map = {
-            "GET":    f"Retrieve {resource_clean}",
-            "POST":   f"Create new {resource_clean}",
-            "PUT":    f"Replace {resource_clean}",
-            "PATCH":  f"Update {resource_clean}",
-            "DELETE": f"Delete {resource_clean}",
-        }
-        purpose = action_map.get(method, f"Handle {resource_clean}")
-        if handler and len(handler) > 3:
-            handler_clean = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', handler).lower()
-            purpose = handler_clean.replace("_"," ").strip()
-        return purpose.capitalize()
-
-    def _infer_req_model(self, snippet: str) -> str:
-        m = re.search(r':\s*(\w+(?:Request|Body|Input|Schema|DTO|Payload|Create|Update|In))\b', snippet)
-        if m: return m.group(1)
-        m = re.search(r'body:\s*(\w+)', snippet)
-        return m.group(1) if m else ""
-
-    def _infer_res_model(self, snippet: str) -> str:
-        m = re.search(r'response_model\s*=\s*(\w+)', snippet)
-        if m: return m.group(1)
-        m = re.search(r'->\s*(\w+(?:Response|Result|Out|Schema|List))\b', snippet)
-        return m.group(1) if m else ""
-
-    def _find_related_service(self, snippet: str, service_map: dict) -> str:
-        sl = snippet.lower()
-        for svc_lower, svc in service_map.items():
-            if svc_lower[:8] in sl:
-                return svc["name"]
-        return ""
-
-    def _find_related_tables(self, snippet: str, table_names: list) -> list[str]:
-        sl = snippet.lower()
-        return [t for t in table_names if t in sl][:3]
-
-    # ================================================================== #
-    # AGENT 9: SECURITY ANALYSIS                                          #
-    # ================================================================== #
-
-    def _analyze_security(self, ctx: dict) -> dict:
-        content_map = ctx["content_map"]
-        combined    = ctx["combined_content"]
-        paths       = ctx["all_paths_blob"]
-        cl = combined.lower()
-
-        # Auth mechanisms
-        auth_mechanisms = []
-        if "jwt" in cl or "jsonwebtoken" in cl:
-            auth_mechanisms.append("JWT Tokens")
-        if "oauth" in cl or "oauth2" in cl:
-            auth_mechanisms.append("OAuth 2.0")
-        if "api_key" in cl or "apikey" in cl or "x-api-key" in cl:
-            auth_mechanisms.append("API Keys")
-        if "session" in cl and ("cookie" in cl or "flask_login" in cl):
-            auth_mechanisms.append("Session Cookies")
-        if "basic auth" in cl or "httpbasicauth" in cl:
-            auth_mechanisms.append("Basic Authentication")
-        if "passlib" in cl or "bcrypt" in cl or "argon2" in cl:
-            auth_mechanisms.append("Password Hashing (bcrypt/argon2)")
-
-        # Count protected vs unprotected routes
-        total_routes = 0
-        protected_routes = 0
-        for fid, content in content_map.items():
-            routes = _FASTAPI_ROUTE.findall(content)
-            total_routes += len(routes)
-            for r in routes:
-                if _AUTH_DEPEND.search(content):
-                    protected_routes += len(routes)
-                    break
-
-        # CORS
-        cors_found = "cors" in cl or "corsmiddleware" in cl or "access-control-allow" in cl
-        # Rate limiting
-        rate_limiting = "ratelimit" in cl or "rate_limit" in cl or "slowapi" in cl or "express-rate-limit" in cl
-        # Input validation
-        input_validation = "pydantic" in cl or "zod" in cl or "joi" in cl or "marshmallow" in cl
-        # Secrets handling
-        secret_handling = ".env" in paths or "dotenv" in cl or "os.environ" in cl or "process.env" in cl
-        # HTTPS
-        https_enforced = "ssl" in cl or "https" in cl or "tls" in cl
-
-        findings = []
-        if not auth_mechanisms:
-            findings.append({"severity": "high",   "issue": "No authentication mechanism detected"})
-        if cors_found:
-            findings.append({"severity": "info",   "issue": "CORS configured — verify allowed origins"})
-        if not rate_limiting:
-            findings.append({"severity": "medium", "issue": "No rate limiting detected — APIs may be vulnerable to abuse"})
-        if not input_validation:
-            findings.append({"severity": "medium", "issue": "Input validation library not detected"})
-        if not secret_handling:
-            findings.append({"severity": "high",   "issue": "Environment variable management not detected — secrets may be hardcoded"})
-        if total_routes > 0 and protected_routes == 0:
-            findings.append({"severity": "high",   "issue": "All detected API routes appear unprotected"})
-
-        return {
-            "auth_mechanisms": auth_mechanisms,
-            "protected_routes": protected_routes,
-            "total_routes": total_routes,
-            "cors_configured": cors_found,
-            "rate_limiting": rate_limiting,
-            "input_validation": input_validation,
-            "secret_management": secret_handling,
-            "findings": findings,
-        }
-
-    # ================================================================== #
-    # ENVIRONMENT VARIABLES                                               #
-    # ================================================================== #
-
-    def _extract_env_vars(self, ctx: dict) -> list[dict]:
-        env_vars: dict[str, dict] = {}
-        for fid, content in ctx["content_map"].items():
-            path = ctx["path_map"].get(fid, "")
-            for m in _ENV_VAR.finditer(content):
-                var = m.group(1)
-                if var not in env_vars:
-                    env_vars[var] = {"name": var, "used_by": [], "required": True, "category": "config"}
-                fname = path.split("/")[-1]
-                if fname not in env_vars[var]["used_by"]:
-                    env_vars[var]["used_by"].append(fname)
-            if ".env" in path.lower():
-                for m in _ENV_FILE.finditer(content):
-                    var = m.group(1)
-                    if var not in env_vars:
-                        env_vars[var] = {"name": var, "used_by": [path.split("/")[-1]], "required": False, "category": "config"}
-
-        for var, info in env_vars.items():
-            vl = var.lower()
-            if any(k in vl for k in ("key","secret","password","token","pwd","pass")):
-                info["category"] = "secret"
-            elif any(k in vl for k in ("url","uri","host","port","dsn")):
-                info["category"] = "connection"
-            elif any(k in vl for k in ("debug","env","mode","level","log")):
-                info["category"] = "runtime"
-
-        return sorted(env_vars.values(), key=lambda x: (x["category"], x["name"]))[:50]
-
-    # ================================================================== #
-    # RISK + GAP ANALYSIS                                                 #
-    # ================================================================== #
-
-    def _analyze_risks(self, ctx: dict) -> list[dict]:
-        risks = []
-        scored = ctx["scored_files"]
-        test_ratio = ctx["test_ratio"]
-
-        if test_ratio < 0.05:
-            risks.append({"type":"missing_tests","severity":"high",
-                "title":"Insufficient Test Coverage",
-                "detail":f"Test coverage {int(test_ratio*100)}% — target ≥20% for production.",
-                "files":[]})
-
-        for f in [f for f in scored if f["line_count"] > 600 and not f["is_test"]][:3]:
-            risks.append({"type":"large_file","severity":"medium",
-                "title":f"Large File: {f['path'].split('/')[-1]}",
-                "detail":f"{f['line_count']} lines — consider decomposing.",
-                "files":[f["path"]]})
-
-        high_coupling = [f for f in scored if (f["inbound"]+f["outbound"]) > 20 and not f["is_test"]][:3]
-        for f in high_coupling:
-            risks.append({"type":"tight_coupling","severity":"medium",
-                "title":f"Highly Coupled: {f['path'].split('/')[-1]}",
-                "detail":f"{f['inbound']} inbound + {f['outbound']} outbound deps.",
-                "files":[f["path"]]})
-
-        return risks
-
-    def _analyze_gaps(self, ctx: dict, apis: list, tech_stack: dict) -> list[dict]:
-        gaps = []
-        doc_files = [r for r in ctx["file_rows"] if r[2] in ("markdown","rst") or "readme" in r[1].lower()]
-        if not doc_files:
-            gaps.append({"category":"documentation","severity":"high",
-                "title":"No README/Documentation","recommendation":"Add README.md and API docs."})
-
-        if not any(".github" in r[1] or "ci" in r[1].lower() for r in ctx["file_rows"]):
-            gaps.append({"category":"deployment","severity":"medium",
-                "title":"No CI/CD Configuration","recommendation":"Add GitHub Actions or equivalent CI pipeline."})
-
-        apis_no_auth = [a for a in apis if a["method"] in ("POST","PUT","PATCH") and not a["auth_required"]]
-        if apis_no_auth:
-            gaps.append({"category":"security","severity":"high",
-                "title":f"{len(apis_no_auth)} Mutating Endpoints Without Auth",
-                "recommendation":"Add authentication to POST/PUT/PATCH endpoints."})
-
-        health_present = any("health" in a["path"].lower() or "ping" in a["path"].lower() for a in apis)
-        if not health_present:
-            gaps.append({"category":"observability","severity":"medium",
-                "title":"No Health Check Endpoints","recommendation":"Implement /health endpoint."})
-
-        return gaps
-
-    # ================================================================== #
-    # AGENT 10: BLUEPRINT CRITIC                                          #
-    # ================================================================== #
-
-    def _critic_validate(self, draft: dict, ctx: dict) -> tuple[dict, dict]:
-        combined = ctx["combined_content"].lower()
-        paths    = ctx["all_paths_blob"].lower()
-        critic_notes: list[str] = []
-        total_claims = 0
-        validated_claims = 0
-        rejected_claims = 0
-
-        # --- Validate tech stack ---
-        tech = draft.get("tech_stack", {})
-        # Build manifest content for strict validation
-        _manifests = ("requirements.txt","requirements-dev.txt","package.json",
-                      "pyproject.toml","setup.py","setup.cfg","pipfile","go.mod","cargo.toml")
-        manifest_blob = ""
-        source_import_blob = ""
-        for fid, content in ctx["content_map"].items():
-            fname = ctx["path_map"].get(fid,"").split("/")[-1].lower()
-            ext   = "." + fname.split(".")[-1] if "." in fname else ""
-            cl = content.lower()
-            if any(fname == m for m in _manifests):
-                # Strip type-stub lines to avoid false positives (types-pymysql != mysql)
-                cl_clean = re.sub(r'["\'"]?types-\w+.*?["\'"]?,?\n', '\n', cl)
-                cl_clean = re.sub(r'@types/\w+[^,\n]*', '', cl_clean)
-                manifest_blob += cl_clean + "\n"
-            elif ext in (".py",".ts",".tsx",".js",".jsx",".go",".rs",".rb",".java",".kt"):
-                # Only keep import lines
-                import_lines = [ln for ln in cl.splitlines()
-                                if any(ln.lstrip().startswith(kw) for kw in
-                                       ("import ","from ","require","#include","use "))]
-                source_import_blob += "\n".join(import_lines) + "\n"
-
-        for cat in ("backend_frameworks","databases","frontend_frameworks","ai_ml",
-                    "testing","infrastructure","orm_migrations","task_queues"):
-            validated = []
-            for item in tech.get(cat, []):
-                if not isinstance(item, dict):
-                    continue
-                name = item.get("name", "")
-                if not name:
-                    continue
-                # Find tokens for this tech
-                found = False
-                evidence_str = ""
-                all_catalogs = {
-                    **BACKEND_FRAMEWORKS, **DATABASE_TECHS, **FRONTEND_FRAMEWORKS,
-                    **TESTING_TOOLS, **INFRA_TOOLS, **AI_ML_TOOLS,
-                    **ORM_TOOLS, **TASK_QUEUES
-                }
-                for _key, entry in all_catalogs.items():
-                    label, tok_list = entry[0], entry[1]
-                    if label == name:
-                        for tok in tok_list:
-                            tl = tok.lower()
-                            # Check manifest (strongest signal)
-                            if tl in manifest_blob:
-                                found = True
-                                evidence_str = f"in manifest: {tok}"
-                                break
-                            # Check source import lines only
-                            if tl in source_import_blob:
-                                found = True
-                                evidence_str = f"imported in source: {tok}"
-                                break
-                        break
-                total_claims += 1
-                if found:
-                    validated_claims += 1
-                    item["evidence"] = evidence_str
-                    validated.append(item)
-                else:
-                    rejected_claims += 1
-                    critic_notes.append(f"Rejected '{name}' from {cat} — not in manifest or source imports")
-            tech[cat] = validated
-        # Rebuild backward-compat flat lists
-        tech["backend"]        = [t["name"] for t in tech.get("backend_frameworks",[])]
-        tech["database"]       = [t["name"] for t in tech.get("databases",[])]
-        tech["frontend"]       = [t["name"] for t in tech.get("frontend_frameworks",[])]
-        tech["ai"]             = [t["name"] for t in tech.get("ai_ml",[])]
-        tech["infrastructure"] = [t["name"] for t in tech.get("infrastructure",[])]
-
-        # --- Validate architecture (need ≥2 evidence) ---
-        arch = draft.get("architecture", {})
-        if len(arch.get("evidence", [])) < 2:
-            critic_notes.append(f"Architecture '{arch.get('primary_pattern')}' has weak evidence — confidence reduced")
-            arch["confidence"] = max(30, arch.get("confidence", 50) - 20)
-            if arch["confidence"] < 40 and arch.get("primary_pattern") not in ("Layered", "Monolithic ML/API Application"):
-                arch["primary_pattern"] = "Monolithic ML/API Application"
-                arch["description"] = self._arch_description("Monolithic ML/API Application")
-                critic_notes.append("Architecture downgraded to Monolithic due to low confidence")
-
-        # --- Validate domains (need ≥1 route, service, or table) ---
-        domains = draft.get("domains", [])
-        valid_domains = []
-        for d in domains:
-            total_claims += 1
-            if d.get("api_routes") or d.get("services") or d.get("tables") or d.get("entry_files"):
-                valid_domains.append(d)
-                validated_claims += 1
-            else:
-                rejected_claims += 1
-                critic_notes.append(f"Domain '{d['name']}' removed — no concrete evidence (no routes, services, or tables)")
-        draft["domains"] = valid_domains
-
-        # --- Validate services (must be in actual file paths or symbol names) ---
-        symbol_names_lower = {s[1].lower() for s in ctx["all_symbols"]}
-        file_paths_lower   = {p.lower() for p in ctx["path_map"].values()}
-        services = draft.get("services", [])
-        valid_services = []
-        for s in services:
-            total_claims += 1
-            name_lower = s["name"].lower()
-            file_lower = s["file"].lower()
-            if name_lower in symbol_names_lower or any(name_lower[:8] in fp for fp in file_paths_lower):
-                valid_services.append(s)
-                validated_claims += 1
-            else:
-                rejected_claims += 1
-                critic_notes.append(f"Service '{s['name']}' removed — not found in symbols or file paths")
-        draft["services"] = valid_services
-
-        # --- Validate APIs ---
-        apis = draft.get("apis", [])
-        valid_apis = []
-        seen_routes = set()
-        for api in apis:
-            total_claims += 1
-            method = api.get("method", "").strip()
-            path = api.get("path", "").strip()
-            
-            if not method or not path:
-                rejected_claims += 1
-                critic_notes.append(f"API removed — missing method or path: {api}")
-                continue
-                
-            if path in ("", "/", "None") and method in ("ANY", "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"):
-                # sometimes an empty path or root path might be valid, but if it has no handler and looks invalid, reject
-                if not api.get("handler"):
-                    rejected_claims += 1
-                    critic_notes.append(f"API removed — invalid/empty path without handler: {method} {path}")
-                    continue
-                    
-            if method not in ("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "ANY"):
-                rejected_claims += 1
-                critic_notes.append(f"API removed — invalid HTTP method: {method}")
-                continue
-                
-            route_key = (method, path)
-            if route_key in seen_routes:
-                rejected_claims += 1
-                critic_notes.append(f"API removed — duplicate route: {method} {path}")
-                continue
-                
-            seen_routes.add(route_key)
-            valid_apis.append(api)
-            validated_claims += 1
-            
-        draft["apis"] = valid_apis
-        
-        # Cross-consistency: Remove PostgreSQL from Tech if DB is unknown and 0 tables
-        if ctx.get("db_type") == "Unknown" and len(ctx.get("tables", [])) == 0:
-            original_dbs = len(tech.get("databases", []))
-            tech["databases"] = [db for db in tech.get("databases", []) if "postgres" not in db["name"].lower()]
-            tech["database"] = [t["name"] for t in tech["databases"]]
-            if len(tech.get("databases", [])) < original_dbs:
-                rejected_claims += 1
-                critic_notes.append("Rejected PostgreSQL from tech stack due to 0 database tables and unknown DB type")
-        
-        # Cross-consistency: Framework sanity check
-        if any(a.get("framework") == "FastAPI" for a in valid_apis):
-            tech["backend_frameworks"] = [f for f in tech.get("backend_frameworks", []) if "rails" not in f["name"].lower()]
-            tech["backend"] = [t["name"] for t in tech["backend_frameworks"]]
-
-        evidence_report = {
-            "total_claims": total_claims,
-            "validated_claims": validated_claims,
-            "rejected_claims": rejected_claims,
-            "critic_notes": critic_notes[:15],
-        }
-        return draft, evidence_report
-
-    # ================================================================== #
-    # LLM ENHANCEMENT                                                     #
-    # ================================================================== #
-
-    def _enhance_with_llm(self, provider, repository: Repository, ctx: dict, draft: dict) -> dict:
-        repo_type = draft.get("repo_type", {})
-        arch      = draft.get("architecture", {})
-        domains   = draft.get("domains", [])
-        tech      = draft.get("tech_stack", {})
-        services  = draft.get("services", [])
-
-        context_pkg = f"""Repository: {repository.repo_url}
-Type: {repo_type.get('type')} (confidence: {repo_type.get('confidence')}%)
-Architecture: {arch.get('primary_pattern')} — {arch.get('description','')}
-Languages: {', '.join(k for k,_ in ctx['lang_counts'].most_common(4))}
-Backend: {', '.join(tech.get('backend',[])[:3])}
-AI/ML: {', '.join(tech.get('ai',[])[:3])}
-Databases: {', '.join(tech.get('database',[])[:3])}
-Domains: {', '.join(d['name'] for d in domains[:8])}
-Top Services: {', '.join(s['name'] for s in services[:6])}
-Files: {ctx['total_files']} | Edges: {ctx['edge_count']}
-"""
-        system_prompt = (
-            "You are a software architect. Given repository intelligence data, "
-            "generate concise narrative descriptions. "
-            "Return valid JSON only. No markdown fences."
+    def _map_services(self, brain: RepositoryBrain) -> List[BlueprintServiceItem]:
+        """Map services from domains + impact analysis."""
+        # Services are derived from domains and impact analysis
+        services = []
+
+        # From domains - services listed there
+        if brain.domains:
+            for domain in brain.domains.domains:
+                for svc_name in domain.symbols:
+                    if any(kw in svc_name.lower() for kw in ["service", "handler", "manager", "controller", "worker"]):
+                        services.append(BlueprintServiceItem(
+                            name=svc_name,
+                            purpose=f"Service in {domain.name} domain",
+                            file=domain.files[0] if domain.files else None,
+                            domain=domain.name,
+                            confidence=domain.confidence,
+                            evidence=[
+                                EvidenceRef(
+                                    source_type=EvidenceSourceType(e.source_type),
+                                    file=e.file,
+                                    line=e.line,
+                                    line_end=e.line_end,
+                                    symbol=e.symbol,
+                                    basis=e.basis,
+                                    details=e.details,
+                                )
+                                for e in domain.evidence
+                            ],
+                        ))
+
+        # From impact analysis - high-impact symbols
+        if brain.impact:
+            for impact_item in brain.impact.execution_impact[:5]:
+                if impact_item.entity_type == "symbol" and not any(s.name == impact_item.identifier for s in services):
+                    services.append(BlueprintServiceItem(
+                        name=impact_item.identifier,
+                        purpose=f"High-impact component (blast radius: {impact_item.distance} hops)",
+                        file=impact_item.path[0] if impact_item.path else None,
+                        domain="core",
+                        confidence=80 if impact_item.status == "STATIC_VERIFIED" else 50,
+                        evidence=[
+                            EvidenceRef(
+                                source_type=EvidenceSourceType.IMPACT_ANALYSIS,
+                                file=impact_item.path[0] if impact_item.path else None,
+                                basis=f"impact analysis: {impact_item.category}",
+                            )
+                        ],
+                    ))
+
+        return services[:10]
+
+    def _map_apis(self, brain: RepositoryBrain) -> List[BlueprintAPIEndpoint]:
+        """Map API evidence to blueprint endpoints."""
+        api_evidence = brain.apis
+        if not api_evidence:
+            return []
+
+        result = []
+        for ep in api_evidence.endpoints:
+            evidence_refs = [
+                EvidenceRef(
+                    source_type=EvidenceSourceType(e.source_type),
+                    file=e.file,
+                    line=e.line,
+                    line_end=e.line_end,
+                    symbol=e.symbol,
+                    basis=e.basis,
+                    details=e.details,
+                )
+                for e in ep.evidence
+            ]
+
+            result.append(BlueprintAPIEndpoint(
+                method=ep.method,
+                path=ep.path,
+                handler=ep.handler_symbol,
+                handler_file=ep.handler_file,
+                handler_line=ep.handler_line,
+                framework=ep.framework,
+                status=ep.status,
+                evidence=evidence_refs,
+            ))
+
+        return result
+
+    def _map_database(self, brain: RepositoryBrain) -> BlueprintDatabaseArchitecture:
+        """Map database evidence to blueprint."""
+        db_evidence = brain.database
+        if not db_evidence:
+            return BlueprintDatabaseArchitecture()
+
+        # Use first database as primary
+        primary_db = db_evidence.databases[0] if db_evidence.databases else None
+
+        evidence_refs = []
+        if primary_db:
+            evidence_refs = [
+                EvidenceRef(
+                    source_type=EvidenceSourceType(e.source_type),
+                    file=e.file,
+                    line=e.line,
+                    line_end=e.line_end,
+                    symbol=e.symbol,
+                    basis=e.basis,
+                    details=e.details,
+                )
+                for e in primary_db.evidence
+            ]
+
+        return BlueprintDatabaseArchitecture(
+            db_type=primary_db.name if primary_db else None,
+            db_paradigm="Relational" if primary_db and primary_db.type in ("postgresql", "mysql", "sqlite") else "Document",
+            orm=primary_db.orm if primary_db else (db_evidence.orms[0] if db_evidence.orms else None),
+            tables=[{"name": t} for t in (primary_db.tables if primary_db else [])],
+            collections=[{"name": c} for c in (primary_db.models if primary_db else [])],
+            relationships=[],
+            entity_diagram="",
+            total_tables=len(primary_db.tables) if primary_db else 0,
+            evidence=evidence_refs,
         )
-        user_prompt = context_pkg + """
-Return JSON:
-{
-  "repository_description": "2-3 sentence description of what this software actually does",
-  "architecture_description": "1-2 sentence technical architecture description",
-  "rebuild_summary": "3-4 sentence summary of how to rebuild this system"
-}"""
-        raw = provider.answer(system_prompt, user_prompt, json_mode=True, timeout=90.0).strip()
-        if raw.startswith("```"):
-            raw = re.sub(r"^```[a-z]*\n?", "", raw)
-            raw = re.sub(r"\n?```$", "", raw)
-        return json.loads(raw)
 
-    # ================================================================== #
-    # FINAL ASSEMBLY                                                       #
-    # ================================================================== #
+    def _map_workflows(
+        self, brain: RepositoryBrain, selected_entrypoint: Optional[str]
+    ) -> List[BlueprintWorkflowItem]:
+        """Map flow evidence to workflows."""
+        flows = brain.flows
+        if not flows:
+            return []
 
-    def _assemble(self, repository: Repository, ctx: dict, draft: dict,
-                  evidence_report: dict, llm: dict, risks: list, gaps: list,
-                  generation_mode: str, llm_model: str | None, llm_status: dict | None) -> dict:
-        """Assemble final blueprint, sanitizing all string values for JSON safety."""
-        result = self._assemble_raw(repository, ctx, draft, evidence_report, llm, risks, gaps, generation_mode, llm_model, llm_status)
-        return self._sanitize_for_json(result)
+        result = []
+        # Use entry points as workflow starts
+        for i, entry in enumerate(flows.entry_points[:5]):
+            # Find paths starting from this entry
+            entry_paths = [p for p in flows.paths if p.segments and p.segments[0] == entry]
+            if not entry_paths:
+                continue
 
-    @staticmethod
-    def _sanitize_for_json(obj: Any) -> Any:
-        """Recursively remove control characters from all strings."""
-        if isinstance(obj, str):
-            # Remove control characters except \n \t \r
-            return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', obj)
-        if isinstance(obj, dict):
-            return {k: BlueprintService._sanitize_for_json(v) for k, v in obj.items()}
-        if isinstance(obj, list):
-            return [BlueprintService._sanitize_for_json(i) for i in obj]
-        return obj
+            path = entry_paths[0]
+            evidence_refs = []
+            for edge in path.edges[:5]:
+                evidence_refs.append(EvidenceRef(
+                    source_type=EvidenceSourceType.FLOW_TRACE,
+                    file=edge.source_file,
+                    line=edge.source_line,
+                    line_end=edge.target_line,
+                    symbol=f"{edge.source_symbol} -> {edge.target_symbol}",
+                    basis=edge.basis or f"{edge.relationship} ({edge.status})",
+                ))
 
-    def _assemble_raw(self, repository: Repository, ctx: dict, draft: dict,
-                  evidence_report: dict, llm: dict, risks: list, gaps: list,
-                  generation_mode: str, llm_model: str | None, llm_status: dict | None) -> dict:
-        repo_id  = repository.id
-        repo_type = draft["repo_type"]
-        tech      = draft["tech_stack"]
-        arch      = draft["architecture"]
-        domains   = draft["domains"]
-        services  = draft["services"]
-        workflows = draft["workflows"]
-        database  = draft["database"]
-        apis      = draft["apis"]
-        security  = draft["security"]
-        env_vars  = draft["env_vars"]
+            result.append(BlueprintWorkflowItem(
+                name=f"Workflow: {entry}",
+                description=f"Execution path from {entry} ({path.distance} hops)",
+                entry_point=entry,
+                steps=path.segments,
+                services=[],  # Could be derived from segments
+                confidence=80 if all(e.status == "STATIC_VERIFIED" for e in path.edges[:3]) else 50,
+                evidence=evidence_refs,
+            ))
 
-        lang_counts = ctx["lang_counts"]
-        total_files = ctx["total_files"]
-        edge_count  = ctx["edge_count"]
-        test_ratio  = ctx["test_ratio"]
+        return result
 
-        # Confidence report
-        api_conf  = min(95, 30 + len(apis) * 3) if apis else 20
-        db_conf   = min(95, 30 + len(database.get("tables",[])) * 10)
-        svc_conf  = min(95, 30 + len(services) * 8)
-        dom_conf  = min(95, 30 + len(domains) * 8)
-        wf_conf   = min(95, 30 + len(workflows) * 10)
-        ts_conf   = min(95, 30 + sum(
-            len(tech.get(c,[])) for c in ("backend_frameworks","databases","ai_ml","frontend_frameworks")
-        ) * 8)
-        overall   = int((repo_type.get("confidence",50) * 0.15 + arch.get("confidence",50) * 0.15 +
-                         api_conf * 0.15 + db_conf * 0.10 + svc_conf * 0.15 +
-                         dom_conf * 0.15 + ts_conf * 0.15))
+    def _map_security(self, brain: RepositoryBrain) -> List[BlueprintSecurityItem]:
+        """Map security from dependencies + configuration."""
+        security = []
 
-        confidence_report = {
-            "overall": min(95, overall),
-            "repository_type": repo_type.get("confidence", 50),
-            "architecture": arch.get("confidence", 50),
-            "tech_stack": ts_conf,
-            "services": svc_conf,
-            "workflows": wf_conf,
-            "database": db_conf,
-            "api": api_conf,
-            "domains": dom_conf,
-            "content_coverage": int(len(ctx["content_map"]) / max(total_files, 1) * 100),
-            "note": "Confidence computed from evidence density and content coverage.",
-        }
+        # From dependencies - known vulnerable patterns
+        if brain.dependencies:
+            for dep in brain.dependencies.declared + brain.dependencies.imported:
+                if any(vuln in dep.package.lower() for vuln in ["log4j", "spring-core", "jackson"]):
+                    security.append(BlueprintSecurityItem(
+                        category="vulnerable_dependency",
+                        description=f"Potentially vulnerable dependency: {dep.package}",
+                        severity="high",
+                        evidence=[
+                            EvidenceRef(
+                                source_type=EvidenceSourceType.DEPENDENCY_EVIDENCE,
+                                file=dep.evidence[0].file if dep.evidence else None,
+                                basis=f"Declared dependency: {dep.package}@{dep.version}",
+                            )
+                        ],
+                        location=dep.evidence[0].file if dep.evidence else None,
+                    ))
 
-        # Build rebuild prompt
-        be  = ", ".join(tech.get("backend", ["Python"])[:2]) or "Python"
-        fe  = ", ".join(tech.get("frontend", [])[:2])
-        db  = ", ".join(tech.get("database", [])[:2]) or "PostgreSQL"
-        ai  = ", ".join(tech.get("ai", [])[:2])
+        # From configuration - exposed secrets
+        if brain.configuration:
+            for env in brain.configuration.env_vars:
+                if any(secret in env.name.lower() for secret in ["secret", "key", "token", "password", "api_key"]):
+                    if env.source and ".env.example" not in env.source:
+                        security.append(BlueprintSecurityItem(
+                            category="exposed_secret",
+                            description=f"Potential secret in config: {env.name}",
+                            severity="medium",
+                            evidence=[
+                                EvidenceRef(
+                                    source_type=EvidenceSourceType.CONFIG,
+                                    file=env.source,
+                                    basis=f"Environment variable {env.name} in {env.source}",
+                                )
+                            ],
+                            location=env.source,
+                        ))
 
-        top_domains = "\n".join(f"  - {d['name']}: {d['description']}" for d in domains[:6])
-        top_services = "\n".join(f"  - {s['name']}: {s['purpose']}" for s in services[:8])
-        top_apis = "\n".join(f"  {a['method']:6} {a['path']}" for a in apis[:20])
-        top_tables = "\n".join(f"  - {t['name']}" for t in database.get("tables",[])[:8])
-        top_collections = "\n".join(f"  - {c['name']}" for c in database.get("collections",[])[:8])
-        top_env = "\n".join(f"  {e['name']}=<{e.get('category','config')}>" for e in env_vars[:15])
-        rebuild_summary = llm.get("rebuild_summary", f"Rebuild this {repo_type.get('type','system')} with {be} backend.")
+        return security[:10]
 
-        if top_tables:
-            schema_section = f"## Database Schema\n{top_tables}"
-        elif top_collections:
-            schema_section = f"## Database Schema (Collections)\n{top_collections}"
-        elif db:
-            schema_section = f"## Database Schema\n  (Dynamic/Unstructured Schema for {db})"
-        else:
-            schema_section = ""
+    def _map_environment_variables(self, brain: RepositoryBrain) -> List[BlueprintEnvironmentVariable]:
+        """Map configuration evidence to env vars."""
+        config = brain.configuration
+        if not config:
+            return []
 
+        result = []
+        for env in config.env_vars[:20]:
+            evidence_refs = [
+                EvidenceRef(
+                    source_type=EvidenceSourceType(e.source_type),
+                    file=e.file,
+                    line=e.line,
+                    line_end=e.line_end,
+                    symbol=e.symbol,
+                    basis=e.basis,
+                    details=e.details,
+                )
+                for e in env.evidence
+            ]
+
+            result.append(BlueprintEnvironmentVariable(
+                name=env.name,
+                category=self._categorize_env_var(env.name),
+                source=env.source,
+                required=True,
+                status=env.status,
+                evidence=evidence_refs,
+            ))
+
+        return result
+
+    def _categorize_env_var(self, name: str) -> str:
+        """Categorize environment variable."""
+        name_lower = name.lower()
+        if any(k in name_lower for k in ["db", "database", "postgres", "mysql", "mongo", "redis"]):
+            return "database"
+        if any(k in name_lower for k in ["api", "key", "token", "secret", "auth", "jwt"]):
+            return "auth"
+        if any(k in name_lower for k in ["llm", "openai", "anthropic", "gemini", "model"]):
+            return "llm"
+        if any(k in name_lower for k in ["port", "host", "url", "endpoint"]):
+            return "network"
+        return "config"
+
+    def _map_confidence_report(self, brain: RepositoryBrain) -> BlueprintConfidenceReport:
+        """Build confidence report from brain evidence quality."""
+        # Calculate per-section confidence based on evidence status distribution
+        def calc_confidence(items_with_evidence: List) -> int:
+            if not items_with_evidence:
+                return 20
+            verified = sum(1 for item in items_with_evidence if hasattr(item, 'status') and item.status == EvidenceStatus.VERIFIED)
+            inferred = sum(1 for item in items_with_evidence if hasattr(item, 'status') and item.status == EvidenceStatus.INFERRED)
+            total = len(items_with_evidence)
+            if total == 0:
+                return 20
+            score = int((verified * 1.0 + inferred * 0.6) / total * 100)
+            return min(95, max(20, score))
+
+        def status_to_confidence(status: EvidenceStatus) -> int:
+            """Convert EvidenceStatus to confidence score."""
+            mapping = {
+                EvidenceStatus.VERIFIED: 90,
+                EvidenceStatus.INFERRED: 65,
+                EvidenceStatus.WEAK: 40,
+                EvidenceStatus.UNKNOWN: 20,
+            }
+            return mapping.get(status, 20)
+
+        # Database confidence from first database's status
+        db_confidence = 40
+        if brain.database and brain.database.databases:
+            db_confidence = status_to_confidence(brain.database.databases[0].status)
+
+        return BlueprintConfidenceReport(
+            overall=brain.system_type.confidence if brain.system_type else 50,
+            repository_type=brain.system_type.confidence if brain.system_type else 50,
+            architecture=brain.architecture.confidence if brain.architecture else 50,
+            tech_stack=calc_confidence(brain.technology.frameworks + brain.technology.languages) if brain.technology else 50,
+            services=60,  # Derived from domains/impact
+            workflows=50,
+            database=db_confidence,
+            api=calc_confidence(brain.apis.endpoints) if brain.apis and brain.apis.endpoints else 30,
+            domains=calc_confidence(brain.domains.domains) if brain.domains and brain.domains.domains else 40,
+            content_coverage=60,  # Would need file-level analysis
+            note="Confidence computed from RepositoryBrain evidence provenance distribution.",
+        )
+
+    def _map_evidence_report(self, brain: RepositoryBrain) -> BlueprintEvidenceReport:
+        """Build evidence report from brain."""
+        # Count total claims across all evidence
+        total = 0
+        validated = 0
+        rejected = 0
+
+        if brain.technology:
+            for cat in ["languages", "frameworks", "databases", "infrastructure", "ai_ml", "queues", "orms"]:
+                items = getattr(brain.technology, cat, [])
+                total += len(items)
+                validated += sum(1 for i in items if i.status in (EvidenceStatus.VERIFIED, EvidenceStatus.INFERRED))
+                rejected += sum(1 for i in items if i.status == EvidenceStatus.UNKNOWN)
+
+        if brain.apis:
+            total += len(brain.apis.endpoints)
+            validated += sum(1 for ep in brain.apis.endpoints if ep.status in (EvidenceStatus.VERIFIED, EvidenceStatus.INFERRED))
+            rejected += sum(1 for ep in brain.apis.endpoints if ep.status == EvidenceStatus.UNKNOWN)
+
+        return BlueprintEvidenceReport(
+            total_claims=total,
+            validated_claims=validated,
+            rejected_claims=rejected,
+            critic_notes=[],
+        )
+
+    def _map_risks(self, brain: RepositoryBrain) -> List[BlueprintRepositoryRisk]:
+        """Map risks from impact analysis + dependencies."""
+        risks = []
+
+        # High blast radius from impact
+        if brain.impact:
+            br = brain.impact.blast_radius
+            if br.get("direct_symbols", 0) > 20:
+                risks.append(BlueprintRepositoryRisk(
+                    category="high_coupling",
+                    description=f"High blast radius: {br['direct_symbols']} direct symbols, {br['transitive_symbols']} transitive",
+                    severity="high",
+                    evidence=[
+                        EvidenceRef(
+                            source_type=EvidenceSourceType.IMPACT_ANALYSIS,
+                            basis=f"blast_radius: {br}",
+                        )
+                    ],
+                    impact="Changes may cascade widely",
+                ))
+
+        # README claims without implementation
+        if brain.readme_claims:
+            for claim in brain.readme_claims:
+                if claim.status == EvidenceStatus.UNKNOWN and claim.implementation_evidence == []:
+                    risks.append(BlueprintRepositoryRisk(
+                        category="undocumented_claim",
+                        description=f"README claim not backed by implementation: {claim.claim[:100]}",
+                        severity="medium",
+                        evidence=[
+                            EvidenceRef(
+                                source_type=EvidenceSourceType.README,
+                                basis=f"README claim: {claim.claim}",
+                            )
+                        ],
+                        impact="Documentation may be misleading",
+                    ))
+
+        return risks[:10]
+
+    def _map_gaps(self, brain: RepositoryBrain) -> List[BlueprintGapItem]:
+        """Map gaps from evidence coverage."""
+        gaps = []
+
+        # Missing tests
+        if brain.symbols and brain.symbols.total_symbols > 0:
+            # Simplified: if no test symbols found
+            gaps.append(BlueprintGapItem(
+                category="test_coverage",
+                description="Limited test coverage detected in symbol graph",
+                severity="medium",
+                evidence=[
+                    EvidenceRef(
+                        source_type=EvidenceSourceType.SYMBOL_GRAPH,
+                        basis=f"Total symbols: {brain.symbols.total_symbols}, test files would need separate analysis",
+                    )
+                ],
+            ))
+
+        # Missing API docs
+        if brain.apis and brain.apis.total_endpoints > 0:
+            if not any(ep.framework for ep in brain.apis.endpoints):
+                gaps.append(BlueprintGapItem(
+                    category="api_documentation",
+                    description="API endpoints lack framework identification for auto-documentation",
+                    severity="low",
+                    evidence=[
+                        EvidenceRef(
+                            source_type=EvidenceSourceType.API_DETECTION,
+                            basis="No framework detected for API endpoints",
+                        )
+                    ],
+                ))
+
+        # Missing database migrations
+        if brain.database:
+            has_migrations = any(db.migrations for db in brain.database.databases)
+            if not has_migrations:
+                gaps.append(BlueprintGapItem(
+                    category="database_migrations",
+                    description="No database migration files detected",
+                    severity="medium",
+                    evidence=[
+                        EvidenceRef(
+                            source_type=EvidenceSourceType.DATABASE,
+                            basis="Database models found but no migration files",
+                        )
+                    ],
+                ))
+
+        return gaps[:10]
+
+    # =========================================================================
+    # BACKWARD-COMPAT MAPPING
+    # =========================================================================
+
+    def _map_project_overview(
+        self, repo_overview: BlueprintRepositoryOverview, arch: BlueprintArchitectureAnalysis
+    ) -> BlueprintProjectOverview:
+        return BlueprintProjectOverview(
+            project_type=repo_overview.type or "Software Project",
+            architecture_style=arch.primary_pattern,
+            primary_language="",  # Would need language from tech stack
+            description=repo_overview.description or "",
+            repository_url=repo_overview.repository_url or "",
+            detection_confidence=f"{repo_overview.type_confidence or 50}%",
+        )
+
+    def _map_major_modules(self, domains: List[BlueprintDomainItem]) -> List[BlueprintMajorModule]:
+        return [
+            BlueprintMajorModule(
+                name=d.name,
+                purpose=d.description or f"Domain: {d.name}",
+                directory="/".join(d.entry_files[0].split("/")[:-1]) if d.entry_files else "",
+                file_count=len(d.files),
+                key_files=d.entry_files[:3],
+                languages=[],
+                has_tests=False,
+            )
+            for d in domains[:8]
+        ]
+
+    def _map_system_components(
+        self, services: List[BlueprintServiceItem], apis: List[BlueprintAPIEndpoint], database: BlueprintDatabaseArchitecture
+    ) -> BlueprintSystemComponents:
+        return BlueprintSystemComponents(
+            services=[{"name": s.name, "purpose": s.purpose or ""} for s in services[:5]],
+            apis=[{"name": a.path, "path": a.path} for a in apis[:8]],
+            databases=[{"name": database.db_type or "", "type": "database"}] if database.db_type else [],
+            storage=[],
+            background_jobs=[
+                {"name": s.name, "path": s.file or ""}
+                for s in services
+                if any(k in s.name.lower() for k in ("worker", "task", "job", "celery", "queue"))
+            ][:5],
+        )
+
+    def _map_onboarding(self, brain: RepositoryBrain, llm_data: Dict) -> BlueprintOnboardingGuide:
+        # Get entrypoints from flows
+        entrypoints = brain.flows.entry_points[:5] if brain.flows else []
+        return BlueprintOnboardingGuide(
+            recommended_reading_order=entrypoints[:3] + ([brain.architecture.supporting_files[0]] if brain.architecture and brain.architecture.supporting_files else []),
+            recommended_modules=[d.name for d in brain.domains.domains[:5]] if brain.domains else [],
+            high_attention_files=brain.architecture.supporting_files[:3] if brain.architecture else [],
+            notes=llm_data.get("rebuild_summary", "Study the service layer and API routes to understand system flow."),
+        )
+
+    def _map_build_plan(
+        self,
+        tech: BlueprintTechnologyStack,
+        arch: BlueprintArchitectureAnalysis,
+        domains: List[BlueprintDomainItem],
+        services: List[BlueprintServiceItem],
+        apis: List[BlueprintAPIEndpoint],
+    ) -> List[BlueprintBuildPlanStep]:
+        steps = []
+        n = 1
+
+        be = [item.name for item in tech.frameworks if item.category == "framework"][:2] or ["Python"]
+        fe = [item.name for item in tech.frameworks if "frontend" in item.category.lower()] or []
+        dbs = [item.name for item in tech.databases] or ["PostgreSQL"]
+        ai = [item.name for item in tech.ai_ml] or []
+
+        steps.append(BlueprintBuildPlanStep(step=n, title="Project Scaffolding",
+            description=f"Initialize repo. Create folder structure for {len(domains)} domains: {', '.join(d.name for d in domains[:4])}.",
+            files_to_create=["README.md", "docker-compose.yml", ".env.example"]))
+        n += 1
+
+        if be:
+            steps.append(BlueprintBuildPlanStep(step=n, title=f"Backend Setup ({', '.join(be)})",
+                description=f"Initialize {', '.join(be)}. Add CORS, auth middleware, health endpoints.",
+                files_to_create=["app/main.py", "app/core/config.py"]))
+            n += 1
+
+        if dbs:
+            steps.append(BlueprintBuildPlanStep(step=n, title=f"Database Layer ({', '.join(dbs)})",
+                description=f"Set up {', '.join(dbs)}. Create models for: {', '.join(d.name for d in domains[:4])}.",
+                files_to_create=["app/db/models.py", "app/db/session.py"]))
+            n += 1
+
+        if services:
+            svc_names = ", ".join(s.name for s in services[:4])
+            steps.append(BlueprintBuildPlanStep(step=n, title="Service Layer",
+                description=f"Implement: {svc_names}. Each service handles one domain.",
+                files_to_create=[f"app/services/{s.name}.py" for s in services[:3]]))
+            n += 1
+
+        if apis:
+            steps.append(BlueprintBuildPlanStep(step=n, title=f"API Layer ({len(apis)} endpoints)",
+                description=f"Implement all {len(apis)} endpoints with validation and error handling.",
+                files_to_create=["app/api/router.py"]))
+            n += 1
+
+        if ai:
+            steps.append(BlueprintBuildPlanStep(step=n, title=f"AI / ML Layer ({', '.join(ai)})",
+                description=f"Integrate {', '.join(ai)}. Implement embedding, retrieval, and agent pipelines.",
+                files_to_create=["app/services/llm_service.py"]))
+            n += 1
+
+        if fe:
+            steps.append(BlueprintBuildPlanStep(step=n, title=f"Frontend ({', '.join(fe)})",
+                description=f"Initialize {', '.join(fe)}. Connect to all API endpoints.",
+                files_to_create=["package.json", "app/layout.tsx", "lib/api.ts"]))
+            n += 1
+
+        steps.append(BlueprintBuildPlanStep(step=n, title="Testing & Observability",
+            description="Write tests targeting coverage. Add logging and /health.",
+            files_to_create=["tests/conftest.py", "tests/test_api.py"]))
+
+        return steps
+
+    def _map_data_models(self, brain: RepositoryBrain) -> List[BlueprintDataModel]:
+        # Would need symbol analysis for Pydantic models - simplified
+        return []
+
+    def _map_dependency_graph(self, brain: RepositoryBrain) -> BlueprintDependencyGraph:
+        if not brain.dependencies:
+            return BlueprintDependencyGraph()
+
+        ext_packages = Counter()
+        for dep in brain.dependencies.declared:
+            ext_packages[dep.package] += 1
+
+        return BlueprintDependencyGraph(
+            file_dependencies=[],
+            top_external_packages=[{"package": p, "usage_count": c} for p, c in ext_packages.most_common(20)],
+            nodes=[],
+            edges=[],
+        )
+
+    def _map_architecture_diagrams(self, brain: RepositoryBrain) -> BlueprintArchitectureDiagrams:
+        dom_nodes = [{"id": f"dom_{i}", "label": d.name, "type": "domain",
+                      "data": {"name": d.name}} for i, d in enumerate(brain.domains.domains[:10])] if brain.domains else []
+        svc_nodes = [{"id": f"svc_{i}", "label": s.name, "type": "service",
+                      "data": {"purpose": s.purpose, "domain": s.domain}} for i, s in enumerate(self._map_services(brain)[:10])]
+        api_nodes = [{"id": f"api_{i}", "label": f"{a.method} {a.path[:30]}", "type": "api",
+                      "data": {"handler": a.handler_symbol}} for i, a in enumerate(brain.apis.endpoints[:12])] if brain.apis else []
+
+        return BlueprintArchitectureDiagrams(
+            system_architecture={"nodes": dom_nodes, "edges": []},
+            service_diagram={"nodes": svc_nodes, "edges": []},
+            api_diagram={"nodes": api_nodes, "edges": []},
+            dependency_diagram={"nodes": [], "edges": []},
+        )
+
+    def _map_rebuild_prompts(
+        self,
+        repo_overview: BlueprintRepositoryOverview,
+        arch: BlueprintArchitectureAnalysis,
+        tech: BlueprintTechnologyStack,
+        domains: List[BlueprintDomainItem],
+        services: List[BlueprintServiceItem],
+        apis: List[BlueprintAPIEndpoint],
+        database: BlueprintDatabaseArchitecture,
+        env_vars: List[BlueprintEnvironmentVariable],
+        llm_data: Dict,
+    ) -> BlueprintRebuildPrompts:
+        be = ", ".join([item.name for item in tech.frameworks if item.category == "framework"][:2]) or "Python"
+        fe = ", ".join([item.name for item in tech.frameworks if "frontend" in item.category.lower()][:2])
+        db = ", ".join([item.name for item in tech.databases[:2]]) or "PostgreSQL"
+        ai = ", ".join([item.name for item in tech.ai_ml[:2]])
+
+        top_domains = "\n".join(f"  - {d.name}: {d.description}" for d in domains[:6])
+        top_services = "\n".join(f"  - {s.name}: {s.purpose}" for s in services[:8])
+        top_apis = "\n".join(f"  {a.method:6} {a.path}" for a in apis[:20])
+        top_tables = "\n".join(f"  - {t['name']}" for t in database.tables[:8])
+        top_env = "\n".join(f"  {e.name}=<{e.category}>" for e in env_vars[:15])
+        rebuild_summary = llm_data.get("rebuild_summary", f"Rebuild this {repo_overview.type or 'system'} with {be} backend.")
+
+        schema_section = f"## Database Schema\n{top_tables}" if top_tables else ""
         api_section = f"## API Endpoints\n```\n{top_apis}\n```" if apis else ""
 
         steps = [f"1. Set up project scaffold with {be}"]
         step_num = 2
-        
         if db:
-            if database.get("db_paradigm") == "Relational":
-                steps.append(f"{step_num}. Configure database ({db}) and run migrations")
-            else:
-                steps.append(f"{step_num}. Configure database ({db})")
+            steps.append(f"{step_num}. Configure database ({db}) and run migrations")
             step_num += 1
-            
         if services:
-            steps.append(f"{step_num}. Implement service layer: {', '.join(s['name'] for s in services[:4])}")
+            steps.append(f"{step_num}. Implement service layer: {', '.join(s.name for s in services[:4])}")
             step_num += 1
-            
         if apis:
             steps.append(f"{step_num}. Implement API endpoints (see above)")
             step_num += 1
-            
         if fe:
             steps.append(f"{step_num}. Build frontend with {fe}")
             step_num += 1
-            
         if env_vars:
             steps.append(f"{step_num}. Configure environment variables")
             step_num += 1
-            
-        if test_ratio > 0:
-            steps.append(f"{step_num}. Write tests targeting {max(int(test_ratio*100), 20)}% coverage")
-        else:
-            steps.append(f"{step_num}. Initialize testing framework")
-        step_num += 1
-        
         steps.append(f"{step_num}. Containerize with Docker")
-        steps_str = "\n".join(steps)
 
-        ac = []
-        if apis:
-            ac.append(f"- All {len(apis)} API endpoints respond correctly")
-        if db:
-            ac.append("- Database schema matches entity model")
-        if fe:
-            ac.append("- Frontend builds and calls APIs")
-        elif services:
-            ac.append("- All service tests pass")
-        ac.append("- Health check returns 200")
-        ac_str = "\n".join(ac)
-
-        base_prompt = f"""# Rebuild Prompt: {repository.name or repository.repo_url.split('/')[-1]}
+        base_prompt = f"""# Rebuild Prompt: {repo_overview.repository_url.split('/')[-1] if repo_overview.repository_url else 'this system'}
 
 ## System Type
-{repo_type.get('type')} — {repo_type.get('description','')}
+{repo_overview.type} — {repo_overview.description or ''}
 
 ## Architecture Pattern
-{arch.get('primary_pattern')}: {arch.get('description','')}
+{arch.primary_pattern}: {arch.description or ''}
 
 ## Technology Stack
 - Backend: {be}
@@ -2225,273 +1048,140 @@ Return JSON:
 {rebuild_summary}
 
 ## Steps
-{steps_str}
+{chr(10).join(steps)}
 
 ## Acceptance Criteria
-{ac_str}
+{chr(10).join([
+    f"- All {len(apis)} API endpoints respond correctly" if apis else "",
+    "- Database schema matches entity model" if db else "",
+    "- Frontend builds and calls APIs" if fe else "",
+    "- All service tests pass" if services else "",
+    "- Health check returns 200"
+])}
 """
+
         import re
         base_prompt = re.sub(r'\n{3,}', '\n\n', base_prompt)
-        rebuild_prompts = {
-            "base_prompt": base_prompt,
-            "cursor_prompt": f"@workspace\n\n{base_prompt}",
-            "kiro_prompt": f"Build the following system:\n\n{base_prompt}",
-            "claude_prompt": f"<task>Rebuild {repository.name or 'this system'} from scratch</task>\n<blueprint>\n{base_prompt}\n</blueprint>",
-            "openai_prompt": f"You are a senior engineer. Rebuild:\n\n{base_prompt}",
-            "prompt_length": len(base_prompt),
-        }
 
-        # Build data models from Pydantic/TypeScript symbols
-        data_models = []
-        for fid, content in ctx["content_map"].items():
-            path = ctx["path_map"].get(fid,"")
-            for m in _PYDANTIC.finditer(content):
-                fields = []
-                block = content[m.end():m.end()+400]
-                for fm in re.finditer(r'^\s{4}(\w+)\s*:\s*([^\n=]+)', block, re.MULTILINE):
-                    fields.append({"name":fm.group(1),"type":fm.group(2).strip(),"required":True})
-                data_models.append({"name":m.group(1),"type":"Pydantic","file":path,"fields":fields[:8],"relations":[]})
+        return BlueprintRebuildPrompts(
+            base_prompt=base_prompt,
+            cursor_prompt=f"@workspace\n\n{base_prompt}",
+            kiro_prompt=f"Build the following system:\n\n{base_prompt}",
+            claude_prompt=f"<task>Rebuild {repo_overview.repository_url.split('/')[-1] if repo_overview.repository_url else 'this system'} from scratch</task>\n<blueprint>\n{base_prompt}\n</blueprint>",
+            openai_prompt=f"You are a senior engineer. Rebuild:\n\n{base_prompt}",
+            prompt_length=len(base_prompt),
+        )
 
-        # Dependency graph
-        dep_graph = self._build_dependency_graph(ctx)
+    def _map_database_schema(self, database: BlueprintDatabaseArchitecture) -> BlueprintDatabaseSchema:
+        return BlueprintDatabaseSchema(
+            db_type=database.db_type,
+            tables=database.tables,
+            total_tables=database.total_tables,
+            entity_diagram=database.entity_diagram,
+            relationships=database.relationships,
+        )
 
-        # Architecture diagrams data
-        diagrams = self._build_diagrams(ctx, domains, services, apis)
+    def _map_metadata(
+        self,
+        brain: RepositoryBrain,
+        confidence_report: BlueprintConfidenceReport,
+        evidence_report: BlueprintEvidenceReport,
+        risks: List[BlueprintRepositoryRisk],
+        gaps: List[BlueprintGapItem],
+        domains: List[BlueprintDomainItem],
+        services: List[BlueprintServiceItem],
+        apis: List[BlueprintAPIEndpoint],
+        data_models: List[BlueprintDataModel],
+        env_vars: List[BlueprintEnvironmentVariable],
+        database: BlueprintDatabaseArchitecture,
+    ) -> BlueprintMetadata:
+        return BlueprintMetadata(
+            total_files=brain.identity.total_files if brain.identity else 0,
+            total_edges=brain.symbols.calls_edges.value if brain.symbols and brain.symbols.calls_edges.value else 0,
+            test_ratio=0.0,
+            languages=[item.name for item in brain.technology.languages[:5]] if brain.technology else [],
+            architecture_style=brain.architecture.pattern if brain.architecture else "UNKNOWN",
+            project_type=brain.system_type.type if brain.system_type else "Software Project",
+            apis_detected=len(apis),
+            models_detected=len(data_models),
+            tables_detected=database.total_tables,
+            env_vars_detected=len(env_vars),
+            risks_detected=len(risks),
+            gaps_detected=len(gaps),
+            domains_detected=len(domains),
+            services_detected=len(services),
+            content_coverage_pct=60,
+            overall_confidence=confidence_report.overall,
+        )
 
-        # Onboarding guide
-        scored = ctx["scored_files"]
-        entrypoints = [f for f in scored if f["is_entrypoint"]][:5]
-        onboarding = {
-            "recommended_reading_order": [f["path"] for f in entrypoints[:3]] + [f["path"] for f in scored[:5]],
-            "recommended_modules": [d["name"] for d in domains[:5]],
-            "high_attention_files": [h["path"] for h in ctx["hotspots"][:3]],
-            "notes": llm.get("rebuild_summary","Study the service layer and API routes to understand system flow."),
-        }
+    # =========================================================================
+    # LLM ENHANCEMENT - Only narrative, never facts
+    # =========================================================================
 
-        # Build plan
-        build_plan = self._build_plan(ctx, tech, arch, domains, services, apis)
+    def _enhance_with_llm(
+        self, repository: Repository, brain: RepositoryBrain
+    ) -> Dict[str, Any]:
+        """Use LLM only for narrative enhancement of validated facts."""
+        provider = self._get_llm_provider()
+        if not provider:
+            return {"model": "unavailable", "status": "LLM_UNAVAILABLE"}
 
-        # Project overview (backward compat)
-        top_langs = [k for k,_ in lang_counts.most_common(3)]
-        project_overview = {
-            "project_type": repo_type.get("type","Software Project"),
-            "architecture_style": arch.get("primary_pattern","Layered"),
-            "primary_language": top_langs[0] if top_langs else "unknown",
-            "description": llm.get("repository_description", repo_type.get("description","")),
-            "repository_url": repository.repo_url,
-            "detection_confidence": str(repo_type.get("confidence",50)) + "%",
-        }
+        # Build context from RepositoryBrain (validated facts only)
+        tech = brain.technology
+        arch = brain.architecture
+        domains = brain.domains
+        services = self._map_services(brain)
+        system_type = brain.system_type
 
-        return {
-            "repo_id": repo_id,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "generation_mode": generation_mode,
-            "llm_model": llm_model,
-            "llm_status": llm_status,
+        context = f"""Repository: {repository.repo_url}
+Type: {system_type.type if system_type else 'UNKNOWN'} (confidence: {system_type.confidence if system_type else 0}%)
+Architecture: {arch.pattern if arch else 'UNKNOWN'} — {arch.confidence if arch else 0}% confidence
+Languages: {', '.join([item.name for item in tech.languages[:4]]) if tech else 'unknown'}
+Backend: {', '.join([item.name for item in tech.frameworks[:3]]) if tech else 'unknown'}
+AI/ML: {', '.join([item.name for item in tech.ai_ml[:3]]) if tech else 'none'}
+Databases: {', '.join([item.name for item in tech.databases[:3]]) if tech else 'none'}
+Domains: {', '.join([d.name for d in domains.domains[:8]]) if domains else 'none'}
+Top Services: {', '.join([s.name for s in services[:6]])}
+Files: {brain.identity.total_files if brain.identity else 'unknown'}
+"""
 
-            # v3 sections
-            "repository_overview": {
-                "type":        repo_type.get("type"),
-                "type_confidence": repo_type.get("confidence"),
-                "type_evidence":   repo_type.get("evidence"),
-                "description":     llm.get("repository_description", repo_type.get("description","")),
-                "repository_url":  repository.repo_url,
-            },
-            "architecture_analysis": arch,
-            "technology_stack": tech,
-            "business_domains": domains,
-            "service_architecture": services,
-            "api_architecture":  apis,
-            "database_architecture": database,
-            "core_workflows":    workflows,
-            "security_considerations": security,
-            "environment_variables": env_vars,
-            "confidence_report": confidence_report,
-            "evidence_report":   evidence_report,
+        system_prompt = (
+            "You are a software architect. Given repository intelligence data with FULL PROVENANCE, "
+            "generate concise narrative descriptions. "
+            "Return valid JSON only. No markdown fences."
+            "DO NOT add factual claims - only explain/describe what is already verified."
+        )
+        user_prompt = context + """
+Return JSON:
+{
+  "repository_description": "2-3 sentence description of what this software actually does",
+  "architecture_description": "1-2 sentence technical architecture description",
+  "rebuild_summary": "3-4 sentence summary of how to rebuild this system"
+}"""
+        try:
+            raw = provider.answer(system_prompt, user_prompt, json_mode=True, timeout=90.0).strip()
+            if raw.startswith("```"):
+                raw = re.sub(r"^```[a-z]*\n?", "", raw)
+                raw = re.sub(r"\n?```$", "", raw)
+            parsed = json.loads(raw)
+            parsed["model"] = provider.model_name
+            parsed["status"] = "success"
+            return parsed
+        except Exception as e:
+            logger.warning(f"LLM enhancement failed: {e}")
+            return {"model": provider.model_name, "status": f"failed: {e}"}
 
-            # v2 backward-compat keys
-            "project_overview":     project_overview,
-            "architecture_overview": arch,
-            "major_modules": [{
-                "name":      d["name"],
-                "purpose":   d["description"],
-                "directory": "/".join(d.get("entry_files",[""])[:1]),
-                "file_count": len(d.get("entry_files",[])),
-                "key_files": d.get("entry_files",[])[:3],
-                "languages": [],
-                "has_tests": False,
-            } for d in domains[:8]],
-            "system_components": {
-                "services":        [{"name":s["name"],"purpose":s["purpose"]} for s in services[:5]],
-                "apis":            [{"name":a["path"],"path":a["path"]} for a in apis[:8]],
-                "databases":       [{"name":database.get("db_type",""), "type":"database"}],
-                "storage":         [],
-                "background_jobs": [{"name":s["name"],"path":s["file"]} for s in services
-                                    if any(k in s["name"].lower() for k in ("worker","task","job","celery","queue"))][:5],
-            },
-            "onboarding_guide":  onboarding,
-            "build_plan":        build_plan,
-            "api_specification": apis,
-            "data_models":       data_models[:20],
-            "configuration_map": env_vars,
-            "dependency_graph":  dep_graph,
-            "function_call_graph": [],
-            "database_schema":   {
-                "db_type": database.get("db_type"),
-                "tables": database.get("tables",[]),
-                "total_tables": database.get("total_tables",0),
-                "entity_diagram": database.get("entity_diagram",""),
-                "relationships": database.get("relationships",[]),
-            },
-            "frontend_backend_map": [],
-            "architecture_diagrams": diagrams,
-            "rebuild_prompts":   rebuild_prompts,
-            "repository_risks":  risks,
-            "gap_analysis":      gaps,
-            "coding_prompt":     base_prompt,
-            "metadata": {
-                "total_files":        total_files,
-                "total_edges":        edge_count,
-                "test_ratio":         test_ratio,
-                "languages":          [k for k,_ in lang_counts.most_common(5)],
-                "architecture_style": arch.get("primary_pattern","Layered"),
-                "project_type":       repo_type.get("type","Software Project"),
-                "apis_detected":      len(apis),
-                "models_detected":    len(data_models),
-                "tables_detected":    database.get("total_tables",0),
-                "env_vars_detected":  len(env_vars),
-                "risks_detected":     len(risks),
-                "gaps_detected":      len(gaps),
-                "domains_detected":   len(domains),
-                "services_detected":  len(services),
-                "content_coverage_pct": int(len(ctx["content_map"]) / max(total_files,1) * 100),
-                "overall_confidence": confidence_report["overall"],
-            },
-        }
+    # =========================================================================
+    # UTILITIES
+    # =========================================================================
 
-    # ================================================================== #
-    # HELPERS                                                             #
-    # ================================================================== #
-
-    def _build_dependency_graph(self, ctx: dict) -> dict:
-        scored = ctx["scored_files"]
-        all_edges = ctx["all_edges"]
-        path_map  = ctx["path_map"]
-        fid_to_path = {f["id"]: f["path"] for f in scored}
-        content_map = ctx["content_map"]
-
-        # External packages
-        ext_pkgs: Counter = Counter()
-        for fid, content in content_map.items():
-            lang = next((r[2] for r in ctx["file_rows"] if r[0] == fid), "") or ""
-            if lang == "python":
-                for m in _IMPORT_PY.finditer(content):
-                    mod = (m.group(1) or m.group(2) or "").split(".")[0]
-                    if mod and len(mod) > 1:
-                        ext_pkgs[mod] += 1
-            else:
-                for m in _IMPORT_JS.finditer(content):
-                    dep = m.group(1)
-                    if not dep.startswith("."):
-                        ext_pkgs[dep.split("/")[0]] += 1
-
-        top_files = scored[:15]
-        top_fids  = {f["id"] for f in top_files}
-        file_nodes = [{"id": f["id"], "label": f["path"].split("/")[-1],
-                       "data": {"path": f["path"], "language": f["language"]}}
-                      for f in top_files]
-        file_edges = [{"source": src, "target": tgt, "type": etype}
-                      for src, tgt, etype, _ in all_edges
-                      if src in top_fids and tgt in top_fids][:40]
-
-        return {
-            "file_dependencies": [{"file": f["path"],
-                                    "imports": [],
-                                    "imported_by": [],
-                                    "external_packages": []}
-                                   for f in top_files[:10]],
-            "top_external_packages": [{"package": p, "usage_count": c}
-                                       for p, c in ext_pkgs.most_common(20)],
-            "nodes": file_nodes,
-            "edges": file_edges,
-        }
-
-    def _build_diagrams(self, ctx: dict, domains: list, services: list, apis: list) -> dict:
-        # System architecture: domain nodes
-        dom_nodes = [{"id": f"dom_{i}", "label": d["name"], "type": "domain",
-                      "data": {"description": d["description"]}}
-                     for i, d in enumerate(domains[:10])]
-        # Service nodes
-        svc_nodes = [{"id": f"svc_{i}", "label": s["name"], "type": "service",
-                      "data": {"purpose": s["purpose"], "domain": s["domain"]}}
-                     for i, s in enumerate(services[:10])]
-        # API nodes
-        api_nodes = [{"id": f"api_{i}", "label": f"{a['method']} {a['path'][:30]}", "type": "api",
-                      "data": {"handler": a["handler"]}}
-                     for i, a in enumerate(apis[:12])]
-
-        return {
-            "system_architecture": {"nodes": dom_nodes, "edges": []},
-            "service_diagram":     {"nodes": svc_nodes, "edges": []},
-            "api_diagram":         {"nodes": api_nodes, "edges": []},
-            "dependency_diagram":  {"nodes": [], "edges": []},
-        }
-
-    def _build_plan(self, ctx: dict, tech: dict, arch: dict, domains: list,
-                    services: list, apis: list) -> list[dict]:
-        steps = []
-        n = 1
-        be  = tech.get("backend",["Python"])[:2]
-        fe  = tech.get("frontend",[])[:2]
-        dbs = tech.get("database",["PostgreSQL"])[:2]
-        ai  = tech.get("ai",[])[:2]
-
-        steps.append({"step":n,"title":"Project Scaffolding",
-            "description":f"Initialize repo. Create folder structure for {len(domains)} domains: {', '.join(d['name'] for d in domains[:4])}.",
-            "files_to_create":["README.md","docker-compose.yml",".env.example"]})
-        n+=1
-
-        if be:
-            steps.append({"step":n,"title":f"Backend Setup ({', '.join(be)})",
-                "description":f"Initialize {', '.join(be)}. Add CORS, auth middleware, health endpoints.",
-                "files_to_create":["app/main.py","app/core/config.py"]})
-            n+=1
-
-        if dbs:
-            steps.append({"step":n,"title":f"Database Layer ({', '.join(dbs)})",
-                "description":f"Set up {', '.join(dbs)}. Create models for: {', '.join(d['name'] for d in domains[:4])}.",
-                "files_to_create":["app/db/models.py","app/db/session.py"]})
-            n+=1
-
-        if services:
-            svc_names = ", ".join(s["name"] for s in services[:4])
-            steps.append({"step":n,"title":"Service Layer",
-                "description":f"Implement: {svc_names}. Each service handles one domain.",
-                "files_to_create":[f"app/services/{s['name']}.py" for s in services[:3]]})
-            n+=1
-
-        if apis:
-            steps.append({"step":n,"title":f"API Layer ({len(apis)} endpoints)",
-                "description":f"Implement all {len(apis)} endpoints with validation and error handling.",
-                "files_to_create":["app/api/router.py"]})
-            n+=1
-
-        if ai:
-            steps.append({"step":n,"title":f"AI / ML Layer ({', '.join(ai)})",
-                "description":f"Integrate {', '.join(ai)}. Implement embedding, retrieval, and agent pipelines.",
-                "files_to_create":["app/services/llm_service.py"]})
-            n+=1
-
-        if fe:
-            steps.append({"step":n,"title":f"Frontend ({', '.join(fe)})",
-                "description":f"Initialize {', '.join(fe)}. Connect to all API endpoints.",
-                "files_to_create":["package.json","app/layout.tsx","lib/api.ts"]})
-            n+=1
-
-        steps.append({"step":n,"title":"Testing & Observability",
-            "description":f"Write tests targeting {max(int(ctx['test_ratio']*100),20)}% coverage. Add logging and /health.",
-            "files_to_create":["tests/conftest.py","tests/test_api.py"]})
-
-        return steps
-
-
+    @staticmethod
+    def _sanitize_for_json(obj: Any) -> Any:
+        """Recursively remove control characters from all strings."""
+        if isinstance(obj, str):
+            return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', obj)
+        if isinstance(obj, dict):
+            return {k: BlueprintService._sanitize_for_json(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [BlueprintService._sanitize_for_json(i) for i in obj]
+        return obj

@@ -111,11 +111,11 @@ function HeroSection({ result, repoId, onRegenerate, loading }: {
             {s.archetype_confidence === "high" && <Badge color="emerald">High Confidence</Badge>}
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {s.detected_languages.slice(0, 3).map(l => (
-              <span key={l} className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-mono text-slate-300">{l}</span>
+            {s.detected_languages.slice(0, 3).map((l: string, i: number) => (
+              <span key={`${l}-${i}`} className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-mono text-slate-300">{l}</span>
             ))}
-            {(s as any).frameworks?.slice(0, 3).map((f: string) => (
-              <span key={f} className="rounded border border-cyan-500/20 bg-cyan-500/5 px-2 py-0.5 text-[10px] font-mono text-cyan-400">{f}</span>
+            {(s as any).frameworks?.slice(0, 3).map((f: string, i: number) => (
+              <span key={`${f}-${i}`} className="rounded border border-cyan-500/20 bg-cyan-500/5 px-2 py-0.5 text-[10px] font-mono text-cyan-400">{f}</span>
             ))}
           </div>
         </div>
@@ -406,8 +406,8 @@ function ModulesSection({ modules }: { modules: GuidedDemoResult["modules"] }) {
               )}
               {mod.key_paths.length > 0 && (
                 <div className="flex flex-wrap gap-1 pt-1">
-                  {mod.key_paths.slice(0, 3).map((p) => (
-                    <span key={p} className="rounded border border-white/5 bg-white/[0.02] px-1.5 py-0.5 text-[10px] font-mono text-slate-500 truncate max-w-[160px]">
+                  {mod.key_paths.slice(0, 3).map((p: string, i: number) => (
+                    <span key={`${p}-${i}`} className="rounded border border-white/5 bg-white/[0.02] px-1.5 py-0.5 text-[10px] font-mono text-slate-500 truncate max-w-[160px]">
                       {p.split("/").slice(-2).join("/")}
                     </span>
                   ))}
@@ -470,8 +470,8 @@ function WorkflowsSection({ workflows, repoId }: { workflows: GuidedDemoResult["
                 </div>
               )}
               <div className="flex flex-wrap gap-1">
-                {wf.related_paths.slice(0, 3).map((p) => (
-                  <span key={p} className="rounded border border-white/5 bg-white/[0.02] px-1.5 py-0.5 text-[10px] font-mono text-slate-500 truncate max-w-[200px]">
+                {wf.related_paths.slice(0, 3).map((p: string, si: number) => (
+                  <span key={`${p}-${si}`} className="rounded border border-white/5 bg-white/[0.02] px-1.5 py-0.5 text-[10px] font-mono text-slate-500 truncate max-w-[200px]">
                     {p.split("/").slice(-2).join("/")}
                   </span>
                 ))}
@@ -582,7 +582,9 @@ function StartingPointsSection({ points, repoId }: { points: GuidedDemoResult["s
                 <div className="flex items-center gap-2 mb-0.5">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{stepLabel}</span>
                 </div>
-                <div className="text-xs font-mono text-slate-300 truncate mb-1">{sp.path}</div>
+                <Link href={`/repos/${repoId}/files?path=${encodeURIComponent(sp.path)}`} className="text-xs font-mono text-slate-300 truncate mb-1 hover:text-cyan-400 hover:underline transition-colors block w-fit">
+                  {sp.path}
+                </Link>
                 <div className="text-[11px] text-slate-500">{sp.reason}</div>
               </div>
               <Link
@@ -789,8 +791,8 @@ function EmptyState({ onGenerate, loading }: { onGenerate: () => void; loading: 
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-2 text-xs text-slate-500">
-        {["2-Min Demo Script", "Architecture Overview", "Key Workflows", "Hotspot Analysis", "Viva Q&A", "Defense Questions"].map(f => (
-          <span key={f} className="rounded-full border border-white/5 px-3 py-1">{f}</span>
+        {["2-Min Demo Script", "Architecture Overview", "Key Workflows", "Hotspot Analysis", "Viva Q&A", "Defense Questions"].map((f, i) => (
+          <span key={`${f}-${i}`} className="rounded-full border border-white/5 px-3 py-1">{f}</span>
         ))}
       </div>
       <Button onClick={onGenerate} disabled={loading} isLoading={loading} variant="primary" size="md" className="px-8">

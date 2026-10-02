@@ -98,6 +98,38 @@ class DependencyAgentV2:
         fan_in = {p: len(rev.get(p, set())) for p in all_paths}
         fan_out = {p: len(fwd.get(p, set())) for p in all_paths}
 
+        # ── Cycle Detection ───────────────────────────────────────────────────
+        # Simple cycle detection using DFS on forward adjacency
+        def _detect_dep_cycles(adj: dict) -> list[list[str]]:
+            visited: set[str] = set()
+            rec_stack: set[str] = set()
+            cycles: list[list[str]] = []
+            def dfs(node: str, path: list[str]) -> None:
+                visited.add(node)
+                rec_stack.add(node)
+                for neighbor in adj.get(node, set()):
+                    if neighbor not in visited:
+                        dfs(neighbor, path + [neighbor])
+                    elif neighbor in rec_stack:
+                        idx = path.index(neighbor) if neighbor in path else 0
+                        cycle = path[idx:] + [neighbor]
+                        if len(cycle) >= 2:
+                            cycles.append(cycle[:6])
+                rec_stack.discard(node)
+            for node in list(adj.keys()):
+                if node not in visited:
+                    dfs(node, [node])
+            seen: set[str] = set()
+            unique: list[list[str]] = []
+            for c in cycles:
+                key = "->".join(sorted(c))
+                if key not in seen:
+                    seen.add(key)
+                    unique.append(c)
+            return unique[:10]
+
+        cycles_found = _detect_dep_cycles(fwd)
+
         # Transitive blast radius for top hub files
         top_hubs = sorted(
             [p for p, fi in fan_in.items() if fi >= _HUB_FAN_IN_THRESHOLD],
@@ -117,104 +149,31 @@ class DependencyAgentV2:
             })
         blast_radius_records.sort(key=lambda r: -r["transitive_dependents"])
 
-        # ── Findings ──────────────────────────────────────────────────────────
-        findings: list[Finding] = []
-
-        # Finding: Hub files (high fan-in = high blast radius)
-        for record in blast_radius_records[:8]:
-            path = record["file"]
-            fi = record["fan_in"]
-            trans = record["transitive_dependents"]
-            # Find a representative inbound edge for evidence
-            dep_path = next(iter(rev.get(path, set())), None)
-            rep_edge = edge_by_src_tgt.get((dep_path, path)) if dep_path else None
-
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"`{path.rsplit('/',1)[-1]}` — blast radius {trans} files ({fi} direct dependents)",
-                severity="high" if trans > 20 else "medium",
-                evidence=[Evidence(
-                    file=path,
-                    start_line=rep_edge.line_start or 1 if rep_edge else 1,
-                    end_line=rep_edge.line_end or 1 if rep_edge else 1,
-                    source_excerpt=rep_edge.code_snippet if rep_edge else None,
-                    reason=f"{fi} files directly import this; {trans} files transitively affected by any change",
-                )],
-                impact=f"Any breaking change here affects {trans} files — high regression risk",
-                recommendation="Add integration tests for all callers. Consider API versioning or a stability contract.",
-                tags=["dependency", "blast-radius", "hub-file"],
-            ))
-
-        # Finding: Highly coupled files (high fan-out)
-        high_fanout = sorted(
-            [(p, c) for p, c in fan_out.items() if c >= _HIGH_FAN_OUT_THRESHOLD],
-            key=lambda x: -x[1],
-        )[:5]
-        for path, fo in high_fanout:
-            dep_path = next(iter(fwd.get(path, set())), None)
-            rep_edge = edge_by_src_tgt.get((path, dep_path)) if dep_path else None
-
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"`{path.rsplit('/',1)[-1]}` imports from {fo} modules — high coupling",
-                severity="medium",
-                evidence=[Evidence(
-                    file=path,
-                    start_line=rep_edge.line_start or 1 if rep_edge else 1,
-                    end_line=rep_edge.line_end or 1 if rep_edge else 1,
-                    source_excerpt=rep_edge.code_snippet if rep_edge else None,
-                    reason=f"fan-out = {fo}: this file depends on {fo} other modules",
-                )],
-                impact="Testing this file requires mocking many dependencies; any dependency change may cascade here",
-                recommendation="Break into smaller, focused modules with fewer dependencies",
-                tags=["dependency", "high-coupling", "fan-out"],
-            ))
-
-        # Finding: Cycle chains
-        # Detect simple cycles from the fwd graph
-        visited: set[str] = set()
-        cycles_found: list[list[str]] = []
-
-        def dfs_cycle(node: str, path: list[str], path_set: set[str]) -> None:
-            if len(cycles_found) >= 5:
-                return
-            visited.add(node)
-            path_set.add(node)
-            for neighbor in fwd.get(node, set()):
-                if neighbor in path_set:
-                    idx = path.index(neighbor)
-                    cycle = path[idx:] + [neighbor]
-                    key = "->".join(sorted(set(cycle)))
-                    if key not in {"->" .join(sorted(set(c))) for c in cycles_found}:
-                        cycles_found.append(cycle[:6])
-                elif neighbor not in visited:
-                    dfs_cycle(neighbor, path + [neighbor], path_set | {neighbor})
-
-        for p in list(fwd.keys())[:200]:  # limit DFS scope
-            if p not in visited:
-                dfs_cycle(p, [p], {p})
-
-        for cycle in cycles_found:
-            if len(cycle) < 2:
-                continue
-            src, tgt = cycle[0], cycle[1]
-            rep_edge = edge_by_src_tgt.get((src, tgt))
-            ev = Evidence(
-                file=src,
-                start_line=rep_edge.line_start or 1 if rep_edge else 1,
-                end_line=rep_edge.line_end or 1 if rep_edge else 1,
-                source_excerpt=rep_edge.code_snippet if rep_edge else None,
-                reason=f"Circular chain: {' → '.join(n.rsplit('/',1)[-1] for n in cycle)}",
-            )
-            findings.append(Finding(
-                agent=self.AGENT_NAME,
-                finding=f"Circular dependency: {' → '.join(n.rsplit('/',1)[-1] for n in cycle)}",
-                severity="high",
-                evidence=[ev],
-                impact="Circular imports can cause import errors at runtime and prevent modular testing",
-                recommendation=f"Extract shared logic from `{cycle[0].rsplit('/',1)[-1]}` into a common utility module",
-                tags=["dependency", "circular-dependency"],
-            ))
+        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        from app.agents.v2.llm_helper import ask_llm_for_findings
+        
+        data_context = "Dependency Context:\n"
+        data_context += "Blast Radius (Hub Files):\n"
+        for r in blast_radius_records[:10]:
+            data_context += f"  {r['file']}: {r['transitive_dependents']} transitive dependents ({r['fan_in']} direct)\n"
+            
+        data_context += "High Fan-out (Coupling):\n"
+        high_fanout = sorted([(p, c) for p, c in fan_out.items() if c >= _HIGH_FAN_OUT_THRESHOLD], key=lambda x: -x[1])[:5]
+        for p, fo in high_fanout:
+            data_context += f"  {p}: {fo} outbound imports\n"
+            
+        data_context += "Circular Dependency Chains:\n"
+        for cycle in cycles_found[:5]:
+            data_context += f"  {' -> '.join(cycle)}\n"
+            
+        system_prompt = (
+            "You are an expert software dependency analyst. "
+            "Review the provided dependency graph metrics. Identify severe issues such as "
+            "massive blast radius hubs, highly coupled files, and circular dependencies. "
+            "Base your findings STRICTLY on the provided data context."
+        )
+        
+        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
 
         severity_counts = count_by_severity(findings)
 

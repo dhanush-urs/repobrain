@@ -264,15 +264,39 @@ class PerformanceAgent:
             if count < 3:
                 deduped.append(fnd)
                 seen[key] = count + 1
+                
+        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        from app.agents.v2.llm_helper import ask_llm_for_findings
+        
+        data_context = "Performance Context:\\n"
+        data_context += "Regex-based performance anti-pattern candidates:\\n"
+        for f in deduped[:20]:
+            data_context += f"Candidate: {f.finding}\\n"
+            data_context += f"Severity: {f.severity}\\n"
+            if f.evidence:
+                data_context += f"File: {f.evidence[0].file}:{f.evidence[0].start_line}\\n"
+                data_context += f"Snippet: {f.evidence[0].source_excerpt}\\n"
+            data_context += "---\\n"
+            
+        system_prompt = (
+            "You are an expert performance engineer. "
+            "Review the provided list of regex-based performance anti-pattern candidates. "
+            "Many of these might be false positives (e.g., small scripts where unbounded queries are fine, "
+            "mock HTTP calls in test-like files, intentional sync I/O on startup). "
+            "Filter out the false positives and return ONLY the true performance anti-patterns. "
+            "Base your findings STRICTLY on the provided data context."
+        )
+        
+        verified_findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
 
-        deduped.sort(key=lambda f: {"high": 0, "medium": 1, "low": 2, "info": 3}.get(f.severity, 4))
-        severity_counts = count_by_severity(deduped)
+        verified_findings.sort(key=lambda f: {"high": 0, "medium": 1, "low": 2, "info": 3}.get(f.severity, 4))
+        severity_counts = count_by_severity(verified_findings)
 
         return {
             "status": "completed",
             "agent": self.AGENT_NAME,
-            "findings": [f.to_dict() for f in deduped[:30]],
-            "findings_count": len(deduped),
+            "findings": [f.to_dict() for f in verified_findings[:30]],
+            "findings_count": len(verified_findings),
             "severity_counts": severity_counts,
             "scan_stats": {
                 "files_scanned": scan_count,

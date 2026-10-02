@@ -28,7 +28,7 @@ class IntelligenceSymbolEdge(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (
-        Index("ix_symbol_edge_repo_version", "repository_id", "intelligence_version"),
-        Index("ix_symbol_edge_source_target", "source_id", "target_id"),
-        Index("ix_symbol_edge_type_repo", "edge_type", "repository_id"),
+        Index("ix_intel_symbol_edge_repo_version", "repository_id", "intelligence_version"),
+        Index("ix_intel_symbol_edge_source_target", "source_id", "target_id"),
+        Index("ix_intel_symbol_edge_type_repo", "edge_type", "repository_id"),
     )

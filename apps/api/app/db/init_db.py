@@ -45,6 +45,11 @@ def init_db() -> None:
     """Initialize database with schema validation and self-healing migrations."""
     app_env = os.getenv("APP_ENV", "development").lower()
 
+    # In test mode, skip ALL schema operations - conftest handles schema creation via create_all()
+    if app_env == "test":
+        logger.info("Test mode: skipping ALL schema operations, conftest handles schema")
+        return
+
     # 1. Check schema drift using Alembic
     logger.info("Validating database schema migrations...")
     alembic_cfg = Config("alembic.ini")
@@ -74,7 +79,7 @@ def init_db() -> None:
 
     # 2. In dev mode, still run create_all just in case it's a completely fresh DB
     if app_env != "production":
-        logger.info(f"Dev/test mode (APP_ENV={app_env}): running create_all() for local convenience.")
+        logger.info(f"Dev mode (APP_ENV={app_env}): running create_all() for local convenience.")
         Base.metadata.create_all(bind=engine)
 
     # 3. Ensure enrichment columns added by migration a0a725601d8a are present.

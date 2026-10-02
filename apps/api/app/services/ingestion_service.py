@@ -19,6 +19,17 @@ import logging as _logging
 _ingest_logger = _logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
+# Languages with available semantic parsers (AST extraction)
+# Only these languages should require semantic symbols for readiness.
+# ---------------------------------------------------------------------------
+LANGUAGES_WITH_PARSERS: frozenset[str] = frozenset({
+    "python",
+    "typescript",
+    "javascript",
+    "java",
+})
+
+# ---------------------------------------------------------------------------
 # Config-file → framework_hints injection map
 # Applied during INGEST so stack detection works without waiting for PARSE.
 # key: exact filename (basename) → value: framework hint token(s)
@@ -244,7 +255,8 @@ class IngestionService:
             return False
 
         # 2. Must have symbols (AST) if supported language
-        if repo.primary_language and repo.primary_language.lower() in ("python", "typescript", "javascript", "go", "rust", "java", "c++", "c", "ruby"):
+        symbol_count = 0
+        if repo.primary_language and repo.primary_language.lower() in LANGUAGES_WITH_PARSERS:
             symbol_count = self.db.scalar(select(func.count(Symbol.id)).where(Symbol.repository_id == repository_id))
             if symbol_count == 0:
                 return False

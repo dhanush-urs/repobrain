@@ -62,6 +62,40 @@ class Settings(BaseSettings):
     OLLAMA_TIMEOUT: float = 600.0  # Generation timeout
     OLLAMA_CONNECT_TIMEOUT: float = 5.0 # Fast connect timeout
 
+    # Evidence Gate Configuration
+    EVIDENCE_GATE_HIGH_THRESHOLD: float = 0.70
+    EVIDENCE_GATE_MEDIUM_THRESHOLD: float = 0.40
+
+    EVIDENCE_TIER_WEIGHTS: dict = {
+        "exact_symbol": 1.00,
+        "exact_api": 0.95,
+        "verified_graph": 0.90,
+        "exact_file": 0.85,
+        "lexical": 0.75,
+        "semantic": 0.60,
+        "documentation": 0.40,
+        "stack_classification": 1.00,
+        "manifest_file": 1.00,
+    }
+
+    RELEVANCE_WEIGHTS: dict = {
+        "repository_match": 0.10,
+        "file_exists": 0.10,
+        "lexical_relevance": 0.20,
+        "semantic_relevance": 0.15,
+        "structural_relevance": 0.25,
+        "symbol_relevance": 0.15,
+        "intent_relevance": 0.10,
+        "evidence_quality": 0.15,
+    }
+
+    ADVERSARIAL_TERMS: list[str] = [
+        "flux capacitor", "quantum computer", "time travel", "teleport",
+        "unicorn", "dragon", "warp drive", "perpetual motion", "cold fusion",
+        "time machine", "authenticate_unicorn", "quantum computer module",
+        "time travel function", "unicorn handler"
+    ]
+
     model_config = SettingsConfigDict(
         # Do NOT load a physical .env file inside the container.
         # Docker Compose injects all vars via env_file: at the process level,

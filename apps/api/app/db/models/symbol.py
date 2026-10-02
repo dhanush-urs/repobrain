@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -31,6 +31,11 @@ class Symbol(Base):
     start_line: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     end_line: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # New columns for symbol graph
+    qualified_name: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
+    scope: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    is_exported: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

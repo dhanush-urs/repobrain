@@ -890,6 +890,9 @@ def _flow_primary(topo: RepoTopology, hint: str, depth: int) -> dict:
             seen.add(fi["id"])
             ordered.append(fi)
 
+    if len(ordered) < 2:
+        return _empty_flow("primary", selected_fi['name'], f"No downstream execution flow found for '{selected_fi['name']}'. It may be an isolated script or lack local dependencies.")
+
     # Build nodes
     nodes = [_build_flow_node(n) for n in ordered]
 

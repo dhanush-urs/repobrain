@@ -40,7 +40,7 @@ class AskRepoHistoryItem(BaseModel):
     evidence: list | None = None
 
 class AskRepoRequest(BaseModel):
-    question: str = Field(..., min_length=3)
+    question: str = Field(..., min_length=3, max_length=1000)
     top_k: int = Field(default=5, ge=1, le=10)
     session_id: str | None = Field(default=None, description="Optional session ID for multi-turn conversation tracking")
     # File-scoped querying: restrict retrieval to a single file

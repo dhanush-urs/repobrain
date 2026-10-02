@@ -28,21 +28,7 @@ export default async function GuidedDemoPage({ params }: Props) {
         </div>
       </header>
 
-      {initialResult ? (
-        <GuidedDemoClient repoId={repoId} initialResult={initialResult} />
-      ) : (
-        <EmptyState
-          icon={<Presentation size={18} className="opacity-40" />}
-          title="No demo data yet"
-          description="The guided demo walkthrough hasn't been generated for this repository. It will appear here once indexing completes."
-          steps={[
-            { text: "Trigger a full analysis from the Overview page", href: `/repos/${repoId}` },
-            { text: "Ensure the repository is indexed and graph is built" },
-            { text: "Click Regenerate below once analysis completes" },
-          ]}
-          action={<GuidedDemoClient repoId={repoId} initialResult={null} />}
-        />
-      )}
+      <GuidedDemoClient repoId={repoId} initialResult={initialResult} />
     </div>
   );
 }
