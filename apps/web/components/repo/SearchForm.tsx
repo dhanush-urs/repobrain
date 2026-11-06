@@ -236,14 +236,6 @@ export function SearchForm({ repoId, initialQuery = "" }: Props) {
         </Card>
       )}
 
-      {/* Loading */}
-      {loading && (
-        <div className="flex items-center gap-2 text-sm text-slate-400 py-2">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-          Searching…
-        </div>
-      )}
-
       {/* Results */}
       {result && !loading && (
         <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-300">

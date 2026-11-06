@@ -51,8 +51,8 @@ def test_adversarial_massive_repo_stress(db_session):
     assert insights is not None
     assert insights["totalFiles"] == 1000
     
-    found_fastapi = any(item["name"] == "FastAPI" for cat in insights["stack"].values() for item in cat)
-    assert found_fastapi, f"FastAPI not found in stack: {insights['stack']}"
+    found_fastapi = any(item["name"] == "fastapi" for cat in insights["stack"].values() for item in cat)
+    assert found_fastapi, f"fastapi not found in stack: {insights['stack']}"
     assert duration < 5.0  # Should be very fast
 
 
@@ -82,12 +82,12 @@ def test_adversarial_false_positives(db_session):
     insights = service.get_overview_insights(repo.id)
 
     # FastAPI should be primary, not Django or Flask
-    assert insights["primaryFramework"] == "FastAPI"
+    assert insights["primaryFramework"] == "fastapi"
     
     stack = insights["stack"]
     # We should have FastAPI
-    found_fastapi = any(item["name"] == "FastAPI" for cat in stack.values() for item in cat)
-    assert found_fastapi, f"FastAPI not found in stack: {stack}"
+    found_fastapi = any(item["name"] == "fastapi" for cat in stack.values() for item in cat)
+    assert found_fastapi, f"fastapi not found in stack: {stack}"
     
     # Check if Django/Flask were fully suppressed or just deeply penalized
     # It might still exist as 'low confidence' or drop below MIN_CONFIDENCE_THRESHOLD

@@ -444,7 +444,7 @@ class AgentOrchestrator:
         from app.db.models.agent_result import AgentResult
 
         v2_results: dict[str, dict] = {}
-        v2_executor = ThreadPoolExecutor(max_workers=8)
+        v2_executor = ThreadPoolExecutor(max_workers=4)
         
         try:
             v2_futures = {

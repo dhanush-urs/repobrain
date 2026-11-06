@@ -174,7 +174,77 @@ class ArchitectureAgentV2:
         # ── Cycle Detection ──────────────────────────────────────────────────
         cycles = _detect_cycles(adj)
 
-        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        # ── Deterministic Findings (Grounded Evidence) ────────────────────────
+        deterministic_findings: list[Finding] = []
+        for cycle in cycles[:5]:
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Circular dependency in `{cycle[0].rsplit('/', 1)[-1]}`",
+                severity="high",
+                evidence=[Evidence(
+                    file=cycle[0],
+                    start_line=1,
+                    end_line=1,
+                    source_excerpt=f"Cycle: {' -> '.join([p.rsplit('/', 1)[-1] for p in cycle])}",
+                    reason="Circular dependency creates tight coupling and makes modules harder to test and maintain.",
+                )],
+                impact=f"Modules {cycle[0]} and {cycle[-1]} cannot be loaded or tested independently.",
+                recommendation="Break cycle by extracting shared types/interfaces to a common module or using dependency injection.",
+                tags=["architecture", "circular-dependency", "coupling"],
+            ))
+
+        for path, count in sorted(fan_out.items(), key=lambda x: -x[1])[:3]:
+            if count >= 12:
+                deterministic_findings.append(Finding(
+                    agent=self.AGENT_NAME,
+                    finding=f"High outbound coupling in `{path.rsplit('/', 1)[-1]}`",
+                    severity="medium",
+                    evidence=[Evidence(
+                        file=path,
+                        start_line=1,
+                        end_line=1,
+                        reason=f"File imports from {count} different modules across the repository.",
+                    )],
+                    impact="Changes to any imported module may break this file. High maintenance burden.",
+                    recommendation="Refactor using facade pattern or split into smaller single-responsibility components.",
+                    tags=["architecture", "tight-coupling", "maintainability"],
+                ))
+
+        for path, count in sorted(fan_in.items(), key=lambda x: -x[1])[:3]:
+            if count >= 8:
+                deterministic_findings.append(Finding(
+                    agent=self.AGENT_NAME,
+                    finding=f"Architectural hub module in `{path.rsplit('/', 1)[-1]}`",
+                    severity="low",
+                    evidence=[Evidence(
+                        file=path,
+                        start_line=1,
+                        end_line=1,
+                        reason=f"{count} files depend directly on this module.",
+                    )],
+                    impact=f"Wide blast radius: breaking changes here impact {count} dependent files.",
+                    recommendation="Maintain strict backward compatibility, comprehensive test suites, and stable public APIs.",
+                    tags=["architecture", "hub-module", "blast-radius"],
+                ))
+
+        if not deterministic_findings and layers:
+            first_layer_file = layers[0]["example_files"][0] if layers[0]["example_files"] else files[0].path
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Layered architecture with {len(layers)} primary layers",
+                severity="low",
+                evidence=[Evidence(
+                    file=first_layer_file,
+                    start_line=1,
+                    end_line=1,
+                    reason=f"Detected layers: {', '.join(l['name'] for l in layers[:3])}",
+                )],
+                impact="Organized structure separates concerns across architectural boundaries.",
+                recommendation="Maintain separation of concerns and avoid upward dependencies from lower layers.",
+                tags=["architecture", "layers", "design"],
+            ))
+
+        # ── Findings (LLM Synthesis with Deterministic Fallback) ──────────────
         from app.agents.v2.llm_helper import ask_llm_for_findings
         
         # Serialize the context for the LLM
@@ -201,7 +271,9 @@ class ArchitectureAgentV2:
             "Base your findings STRICTLY on the provided data context."
         )
         
-        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
+        findings = ask_llm_for_findings(
+            self.AGENT_NAME, system_prompt, data_context, repo_id, fallback_findings=deterministic_findings
+        )
 
         severity_counts = count_by_severity(findings)
 

@@ -76,6 +76,26 @@ _GENERIC_LABELS: frozenset[str] = frozenset({
     "system software",
 })
 
+# Testing frameworks - NEVER application frameworks
+TESTING_FRAMEWORKS = frozenset({
+    # Python
+    "pytest", "unittest", "nose", "nose2", "tox", "coverage", "hypothesis",
+    "mock", "pytest-mock", "factory_boy", "faker", "freezegun",
+    # JavaScript/TypeScript
+    "jest", "vitest", "mocha", "chai", "cypress", "playwright",
+    "testing-library", "supertest", "karma", "jasmine", "ava",
+    # Java
+    "junit", "testng", "mockito", "assertj", "hamcrest",
+    # Go
+    "testify", "ginkgo", "gomock",
+    # Rust
+    "proptest", "mockall",
+    # C#
+    "xunit", "nunit", "mstest", "moq",
+    # Generic
+    "test", "testing", "spec", "specs",
+})
+
 IGNORED_PATH_SEGMENTS = ["/node_modules/", "/.git/", "/dist/", "/build/", "/coverage/", "/cache/", "/generated/", "/temp/"]
 IGNORED_PATH_PREFIXES = ["node_modules/", ".git/", "dist/", "build/", "coverage/", "cache/", "generated/", "temp/"]
 
@@ -86,6 +106,66 @@ def _build_ignored_paths_filter():
     for prefix in IGNORED_PATH_PREFIXES:
         conditions.append(File.path.startswith(prefix))
     return or_(*conditions)
+
+
+# ── Framework Category and Evidence Tier helpers ───────────────────────────────
+
+def _get_framework_category(fw: str, category: str, evidence_basis: str) -> tuple[str, int]:
+    """
+    Determine framework category and evidence tier.
+    Returns (framework_category, evidence_tier).
+    """
+    fw_lower = fw.lower()
+    
+    # Testing frameworks are always testing_framework (tier 3)
+    if fw_lower in TESTING_FRAMEWORKS:
+        return "testing_framework", 3
+    
+    # Tier 1: Direct structural evidence (application framework)
+    # Check for structural evidence keywords in basis
+    structural_keywords = ["ast", "structural", "decorator", "route", "@app", "@router", "apirouter", 
+                          "fastapi(", "flask(", "django.", "express()", "spring", "@controller", 
+                          "@restcontroller", "@getmapping", "@postmapping", "apirouter("]
+    
+    evidence_lower = evidence_basis.lower()
+    if any(kw in evidence_basis.lower() for kw in ["ast", "structural", "decorator", "route", 
+                                                     "fastapi(", "flask(", "django.", "express(", 
+                                                     "@app.", "@router", "apirouter(", 
+                                                     "@controller", "@restcontroller", 
+                                                     "@getmapping", "@postmapping", "apirouter("]):
+        # Check if it's a known application framework
+        app_frameworks = {"fastapi", "flask", "django", "express", "spring", "spring boot", 
+                         "gin", "chi", "echo", "actix-web", "axum", "fastify", "koa", "hapi",
+                         "nestjs", "hapi", "adonis", "strapi", "play"}
+        if fw_lower in app_frameworks:
+            return "application_framework", 1
+    
+    # Check for testing framework packages (always tier 3)
+    if fw_lower in TESTING_FRAMEWORKS:
+        return "testing_framework", 3
+    
+    # Tier 2: Config/Dependency evidence (framework support)
+    return "framework_support", 2
+
+
+# ---------------------------------------------------------------------------
+# Testing frameworks - NEVER application frameworks
+# ---------------------------------------------------------------------------
+
+# Testing frameworks - NEVER application frameworks
+
+
+IGNORED_PATH_SEGMENTS = ["/node_modules/", "/.git/", "/dist/", "/build/", "/coverage/", "/cache/", "/generated/", "/temp/"]
+IGNORED_PATH_PREFIXES = ["node_modules/", ".git/", "dist/", "build/", "coverage/", "cache/", "generated/", "temp/"]
+
+def _build_ignored_paths_filter():
+    conditions = []
+    for seg in IGNORED_PATH_SEGMENTS:
+        conditions.append(File.path.contains(seg))
+    for prefix in IGNORED_PATH_PREFIXES:
+        conditions.append(File.path.startswith(prefix))
+    return or_(*conditions)
+
 
 class OverviewInsightsService:
     def __init__(self, db: Session):
@@ -189,7 +269,9 @@ class OverviewInsightsService:
             languages.append({"name": "Other", "count": other_count})
 
         # 3. Stack Detection & Classification
-        stack, primary_framework, architecture_mode = self._build_stack(repository_id, repo)
+        stack = {}
+        primary_framework = None
+        architecture_mode = "unknown"
         
         # Classification
         classification = {}
@@ -197,18 +279,22 @@ class OverviewInsightsService:
             import json as _json
             try:
                 _cached = _json.loads(repo.summary)
-                if isinstance(_cached, dict) and _cached.get("_classification_version") == 3:
+                if isinstance(_cached, dict) and _cached.get("_classification_version") == 12:
                     classification = _cached
             except Exception:
                 pass
 
         if not classification:
-            from app.services.repo_classifier import RepoClassifier
+            from app.services.repo_classifier_v2 import NewRepoClassifier
             try:
-                classification = RepoClassifier(self.db).classify(repository_id)
-                classification["_classification_version"] = 3
+                classification = NewRepoClassifier(self.db).classify(repository_id)
+                classification["_classification_version"] = 12
                 import json as _json
                 repo.summary = _json.dumps(classification)
+                # Save primary framework to detected_frameworks for future use
+                pf = classification.get("primary_framework")
+                if pf:
+                    repo.detected_frameworks = pf
                 self.db.commit()
             except Exception as _cls_err:
                 logger.warning("[get_overview_insights] classifier failed: %s", _cls_err)
@@ -217,27 +303,45 @@ class OverviewInsightsService:
         analysis_complete = (total_files > 0 and analysis_state == "READY")
         analysis_confidence = self._derive_confidence(total_files, analyzed_files, symbol_count, edge_count)
 
-        # Merge stack from RepoClassifier which has Evidence Support
-        repo_stack = classification.get("stack", {})
-        for cat, items in repo_stack.items():
-            if cat not in stack:
-                stack[cat] = items
-            else:
-                existing_names = {i["name"].lower() for i in stack[cat]}
-                for item in items:
-                    if item["name"].lower() not in existing_names:
-                        stack[cat].append(item)
-                        
-        if not primary_framework:
-            primary_framework = classification.get("primary_framework")
+        # Use stack strictly from new classifier
+        stack = classification.get("stack", {})
+        primary_framework = classification.get("primary_framework")
+        arch_mode = classification.get("architecture_pattern", "UNKNOWN")
+
+        # Fall back to repo.detected_frameworks when classifier returned nothing
+        if not primary_framework and repo.detected_frameworks:
+            candidates = [fw.strip() for fw in repo.detected_frameworks.split(",") if fw.strip()]
+            valid_candidates = [c for c in candidates if c.lower() not in ("frontend spa", "backend platform", "unknown")]
+            if valid_candidates:
+                primary_framework = valid_candidates[0]
+
+        # Normalize to canonical display names (classifier returns lowercase)
+        _CANONICAL_NAMES = {
+            "fastapi": "FastAPI", "django": "Django", "flask": "Flask",
+            "next": "Next.js", "next.js": "Next.js", "nextjs": "Next.js", "react": "React",
+            "vue": "Vue", "nuxt": "Nuxt", "svelte": "Svelte",
+            "spring": "Spring", "express": "Express", "nestjs": "NestJS",
+            "tensorflow": "TensorFlow", "pytorch": "PyTorch",
+            "celery": "Celery", "docker": "Docker",
+        }
+        if primary_framework:
+            primary_framework = _CANONICAL_NAMES.get(
+                primary_framework.lower(), primary_framework
+            )
+        if arch_mode:
+            arch_mode = arch_mode.lower()
+
 
         for cat, items in stack.items():
             stack[cat] = sorted(items, key=lambda x: x["name"])
 
-        # Build final RepositoryMetadata
+        # Use architecture_mode from _build_stack (already computed)
+        arch_mode = architecture_mode
+
+        # Build final response
         return {
             "totalFiles": total_files,
-            "totalRepositoryFiles": total_files,
+            "totalRepositoryFiles": total_files + excluded_files_count,
             "analyzedSourceFiles": analyzed_files,
             "excludedFiles": excluded_files_count,
             "failedFiles": failed_files,
@@ -245,34 +349,31 @@ class OverviewInsightsService:
             "symbolCount": symbol_count,
             "edgeCount": edge_count,
             "languages": languages,
-            
-            # Identity
-            "repoType": classification.get("repo_type", "Software Repository"),
-            "repoTypeConfidence": classification.get("repo_type_confidence", 0),
-            
-            # Architecture
-            "architecturePattern": classification.get("architecture_pattern") or architecture_mode,
-            "architecturePatternConfidence": classification.get("architecture_pattern_confidence", 0),
+            "repoType": classification.get("repo_type"),
+            "repoTypeConfidence": classification.get("repo_type_confidence"),
+            "architecturePattern": classification.get("architecture_pattern"),
+            "architecturePatternConfidence": classification.get("architecture_pattern_confidence"),
             "architectureEvidence": classification.get("architecture_evidence", []),
-            
-            # Stack (Evidence-backed)
+            "stack": dict(stack),
             "primaryFramework": primary_framework,
-            "stack": stack,
-            
-            # Entry points
-            "entryPoints": classification.get("entry_points", []),
-            
-            # Modules
-            "domainModules": classification.get("domain_modules", []),
-            "circularDeps": classification.get("circular_deps", []),
-            "godModules": classification.get("god_modules", []),
-            
-            # Legacy fields for UI compatibility
-            "architectureMode": architecture_mode,
+            "architectureMode": arch_mode,
             "analysisState": analysis_state,
             "analysisComplete": analysis_complete,
             "analysisConfidence": analysis_confidence,
-            "intelligenceCompleteness": self._derive_completeness(total_files, analyzed_files, symbol_count),
+            "completeness": self._derive_completeness(total_files, analyzed_files, symbol_count),
+        }
+
+    def _empty_response(self) -> dict:
+        return {
+            "totalFiles": 0, "totalRepositoryFiles": 0, "analyzedSourceFiles": 0,
+            "excludedFiles": 0, "failedFiles": 0, "excludedFilesDetails": [],
+            "symbolCount": 0, "edgeCount": 0, "languages": [],
+            "repoType": None, "repoTypeConfidence": None, "architecturePattern": None,
+            "architecturePatternConfidence": None, "architectureEvidence": [],
+            "primaryFramework": None, "stack": {}, "entryPoints": [],
+            "domainModules": [], "circularDeps": [], "godModules": [],
+            "architectureMode": "unknown", "analysisState": "UNKNOWN",
+            "analysisComplete": False, "analysisConfidence": None, "intelligenceCompleteness": None,
         }
 
     def _derive_analysis_state(self, repo_status: str, total_files: int, symbol_count: int) -> str:
@@ -304,6 +405,50 @@ class OverviewInsightsService:
         coverage_ratio = analyzed_files / total_files
         if 0 < coverage_ratio < 0.5 and symbol_count > 0: return "PARTIAL INDEX"
         return None
+
+
+    # ── Framework Category and Evidence Tier helpers ───────────────────────────────
+
+    def _get_framework_category(self, fw: str, category: str, evidence_basis: str) -> tuple[str, int]:
+        """
+        Determine framework category and evidence tier.
+        Returns (framework_category, evidence_tier).
+        """
+        fw_lower = fw.lower()
+        
+        # Testing frameworks are always testing_framework (tier 3)
+        if fw_lower in TESTING_FRAMEWORKS:
+            return "testing_framework", 3
+        
+        # Tier 1: Direct structural evidence (application framework)
+        # Check for structural evidence keywords in basis
+        structural_keywords = ["ast", "structural", "decorator", "route", "@app", "@router", "apirouter", 
+                              "fastapi(", "flask(", "django.", "express()", "spring", "@controller", 
+                              "@restcontroller", "@getmapping", "@postmapping", "apirouter("]
+        
+        evidence_lower = evidence_basis.lower()
+        if any(kw in evidence_basis.lower() for kw in ["ast", "structural", "decorator", "route", 
+                                                        "fastapi(", "flask(", "django.", "express(", 
+                                                        "@app.", "@router", "apirouter(", 
+                                                        "@controller", "@restcontroller", 
+                                                        "@getmapping", "@postmapping", "apirouter("]):
+            # Check if it's a known application framework
+            app_frameworks = {"fastapi", "flask", "django", "express", "spring", "spring boot", 
+                             "gin", "chi", "echo", "actix-web", "axum", "fastify", "koa", "hapi",
+                             "nestjs", "hapi", "adonis", "strapi", "play"}
+            if fw_lower in app_frameworks:
+                return "application_framework", 1
+        
+        # Check for testing framework packages (always tier 3)
+        if fw_lower in TESTING_FRAMEWORKS:
+            return "testing_framework", 3
+        
+        # Tier 2: Config/Dependency evidence (framework support)
+        return "framework_support", 2
+
+
+# Add TESTING_FRAMEWORKS set
+
 
     def _build_stack(self, repository_id: str, repo: Repository) -> tuple[dict[str, list[dict]], str | None, str]:
         ignored_filter = _build_ignored_paths_filter()
@@ -353,8 +498,8 @@ class OverviewInsightsService:
                         "paths": [], "method": "File Extension Analysis"
                     })
 
-        raw_fw = repo.detected_frameworks or ""
-        fw_list = [fw.strip() for fw in raw_fw.split(",") if fw.strip()]
+        primary_framework = repo.detected_frameworks or ""
+        fw_list = [fw.strip() for fw in primary_framework.split(",") if fw.strip()]
         _JUNK_PRIMARY_PATTERNS = re.compile(r'^(--|[\d\.\-]{3,}|[a-f0-9]{7,}|@[a-z]+/[a-z\-]+$)', re.IGNORECASE)
 
         valid_primaries = [fw for fw in fw_list if fw.lower() not in _GENERIC_LABELS and not _JUNK_PRIMARY_PATTERNS.match(fw) and not fw.isdigit() and len(fw) <= 40]
@@ -367,12 +512,18 @@ class OverviewInsightsService:
             if fw_lower in _GENERIC_LABELS or (fw.startswith("@") and "/" in fw) or fw_lower in _CI_TOOLS: continue
             if fw == fw.lower() and " " not in fw and len(fw) <= 20 and not any(kw in fw_lower for kw in ("js", "py", "go", "rb", "rs")): continue
 
+            # Determine category using existing keywords
             category = "Ecosystem"
             for cat, keywords in _FW_CATEGORY_KEYWORDS.items():
                 if any(kw in fw_lower for kw in keywords):
                     category = cat
                     break
 
+            # Determine framework category and evidence tier using new helper
+            # Use a placeholder evidence basis - in reality this should come from actual evidence
+            evidence_basis = f"Manifest parsing: {fw} detected in configuration"
+            framework_category, evidence_tier = self._get_framework_category(fw, category, evidence_basis)
+            
             category_total = {"Backend": backend_files, "Frontend": frontend_files, "Infrastructure": infra_files}.get(category, 0)
             confidence = round(category_total / denom, 3) if category_total > 0 else 0.0
 
@@ -381,11 +532,14 @@ class OverviewInsightsService:
                 stack[category].append({
                     "name": fw, "confidence": max(confidence, 0.5), "status": "INFERRED",
                     "evidence": [f"Declared in repository configuration or manifest"],
-                    "paths": [], "method": "Manifest parsing"
+                    "paths": [], "method": "Manifest parsing",
+                    "framework_category": framework_category,
+                    "evidence_tier": evidence_tier,
                 })
 
+        # Compute architecture mode
         arch_mode = "unknown"
-        has_ts_backend_fw = any(fw in (raw_fw.lower() or "") for fw in _TS_BACKEND_FRAMEWORKS)
+        has_ts_backend_fw = any(fw in ((primary_framework or "").lower()) for fw in _TS_BACKEND_FRAMEWORKS)
         if total_categorized > 0:
             b_rat = backend_files / total_categorized
             f_rat = frontend_files / total_categorized
@@ -397,17 +551,35 @@ class OverviewInsightsService:
             elif backend_files > 0 and frontend_files > 0:
                 arch_mode = "backend_service" if b_rat / f_rat >= 5.0 else "fullstack"
 
-        return dict(stack), primary_framework, arch_mode
+        architecture_mode = arch_mode
+        return dict(stack), primary_framework, architecture_mode
 
-    def _empty_response(self) -> dict:
-        return {
-            "totalFiles": 0, "totalRepositoryFiles": 0, "analyzedSourceFiles": 0,
-            "excludedFiles": 0, "failedFiles": 0, "excludedFilesDetails": [],
-            "symbolCount": 0, "edgeCount": 0, "languages": [],
-            "repoType": None, "repoTypeConfidence": None, "architecturePattern": None,
-            "architecturePatternConfidence": None, "architectureEvidence": [],
-            "primaryFramework": None, "stack": {}, "entryPoints": [],
-            "domainModules": [], "circularDeps": [], "godModules": [],
-            "architectureMode": "unknown", "analysisState": "UNKNOWN",
-            "analysisComplete": False, "analysisConfidence": None, "intelligenceCompleteness": None,
+    def _derive_analysis_state(self, repo_status: str, total_files: int, symbol_count: int) -> str:
+        status = repo_status.lower()
+        if status in ("failed", "error"):
+            return "ERROR"
+        if status in ("ready", "embedded") and total_files > 0:
+            return "READY"
+        stage_map = {
+            "cloning": "CLONING", "classifying": "SCANNING", "indexing": "SCANNING",
+            "parsing": "PARSING", "parsed": "PARSING", "ingesting": "PARSING",
+            "embedding": "EMBEDDING", "embedded": "EMBEDDING", "finalizing": "EMBEDDING",
+            "running": "CLONING", "retrying": "CLONING",
         }
+        return stage_map.get(status, "UNKNOWN")
+
+    def _derive_confidence(self, total_files: int, analyzed_files: int, symbol_count: int, edge_count: int) -> str | None:
+        if total_files == 0: return None
+        coverage_ratio = analyzed_files / total_files
+        has_symbols = symbol_count > 0
+        has_edges = edge_count > 0
+        if coverage_ratio >= 0.7 and has_symbols and has_edges: return "HIGH"
+        if coverage_ratio >= 0.3 or has_symbols: return "MEDIUM"
+        if total_files > 0: return "LOW"
+        return None
+
+    def _derive_completeness(self, total_files: int, analyzed_files: int, symbol_count: int) -> str | None:
+        if total_files == 0: return None
+        coverage_ratio = analyzed_files / total_files
+        if 0 < coverage_ratio < 0.5 and symbol_count > 0: return "PARTIAL INDEX"
+        return None

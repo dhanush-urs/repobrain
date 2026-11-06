@@ -23,6 +23,7 @@ type ImpactResult = {
   status?: string;
   summary?: string;
   impact_summary?: string;
+  risk_level?: string;
   total_impacted?: number;
   high_impact?: ImpactNode[];
   medium_impact?: ImpactNode[];
@@ -98,8 +99,9 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
     ? safeRepoFiles.filter(f => f?.path?.toLowerCase().includes(query.toLowerCase())).slice(0, 8)
     : safeRepoFiles.slice(0, 8);
 
-  async function handleSimulate() {
-    if (!query.trim()) return;
+  async function handleSimulate(targetValue?: string) {
+    const val = (targetValue !== undefined ? targetValue : query).trim();
+    if (!val) return;
     setSimulating(true);
     setError(null);
     setResult(null);
@@ -110,8 +112,8 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           target: {
-            type: (query.includes("/") || query.trim().match(/\.[a-zA-Z0-9]+$/)) ? "file" : "function",
-            value: query.trim(),
+            type: (val.includes("/") || val.match(/\.[a-zA-Z0-9]+$/)) ? "file" : "function",
+            value: val,
           },
         }),
       });
@@ -132,11 +134,30 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
     }
   }
 
+  React.useEffect(() => {
+    if (initialTarget && initialTarget.trim()) {
+      handleSimulate(initialTarget.trim());
+    }
+  }, [initialTarget]);
+
   const allImpacted = [
     ...(result?.high_impact ?? []),
     ...(result?.medium_impact ?? []),
     ...(result?.low_impact ?? []),
   ];
+
+  const overallRisk = React.useMemo(() => {
+    if (result?.status === "TARGET_NOT_FOUND") return "UNKNOWN";
+    if (result?.risk_level) {
+      return result.risk_level.toUpperCase();
+    }
+    if ((result?.high_impact?.length ?? 0) > 0) return "HIGH";
+    if ((result?.medium_impact?.length ?? 0) > 0) return "MEDIUM";
+    if ((result?.blast_radius?.direct_dependents ?? 0) >= 3) return "MEDIUM";
+    if (result?.is_entrypoint) return "MEDIUM";
+    if ((result?.total_impacted === 0 && (result?.likely_breakages?.length ?? 0) > 0)) return "HIGH";
+    return "LOW";
+  }, [result]);
 
   const pathsAffected = result?.execution_impact?.paths_affected ?? 0;
   const criticalFlows = result?.execution_impact?.critical_flows ?? [];
@@ -292,24 +313,16 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                   <span
                     className={cn(
                       "text-2xl font-medium tracking-tighter",
-                      result.status === "TARGET_NOT_FOUND" ? "text-critical" :
-                      (result.high_impact?.length ?? 0) > 0
+                      overallRisk === "HIGH"
                         ? "text-critical"
-                        : (result.medium_impact?.length ?? 0) > 0
+                        : overallRisk === "MEDIUM"
                         ? "text-warning"
-                        : (result.total_impacted === 0 && result.likely_breakages && result.likely_breakages.length > 0)
+                        : overallRisk === "UNKNOWN"
                         ? "text-critical"
                         : "text-success"
                     )}
                   >
-                    {result.status === "TARGET_NOT_FOUND" ? "NOT FOUND" :
-                     (result.high_impact?.length ?? 0) > 0
-                      ? "HIGH"
-                      : (result.medium_impact?.length ?? 0) > 0
-                      ? "MEDIUM"
-                      : (result.total_impacted === 0 && result.likely_breakages && result.likely_breakages.length > 0)
-                      ? "HIGH"
-                      : "LOW"}
+                    {overallRisk}
                   </span>
                 </div>
               </div>
@@ -334,8 +347,13 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                 </h2>
                 <div className="space-y-3">
                   {allImpacted.slice(0, 8).map((item, i) => {
-                    const isHigh = (result.high_impact ?? []).includes(item);
-                    const isMed = (result.medium_impact ?? []).includes(item);
+                    const isHigh =
+                      (result.high_impact ?? []).some((h) => h.file === item.file && h.function === item.function) ||
+                      (item.risk_score ?? 0) >= 6.0;
+                    const isMed =
+                      !isHigh &&
+                      ((result.medium_impact ?? []).some((m) => m.file === item.file && m.function === item.function) ||
+                      (item.risk_score ?? 0) >= 3.5);
                     const tone = isHigh
                       ? "critical"
                       : isMed

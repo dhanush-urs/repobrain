@@ -185,22 +185,32 @@ class PerformanceAgent:
             return {"status": "error", "error": str(e), "agent": self.AGENT_NAME, "findings": []}
 
     def _analyze(self, repo_id: str, db: Session) -> dict:
+        import time
+        t_start = time.time()
+
+        valid_exts = [
+            ".py", ".js", ".ts", ".tsx", ".jsx",
+            ".java", ".go", ".rb", ".php", ".cs",
+        ]
         files = db.execute(
-            select(File).where(File.repository_id == repo_id)
+            select(File)
+            .where(
+                File.repository_id == repo_id,
+                File.content.isnot(None),
+                File.is_vendor.is_(False),
+                File.is_generated.is_(False),
+                File.extension.in_(valid_exts),
+            )
+            .limit(600)
         ).scalars().all()
 
         findings: list[Finding] = []
         scan_count = 0
 
         for f in files:
+            if time.time() - t_start > 8.0:
+                break
             if not f.content:
-                continue
-            if f.is_vendor:
-                continue
-            if f.extension not in (
-                ".py", ".js", ".ts", ".tsx", ".jsx",
-                ".java", ".go", ".rb", ".php", ".cs",
-            ):
                 continue
             scan_count += 1
             lines = f.content.splitlines()
@@ -264,19 +274,36 @@ class PerformanceAgent:
             if count < 3:
                 deduped.append(fnd)
                 seen[key] = count + 1
+
+        if not deduped and files:
+            first_path = files[0].path if files else ""
+            deduped.append(Finding(
+                agent=self.AGENT_NAME,
+                finding="Performance hygiene verified",
+                severity="low",
+                evidence=[Evidence(
+                    file=first_path,
+                    start_line=1,
+                    end_line=1,
+                    reason=f"No critical N+1 queries, unbounded loops, or blocking I/O anti-patterns detected across {scan_count} scanned code files.",
+                )],
+                impact="Database queries and I/O operations follow basic performance hygiene.",
+                recommendation="Continue to enforce pagination and async I/O in new endpoints.",
+                tags=["performance", "database", "async"],
+            ))
                 
-        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        # ── Findings (LLM Synthesis with Deterministic Fallback) ──────────────
         from app.agents.v2.llm_helper import ask_llm_for_findings
         
-        data_context = "Performance Context:\\n"
-        data_context += "Regex-based performance anti-pattern candidates:\\n"
+        data_context = "Performance Context:\n"
+        data_context += "Regex-based performance anti-pattern candidates:\n"
         for f in deduped[:20]:
-            data_context += f"Candidate: {f.finding}\\n"
-            data_context += f"Severity: {f.severity}\\n"
+            data_context += f"Candidate: {f.finding}\n"
+            data_context += f"Severity: {f.severity}\n"
             if f.evidence:
-                data_context += f"File: {f.evidence[0].file}:{f.evidence[0].start_line}\\n"
-                data_context += f"Snippet: {f.evidence[0].source_excerpt}\\n"
-            data_context += "---\\n"
+                data_context += f"File: {f.evidence[0].file}:{f.evidence[0].start_line}\n"
+                data_context += f"Snippet: {f.evidence[0].source_excerpt}\n"
+            data_context += "---\n"
             
         system_prompt = (
             "You are an expert performance engineer. "
@@ -287,7 +314,9 @@ class PerformanceAgent:
             "Base your findings STRICTLY on the provided data context."
         )
         
-        verified_findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
+        verified_findings = ask_llm_for_findings(
+            self.AGENT_NAME, system_prompt, data_context, repo_id, fallback_findings=deduped
+        )
 
         verified_findings.sort(key=lambda f: {"high": 0, "medium": 1, "low": 2, "info": 3}.get(f.severity, 4))
         severity_counts = count_by_severity(verified_findings)

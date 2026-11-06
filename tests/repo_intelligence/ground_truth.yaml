@@ -1,0 +1,37 @@
+
+Click:
+    primary_purpose: CLI
+Requests:
+    primary_purpose: LIBRARY
+Pydantic:
+    primary_purpose: LIBRARY
+Werkzeug:
+    primary_purpose: LIBRARY
+Flask:
+    primary_purpose: FRAMEWORK
+HTTPX:
+    primary_purpose: LIBRARY
+Ruff:
+    primary_purpose: TOOL
+Black:
+    primary_purpose: TOOL
+Starlette:
+    primary_purpose: FRAMEWORK
+Jinja:
+    primary_purpose: LIBRARY
+MarkupSafe:
+    primary_purpose: LIBRARY
+CPython:
+    primary_purpose: LANGUAGE_RUNTIME
+Django:
+    primary_purpose: FRAMEWORK
+Uvicorn:
+    primary_purpose: SERVER
+FastAPI:
+    primary_purpose: FRAMEWORK
+typing_extensions:
+    primary_purpose: LIBRARY
+Vue:
+    primary_purpose: FRAMEWORK
+Nest:
+    primary_purpose: FRAMEWORK

@@ -32,18 +32,23 @@ class Settings(BaseSettings):
     GITHUB_WEBHOOK_SECRET: str | None = None
 
     # CORS
-    CORS_ORIGINS: str = "http://localhost:3000"
+    CORS_ORIGINS: str = "http://localhost:3000,http://localhost,http://127.0.0.1:3000,http://127.0.0.1"
 
     @property
     def cors_origins_list(self) -> list[str]:
+        base = ["http://localhost:3000", "http://localhost", "http://127.0.0.1:3000", "http://127.0.0.1"]
         if not self.CORS_ORIGINS:
-            return []
+            return base
         if self.CORS_ORIGINS == "*":
             return ["*"]
-        return [o.strip() for o in self.CORS_ORIGINS.split(",")]
+        origins = [o.strip() for o in self.CORS_ORIGINS.split(",")]
+        for b in base:
+            if b not in origins:
+                origins.append(b)
+        return origins
 
     # Provider selection
-    LLM_PROVIDER: str = "gemini"           # gemini | nvidia | ollama | none
+    LLM_PROVIDER: str = "nvidia"           # nvidia | ollama | gemini | none
     EMBEDDING_PROVIDER: str = "local"      # local | gemini
 
     # Gemini

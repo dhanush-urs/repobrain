@@ -201,21 +201,107 @@ class ReliabilityAgent:
                 "evidence": f"{len(docker_files)} Docker file(s) found",
             })
 
-        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        # ── Deterministic Findings (Grounded Evidence) ────────────────────────
+        deterministic_findings: list[Finding] = []
+        for sh in silent_handlers[:4]:
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Silent exception swallowed in `{sh['file'].rsplit('/', 1)[-1]}`",
+                severity="high",
+                evidence=[Evidence(
+                    file=sh["file"],
+                    start_line=sh["line"],
+                    end_line=sh["line"],
+                    source_excerpt=sh["description"],
+                    reason=f"Silent exception handler at line {sh['line']}.",
+                )],
+                impact="Exceptions are caught and ignored, masking critical failures and making debugging difficult.",
+                recommendation="Add error logging or re-raise the exception after handling.",
+                tags=["reliability", "error-handling", "silent-failure"],
+            ))
+
+        for ic in invalid_configs[:3]:
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Invalid configuration file: `{ic['file'].rsplit('/', 1)[-1]}`",
+                severity="high",
+                evidence=[Evidence(
+                    file=ic["file"],
+                    start_line=1,
+                    end_line=1,
+                    source_excerpt=ic["error"][:150],
+                    reason="Config file failed validation/parsing.",
+                )],
+                impact="Malformed configuration can crash application boot or lead to undefined runtime behavior.",
+                recommendation=f"Fix syntax error in configuration file: {ic['error']}",
+                tags=["reliability", "configuration"],
+            ))
+
+        if not test_files and non_test_code:
+            first_code_file = non_test_code[0].path if non_test_code else (files[0].path if files else "")
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding="Missing automated test suite",
+                severity="high",
+                evidence=[Evidence(
+                    file=first_code_file,
+                    start_line=1,
+                    end_line=1,
+                    reason=f"0 test files found for {len(non_test_code)} source code files.",
+                )],
+                impact="Code regressions and edge-case bugs cannot be automatically detected.",
+                recommendation="Implement automated tests using pytest, jest, or standard testing frameworks.",
+                tags=["reliability", "testing"],
+            ))
+
+        if not ci_file and len(non_test_code) >= 5:
+            first_code_file = non_test_code[0].path if non_test_code else (files[0].path if files else "")
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding="Missing CI/CD pipeline",
+                severity="medium",
+                evidence=[Evidence(
+                    file=first_code_file,
+                    start_line=1,
+                    end_line=1,
+                    reason="No GitHub Actions, GitLab CI, or CI configuration files found in repository root.",
+                )],
+                impact="Pull requests and commits are not automatically tested before merging.",
+                recommendation="Configure GitHub Actions or CI/CD workflow to run automated linting and tests.",
+                tags=["reliability", "ci-cd"],
+            ))
+
+        if not deterministic_findings and files:
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding="Repository health verified",
+                severity="low",
+                evidence=[Evidence(
+                    file=files[0].path,
+                    start_line=1,
+                    end_line=1,
+                    reason=f"Basic repository structure verified across {len(files)} files.",
+                )],
+                impact="No critical reliability anti-patterns detected in static analysis.",
+                recommendation="Maintain test coverage and continuous integration checks.",
+                tags=["reliability", "health"],
+            ))
+
+        # ── Findings (LLM Synthesis with Deterministic Fallback) ──────────────
         from app.agents.v2.llm_helper import ask_llm_for_findings
         
-        data_context = "Reliability Context:\\n"
-        data_context += f"Test Files: {len(test_files)}\\n"
-        data_context += f"Source Files: {len(non_test_code)}\\n"
-        data_context += f"Dependency Files Found: {dep_files_found}\\n"
-        data_context += f"CI/CD Config Found: {ci_file}\\n"
-        data_context += f"Silent Exceptions (Sample):\\n"
+        data_context = "Reliability Context:\n"
+        data_context += f"Test Files: {len(test_files)}\n"
+        data_context += f"Source Files: {len(non_test_code)}\n"
+        data_context += f"Dependency Files Found: {dep_files_found}\n"
+        data_context += f"CI/CD Config Found: {ci_file}\n"
+        data_context += f"Silent Exceptions (Sample):\n"
         for sh in silent_handlers[:20]:
-             data_context += f"  {sh['file']}:{sh['line']} - {sh['description']}\\n"
+             data_context += f"  {sh['file']}:{sh['line']} - {sh['description']}\n"
              
-        data_context += "Invalid Config Files:\\n"
+        data_context += "Invalid Config Files:\n"
         for ic in invalid_configs:
-             data_context += f"  {ic['file']}: {ic['error']}\\n"
+             data_context += f"  {ic['file']}: {ic['error']}\n"
              
         system_prompt = (
             "You are an expert site reliability engineer analyzing a codebase's health metrics. "
@@ -225,7 +311,9 @@ class ReliabilityAgent:
             "Base your findings STRICTLY on the provided data context."
         )
         
-        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
+        findings = ask_llm_for_findings(
+            self.AGENT_NAME, system_prompt, data_context, repo_id, fallback_findings=deterministic_findings
+        )
 
         # ── Runtime checks (SANDBOX_UNAVAILABLE) ─────────────────────────────
         for check_name in ["Build", "Tests (execution)", "Lint", "Type check", "API smoke test"]:

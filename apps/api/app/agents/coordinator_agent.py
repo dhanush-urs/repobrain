@@ -209,6 +209,15 @@ def _deterministic_synthesis(arch: dict, flow: dict, risk: dict, test: dict) -> 
             "these are on critical execution paths, high-risk, and untested."
         )
 
+    if not recommendations:
+        if test_ratio < 0.5:
+            recommendations.append("Increase automated test coverage across core application workflows.")
+        else:
+            recommendations.append("Maintain code quality and monitor dependency blast radius.")
+
+    if not insights:
+        insights.append(f"Repository consists of {total_files} files with {primary_lang} as the primary language.")
+
     # Health score — explicit weighted formula for transparency
     # Weights: architecture 30%, testing 20%, connectivity 20%, risk 15%, flow_confidence 15%
     HEALTH_WEIGHTS = {

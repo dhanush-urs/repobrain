@@ -23,6 +23,17 @@ class EvidenceStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+class RepoStructure(str, Enum):
+    """Repository structure classification category."""
+
+    MONOREPO = "monorepo"
+    SINGLE_PACKAGE = "single_package"
+    MODULAR = "modular"
+    LAYERED = "layered"
+    SERVICE = "service"
+    UNKNOWN = "unknown"
+
+
 class EvidenceSourceType(str, Enum):
     """Type of evidence source."""
 
@@ -50,6 +61,9 @@ class EvidenceSourceType(str, Enum):
     FILE_KIND_CONFIG = "file_kind_config"
     FILE_KIND_DOCS = "file_kind_docs"
     CONFIG = "config"
+    CONFIG_FILE = "config_file"
+    CONFIG_ANALYSIS = "config_analysis"
+    DATABASE = "database"
     TEST = "test"
     IMPORT = "import"
     DOCKER_FILE = "docker_file"
@@ -139,16 +153,19 @@ class RepositoryIdentity(BaseModel):
     config_files: int = 0
     manifests: List[str] = Field(default_factory=list)
     readme_present: bool = False
+    structure: Optional[str] = None  # monorepo, single_package, modular, layered, service
 
 
 class TechnologyItem(BaseModel):
     """A single technology with provenance."""
 
     name: str
-    category: str  # "language", "framework", "database", "infrastructure", "ai_ml", "queue"
+    category: str  # "language", "framework", "database", "infrastructure", "ai_ml", "queue", "testing_framework"
     status: EvidenceStatus = EvidenceStatus.UNKNOWN
     evidence: List[EvidenceRef] = Field(default_factory=list)
     version: Optional[str] = None
+    framework_category: Optional[str] = None  # "application_framework", "testing_framework", "library", "framework_support", "integration", "build_tool", "runtime", "infrastructure"
+    evidence_tier: Optional[int] = None  # Evidence tier of the strongest evidence
 
 
 class TechnologyEvidence(BaseModel):
@@ -161,6 +178,7 @@ class TechnologyEvidence(BaseModel):
     ai_ml: List[TechnologyItem] = Field(default_factory=list)
     queues: List[TechnologyItem] = Field(default_factory=list)
     orms: List[TechnologyItem] = Field(default_factory=list)
+    testing_frameworks: List[TechnologyItem] = Field(default_factory=list)
     total_languages: int = 0
     total_frameworks: int = 0
 
@@ -168,9 +186,18 @@ class TechnologyEvidence(BaseModel):
         self.languages.append(TechnologyItem(name=name, category="language", status=status, evidence=evidence, version=version))
         self.total_languages = len(self.languages)
 
-    def add_framework(self, name: str, status: EvidenceStatus, evidence: List[EvidenceRef], version: Optional[str] = None):
-        self.frameworks.append(TechnologyItem(name=name, category="framework", status=status, evidence=evidence, version=version))
+    def add_framework(self, name: str, status: EvidenceStatus, evidence: List[EvidenceRef], version: Optional[str] = None, framework_category: Optional[str] = None, evidence_tier: Optional[int] = None):
+        self.frameworks.append(TechnologyItem(
+            name=name, category="framework", status=status, evidence=evidence, version=version,
+            framework_category=framework_category, evidence_tier=evidence_tier
+        ))
         self.total_frameworks = len(self.frameworks)
+
+    def add_testing_framework(self, name: str, status: EvidenceStatus, evidence: List[EvidenceRef], version: Optional[str] = None, evidence_tier: Optional[int] = None):
+        self.testing_frameworks.append(TechnologyItem(
+            name=name, category="testing_framework", status=status, evidence=evidence, version=version,
+            framework_category="testing_framework", evidence_tier=evidence_tier
+        ))
 
     def add_database(self, name: str, status: EvidenceStatus, evidence: List[EvidenceRef], version: Optional[str] = None):
         self.databases.append(TechnologyItem(name=name, category="database", status=status, evidence=evidence, version=version))
@@ -261,6 +288,7 @@ class SystemTypeEvidence(BaseModel):
     confidence: int = 0
     evidence: List[EvidenceRef] = Field(default_factory=list)
     alternatives: List[SystemTypeItem] = Field(default_factory=list)
+    structure: Optional[str] = None  # monorepo, single_package, modular, layered, service
 
     def set_type(self, type_: str, confidence: int, evidence: List[EvidenceRef]):
         self.type = type_

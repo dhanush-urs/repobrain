@@ -149,7 +149,93 @@ class DependencyAgentV2:
             })
         blast_radius_records.sort(key=lambda r: -r["transitive_dependents"])
 
-        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        # ── Deterministic Findings (Grounded Evidence) ────────────────────────
+        deterministic_findings: list[Finding] = []
+        for r in blast_radius_records[:4]:
+            if r["transitive_dependents"] >= 3:
+                deterministic_findings.append(Finding(
+                    agent=self.AGENT_NAME,
+                    finding=f"High blast radius component: `{r['file'].rsplit('/', 1)[-1]}`",
+                    severity="high" if r["transitive_dependents"] >= 15 else "medium",
+                    evidence=[Evidence(
+                        file=r["file"],
+                        start_line=1,
+                        end_line=1,
+                        reason=f"{r['transitive_dependents']} transitive dependents ({r['fan_in']} direct dependents).",
+                    )],
+                    impact=f"Any breaking change or regression in `{r['file']}` impacts {r['transitive_dependents']} downstream components.",
+                    recommendation="Ensure extensive regression tests and semantic versioning for public interfaces of this module.",
+                    tags=["dependency", "blast-radius", "impact"],
+                ))
+
+        for cycle in cycles_found[:3]:
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Circular dependency chain in `{cycle[0].rsplit('/', 1)[-1]}`",
+                severity="high",
+                evidence=[Evidence(
+                    file=cycle[0],
+                    start_line=1,
+                    end_line=1,
+                    source_excerpt=" -> ".join([p.rsplit('/', 1)[-1] for p in cycle]),
+                    reason="Circular module reference.",
+                )],
+                impact="Circular dependencies introduce subtle runtime initialization bugs and tightly couple modules.",
+                recommendation="Decouple modules by introducing an abstract interface or event-driven communication.",
+                tags=["dependency", "circular-dependency"],
+            ))
+
+        high_fanout = sorted([(p, c) for p, c in fan_out.items() if c >= _HIGH_FAN_OUT_THRESHOLD], key=lambda x: -x[1])[:5]
+        for p, fo in high_fanout[:3]:
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Excessive outbound dependencies: `{p.rsplit('/', 1)[-1]}`",
+                severity="medium",
+                evidence=[Evidence(
+                    file=p,
+                    start_line=1,
+                    end_line=1,
+                    reason=f"Module imports {fo} dependencies directly.",
+                )],
+                impact="High coupling makes this module brittle to changes in any of its imported dependencies.",
+                recommendation="Reduce coupling by applying dependency inversion or splitting responsibilities.",
+                tags=["dependency", "coupling"],
+            ))
+
+        if not deterministic_findings and blast_radius_records:
+            r = blast_radius_records[0]
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Primary dependency anchor: `{r['file'].rsplit('/', 1)[-1]}`",
+                severity="low",
+                evidence=[Evidence(
+                    file=r["file"],
+                    start_line=1,
+                    end_line=1,
+                    reason=f"{r['fan_in']} direct dependents, {r['transitive_dependents']} transitive dependents.",
+                )],
+                impact="Core anchor in the project's dependency graph.",
+                recommendation="Maintain clean module boundaries and stable exports.",
+                tags=["dependency", "architecture"],
+            ))
+        elif not deterministic_findings and files:
+            first_path = files[0].path if files else ""
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding="Dependency graph verified",
+                severity="low",
+                evidence=[Evidence(
+                    file=first_path,
+                    start_line=1,
+                    end_line=1,
+                    reason=f"Analyzed {len(edges)} dependency edges across {len(files)} files. No severe circular dependencies or high-risk coupling hubs detected.",
+                )],
+                impact="Module dependency structures maintain clean architectural separation.",
+                recommendation="Continue to maintain modular boundaries between components.",
+                tags=["dependency", "graph", "modularity"],
+            ))
+
+        # ── Findings (LLM Synthesis with Deterministic Fallback) ──────────────
         from app.agents.v2.llm_helper import ask_llm_for_findings
         
         data_context = "Dependency Context:\n"
@@ -158,7 +244,6 @@ class DependencyAgentV2:
             data_context += f"  {r['file']}: {r['transitive_dependents']} transitive dependents ({r['fan_in']} direct)\n"
             
         data_context += "High Fan-out (Coupling):\n"
-        high_fanout = sorted([(p, c) for p, c in fan_out.items() if c >= _HIGH_FAN_OUT_THRESHOLD], key=lambda x: -x[1])[:5]
         for p, fo in high_fanout:
             data_context += f"  {p}: {fo} outbound imports\n"
             
@@ -173,7 +258,9 @@ class DependencyAgentV2:
             "Base your findings STRICTLY on the provided data context."
         )
         
-        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
+        findings = ask_llm_for_findings(
+            self.AGENT_NAME, system_prompt, data_context, repo_id, fallback_findings=deterministic_findings
+        )
 
         severity_counts = count_by_severity(findings)
 

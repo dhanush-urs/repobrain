@@ -319,6 +319,31 @@ class RepositoryBrainService:
                 else:
                     status = EvidenceStatus.INFERRED
                 
+                # Determine framework category based on category and evidence
+                framework_category = "framework_support"  # default
+                evidence_tier = 2  # default tier 2 for overview insights
+                
+                # Tier 1: Direct structural evidence from overview insights (source code analysis)
+                # Check if there's structural evidence from AST/flow trace
+                evidence_basis = item.get("evidence", ["Detected in stack"])[0]
+                if "ast" in evidence_basis.lower() or "structural" in evidence_basis.lower() or "decorator" in evidence_basis.lower() or "route" in evidence_basis.lower():
+                    framework_category = "application_framework"
+                    evidence_tier = 1
+                elif category in ("Backend", "Frontend"):
+                    # Category-based classification for known frameworks
+                    if item["name"].lower() in {"fastapi", "flask", "django", "express", "spring", "spring boot", "gin", "chi", "echo", "actix-web", "axum"}:
+                        framework_category = "application_framework"
+                        evidence_tier = 1
+                    else:
+                        framework_category = "framework_support"
+                        evidence_tier = 2
+                elif category in ("Testing", "Test"):
+                    framework_category = "testing_framework"
+                    evidence_tier = 3
+                else:
+                    framework_category = "framework_support"
+                    evidence_tier = 2
+                
                 tech.add_framework(
                     name=item["name"],
                     status=status,
@@ -328,7 +353,9 @@ class RepositoryBrainService:
                         basis=f"Framework detected in {category}: {item.get('evidence', ['Detected in stack'])[0]}",
                         details=item.get("method", "Stack classification")
                     )],
-                    version=None
+                    version=None,
+                    framework_category=framework_category,
+                    evidence_tier=evidence_tier
                 )
 
         # Database/ORM detection from overview insights
@@ -363,7 +390,9 @@ class RepositoryBrainService:
                     file="primary_framework_detection",
                     basis="Primary framework detected from manifests and imports"
                 )],
-                version=None
+                version=None,
+                framework_category="application_framework",  # Primary framework is always application framework
+                evidence_tier=1
             )
 
         return tech

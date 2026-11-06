@@ -348,6 +348,8 @@ class BlueprintService:
                         for e in item.evidence
                     ],
                     version=item.version,
+                    framework_category=getattr(item, 'framework_category', None),
+                    evidence_tier=getattr(item, 'evidence_tier', None),
                 )
                 for item in items
             ]
@@ -360,10 +362,11 @@ class BlueprintService:
             ai_ml=map_items(tech.ai_ml),
             queues=map_items(tech.queues),
             orms=map_items(tech.orms),
+            testing_frameworks=map_items(tech.testing_frameworks),
         )
 
         # Backward-compat flat lists
-        stack.backend = [item.name for item in stack.frameworks if item.category == "framework"]
+        stack.backend = [item.name for item in stack.frameworks if getattr(item, 'framework_category', None) == "application_framework"]
         stack.database = [item.name for item in stack.databases]
         stack.frontend = [item.name for item in stack.frameworks if "frontend" in item.category.lower() or "react" in item.name.lower() or "vue" in item.name.lower() or "angular" in item.name.lower()]
         stack.ai = [item.name for item in stack.ai_ml]

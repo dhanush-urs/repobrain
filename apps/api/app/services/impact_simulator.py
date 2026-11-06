@@ -30,14 +30,14 @@ ImpactLevel = Literal["high", "medium", "low"]
 
 # Scoring constants
 _W_CALL       = 5.0
-_W_API        = 4.0
+_W_API        = 4.5
 _W_EXEC_PATH  = 3.0
-_W_IMPORT     = 2.0
+_W_IMPORT     = 3.0
 _W_VERIFIED   = 1.0
 _W_MULTI_PATH = 2.0
 _MAX_DEPTH    = 3
-_RISK_HIGH    = 7.0
-_RISK_MEDIUM  = 4.0
+_RISK_HIGH    = 6.0
+_RISK_MEDIUM  = 3.5
 
 
 def _clamp(v: float, lo: float = 0.0, hi: float = 10.0) -> float:
@@ -45,9 +45,9 @@ def _clamp(v: float, lo: float = 0.0, hi: float = 10.0) -> float:
 
 
 def _impact_level(score: float) -> ImpactLevel:
-    if score >= 7.0:
+    if score >= _RISK_HIGH:
         return "high"
-    if score >= 4.0:
+    if score >= _RISK_MEDIUM:
         return "medium"
     return "low"
 
@@ -60,51 +60,56 @@ def _score_node(
     depth: int,
 ) -> float:
     """
-    Execution-aware risk scoring.
-
-    Priority order (runtime > static):
-      1. Direct call edges          (+5)
-      2. API route handlers         (+4)
-      3. In a live execution path   (+3)
-      4. Import edges               (+2)
-      5. Verified by AST            (+1)
-      6. Multi-path bonus           (+2 if paths_count > 1)
-
-    Depth penalty: score × max(0.4, 1 − depth × 0.2)
+    Execution-aware risk scoring with case-insensitive robust edge classification.
     """
-    raw = 0.0
+    raw = 2.0  # Base risk for any directly or transitively affected component
 
-    if edge_type == "call":
-        raw += 5.0
-    elif edge_type in ("api", "route_to_service"):
-        raw += 4.0
-    elif edge_type in ("import", "from_import", "symbol", "uses_symbol"):
+    etype = (edge_type or "").lower().strip()
+
+    # Call / invocation / construction / handlers
+    if any(k in etype for k in ("call", "construct", "handle", "return", "throw")):
+        raw += _W_CALL
+    # API endpoints / HTTP routes / pipeline transitions
+    elif any(k in etype for k in ("api", "route", "service", "pipeline")):
+        raw += _W_API
+    # Imports / exports / symbol usages / accesses
+    elif any(k in etype for k in ("import", "export", "symbol", "access", "read", "write")):
+        raw += _W_IMPORT
+    else:
         raw += 2.0
 
     if in_execution_path:
-        raw += 3.0
+        raw += _W_EXEC_PATH
 
     if verified:
-        raw += 1.0
+        raw += _W_VERIFIED
 
     if paths_count > 1:
-        raw += 2.0
+        raw += _W_MULTI_PATH
 
-    depth_factor = max(0.4, 1.0 - depth * 0.2)
+    # Depth penalty: direct impact (depth 1) is full strength, depth 2 is 0.75, depth >= 3 is 0.5
+    if depth <= 1:
+        depth_factor = 1.0
+    elif depth == 2:
+        depth_factor = 0.75
+    else:
+        depth_factor = max(0.4, 1.0 - depth * 0.2)
+
     return round(_clamp(raw * depth_factor), 2)
 
 
 def _reason_string(edge_type: str, src_ref: str | None, tgt_ref: str | None) -> str:
     tgt_name = tgt_ref.split(".")[-1] if tgt_ref else "target"
-    src_name = src_ref or "this file"
-    if edge_type == "call":
-        return f"{src_name}() calls {tgt_name}()"
-    if edge_type in ("api", "route_to_service"):
-        return f"API handler {src_name}() serves route using {tgt_name}"
-    if edge_type in ("import", "from_import"):
+    src_name = src_ref or "this component"
+    etype = (edge_type or "").lower().strip()
+    if any(k in etype for k in ("call", "construct", "handle")):
+        return f"{src_name}() calls/invokes {tgt_name}()"
+    if any(k in etype for k in ("api", "route")):
+        return f"API endpoint/route in {src_name} depends on {tgt_name}"
+    if "import" in etype:
         return f"imports {tgt_name} from target"
-    if edge_type in ("symbol", "uses_symbol"):
-        return f"uses symbol {tgt_name} defined in target"
+    if any(k in etype for k in ("symbol", "access", "read", "write")):
+        return f"accesses symbol {tgt_name} defined in target"
     return f"depends on {tgt_name} via {edge_type}"
 
 
@@ -366,10 +371,18 @@ class ImpactSimulator:
         priority_actions = self._build_priority_actions(hotspots)
         fix_first = priority_actions[:3]
 
+        if high:
+            overall_risk = "HIGH"
+        elif medium or blast_radius["direct_dependents"] >= 3:
+            overall_risk = "MEDIUM"
+        else:
+            overall_risk = "LOW"
+
         graph = self._build_graph(nodes, target_value)
 
         return {
             "target": target,
+            "risk_level": overall_risk,
             "impact_summary": impact_summary,
             "summary": impact_summary,
             "total_impacted": len(nodes),
@@ -387,6 +400,9 @@ class ImpactSimulator:
             "recommended_changes": recommended_changes,
             "priority_actions": priority_actions,
             "fix_first": fix_first,
+            "evidence": evidence,
+            "likely_breakages": likely_breakages,
+            "next_steps": next_steps,
             "confidence": confidence,
             "graph": graph,
             "blast_radius": blast_radius,
@@ -398,7 +414,7 @@ class ImpactSimulator:
                 "is_entrypoint": is_entrypoint,
                 "execution_paths_used": True,
                 "exec_index_size": len(exec_index),
-                "total_edges": 0,
+                "total_edges": total_edges,
             },
         }
 
@@ -445,6 +461,15 @@ class ImpactSimulator:
 
                 if extracted_func:
                     symbol_names = [extracted_func]
+                else:
+                    sym_rows = self.db.execute(
+                        select(Symbol.name).where(
+                            Symbol.repository_id == repo_id,
+                            Symbol.file_id.in_(file_ids),
+                        )
+                    ).all()
+                    if sym_rows:
+                        symbol_names = list({r[0] for r in sym_rows if r[0]})
 
         elif target_type == "function":
             func_name = target_value.split(".")[-1]
@@ -888,7 +913,7 @@ class ImpactSimulator:
 
         api_nodes = [
             n for n in high + medium
-            if n["edge_type"] in ("api", "route_to_service")
+            if any(k in (n.get("edge_type") or "").lower() for k in ("api", "route", "service"))
         ]
         if api_nodes:
             handlers = list({n["function"] for n in api_nodes if n.get("function")})[:3]
@@ -907,7 +932,10 @@ class ImpactSimulator:
                 f"{len(exec_high)} runtime component{'s' if len(exec_high) != 1 else ''} affected"
             )
 
-        call_high = [n for n in high if n["edge_type"] == "call"]
+        call_high = [
+            n for n in high
+            if any(k in (n.get("edge_type") or "").lower() for k in ("call", "construct", "handle"))
+        ]
         if call_high:
             callers = list({n["function"] for n in call_high if n.get("function")})[:3]
             caller_str = (
@@ -917,7 +945,7 @@ class ImpactSimulator:
 
         import_nodes = [
             n for n in high + medium
-            if n["edge_type"] in ("import", "from_import")
+            if any(k in (n.get("edge_type") or "").lower() for k in ("import", "symbol", "access"))
         ]
         if import_nodes:
             files = list({n["file"] for n in import_nodes})[:3]
@@ -954,7 +982,7 @@ class ImpactSimulator:
                 f"{len(exec_high)} runtime node{'s' if len(exec_high) != 1 else ''} at risk"
             )
 
-        if any(n["edge_type"] in ("api", "route_to_service") for n in high + medium):
+        if any(any(k in (n.get("edge_type") or "").lower() for k in ("api", "route", "service")) for n in high + medium):
             steps.append("Run API integration tests — route handlers are affected")
 
         if medium:
@@ -1013,7 +1041,7 @@ class ImpactSimulator:
                 "in_execution_path": n["in_execution_path"],
             })
 
-        overall_level = nodes[0]["impact_level"] if nodes else "low"
+        overall_level = "high" if any(n["impact_level"] == "high" for n in nodes) else ("medium" if any(n["impact_level"] == "medium" for n in nodes) else "low")
         return {
             "nodes":        graph_nodes,
             "edges":        graph_edges,

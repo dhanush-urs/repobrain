@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents.v2.evidence import Finding, Evidence, count_by_severity
 from app.db.models.file import File
 from app.db.models.repository import Repository
 
@@ -377,6 +378,46 @@ class RepositoryIntelligenceAgent:
         
         refined_intel = ask_llm_for_json(self.AGENT_NAME, system_prompt, data_context)
         
+        # ── Findings (Intelligence Evidence) ───────────────────────────────────
+        repo_findings: list[Finding] = []
+        first_file = files[0].path if files else ""
+        if primary_language:
+            fw_str = f" with {', '.join([f['name'] for f in frameworks[:2]])}" if frameworks else ""
+            fw_ev_file = frameworks[0].get("evidence_file", first_file) if frameworks else first_file
+            fw_ev_line = frameworks[0].get("evidence_line", 1) if frameworks else 1
+            repo_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Primary technology stack: {primary_language.capitalize()}{fw_str}",
+                severity="low",
+                evidence=[Evidence(
+                    file=fw_ev_file,
+                    start_line=fw_ev_line,
+                    end_line=fw_ev_line,
+                    reason=f"Repository predominantly utilizes {primary_language.capitalize()} across {structure['total_code_files']} code files.",
+                )],
+                impact="Establishes runtime environment and deployment profile.",
+                recommendation="Ensure consistent dependency management and runtime configuration.",
+                tags=["intelligence", "stack", "language"],
+            ))
+
+        if databases:
+            db_ev_file = databases[0].get("evidence_file", first_file)
+            db_ev_line = databases[0].get("evidence_line", 1)
+            repo_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Database integration: {', '.join([d['name'] for d in databases[:2]])}",
+                severity="low",
+                evidence=[Evidence(
+                    file=db_ev_file,
+                    start_line=db_ev_line,
+                    end_line=db_ev_line,
+                    reason=f"Detected database driver/connection patterns for {databases[0]['name']}.",
+                )],
+                impact="Persistence layer dependencies must be provisioned in deployment environments.",
+                recommendation="Verify database connection strings, pooling configuration, and migrations.",
+                tags=["intelligence", "database"],
+            ))
+
         # Merge back with structure in case the LLM dropped something
         result = {
             "status": "completed",
@@ -392,6 +433,9 @@ class RepositoryIntelligenceAgent:
             "env_vars": refined_intel.get("env_vars", list(env_vars.values())[:30]),
             "commands": refined_intel.get("commands", commands),
             "structure": refined_intel.get("structure", structure),
+            "findings": [f.to_dict() for f in repo_findings],
+            "findings_count": len(repo_findings),
+            "severity_counts": count_by_severity(repo_findings),
         }
         
         return result

@@ -22,8 +22,14 @@ class EmbeddingService:
         self.db = db
         self.chunker = Chunker()
         self.provider = get_embedding_provider()
-        self.chat_provider = get_chat_provider()
+        self._chat_provider = None
         self.local_engine = LocalEmbeddingEngine()
+
+    @property
+    def chat_provider(self):
+        if self._chat_provider is None:
+            self._chat_provider = get_chat_provider()
+        return self._chat_provider
 
     def _get_repo_root(self, repository: Repository) -> Path | None:
         snapshot = self.db.scalar(

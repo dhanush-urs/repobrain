@@ -71,7 +71,13 @@ class BlueprintValidator:
         # 5. Validate evidence quality
         self._validate_evidence_quality(blueprint, issues)
 
-        # 6. Backward-compat section validation
+        # 6. NEW: Validate testing framework separation
+        self._validate_testing_framework_separation(blueprint, issues)
+
+        # 7. NEW: Validate evidence tiers for application frameworks
+        self._validate_evidence_tiers(blueprint, issues)
+
+        # 8. Backward-compat section validation
         self._validate_backward_compat(blueprint, issues)
 
         # Compute overall score
@@ -291,6 +297,56 @@ class BlueprintValidator:
         for note in er.critic_notes:
             if "downgraded" in note.lower() or "rejected" in note.lower():
                 warnings.append(f"Evidence critic: {note}")
+
+    def _validate_testing_framework_separation(self, blueprint: BlueprintFullResponse, issues: List[BlueprintValidationIssue]) -> None:
+        """Ensure testing frameworks are not classified as application frameworks."""
+        testing_frameworks = {"pytest", "jest", "vitest", "mocha", "cypress", "playwright",
+                             "junit", "testng", "xunit", "nunit", "mstest", "unittest",
+                             "test", "testing", "spec", "specs"}
+        
+        # Check technology stack frameworks
+        tech_stack = blueprint.technology_stack
+        for fw in tech_stack.frameworks:
+            fw_name = fw.name.lower()
+            if fw_name in testing_frameworks:
+                fc = fw.framework_category
+                if fc and fc != "testing_framework":
+                    issues.append(BlueprintValidationIssue(
+                        section="technology_stack",
+                        field=f"frameworks[{fw.name}]",
+                        issue_type="inconsistent",
+                        severity="error",
+                        message=f"Testing framework '{fw.name}' should be classified as 'testing_framework', not '{fc}'",
+                        expected_status=EvidenceStatus.UNKNOWN,
+                        actual_status=fw.status,
+                    ))
+        
+        # Check testing_frameworks section
+        for tf in tech_stack.testing_frameworks:
+            if tf.framework_category and tf.framework_category != "testing_framework":
+                issues.append(BlueprintValidationIssue(
+                    section="technology_stack",
+                    field=f"testing_frameworks[{tf.name}]",
+                    issue_type="inconsistent",
+                    severity="error",
+                    message=f"Testing framework '{tf.name}' has incorrect framework_category '{tf.framework_category}'",
+                ))
+
+    def _validate_evidence_tiers(self, blueprint: BlueprintFullResponse, issues: List[BlueprintValidationIssue]) -> None:
+        """Validate that CONFIRMED frameworks have Tier 1 evidence."""
+        # Application frameworks with CONFIRMED/VERIFIED status should have Tier 1 evidence
+        for fw in blueprint.technology_stack.frameworks:
+            if fw.framework_category == "application_framework":
+                if fw.status in (EvidenceStatus.VERIFIED, "CONFIRMED"):
+                    has_tier1 = any(e.evidence_tier == 1 for e in fw.evidence if e.evidence_tier is not None)
+                    if not has_tier1:
+                        issues.append(BlueprintValidationIssue(
+                            section="technology_stack",
+                            field=f"frameworks[{fw.name}]",
+                            issue_type="inconsistent",
+                            severity="warning",
+                            message=f"Application framework '{fw.name}' is VERIFIED but lacks Tier 1 (direct structural) evidence",
+                        ))
 
     def _validate_backward_compat(
         self, blueprint: BlueprintFullResponse, issues: List[BlueprintValidationIssue]

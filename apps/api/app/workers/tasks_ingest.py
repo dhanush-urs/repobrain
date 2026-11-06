@@ -202,9 +202,9 @@ def stage_clone_and_scan(self, repository_id: str, job_id: str, **kwargs) -> dic
             # The healer will overwrite status="retrying" if a retry is scheduled,
             # but this ensures no window where the UI is stuck on "cloning".
             _log("error", repository_id, "clone_failed", f"Clone failed: {clone_err}", elapsed_ms=_elapsed())
-            from app.services.indexing_healer import IndexingHealer, classify_failure
+            from app.services.indexing_healer import IndexingHealer, classify_failure, user_facing_message
             failure_type = classify_failure(clone_err)
-            reason = IndexingHealer(db).user_facing_message(failure_type, str(clone_err))
+            reason = user_facing_message(failure_type, str(clone_err))
             current_retries = repository.retry_count or 0
             if failure_type in {"auth", "not_found"} or current_retries >= 3:
                 _set_repo_failed(db, repository, job, failure_type, "clone", reason, str(clone_err))
@@ -374,9 +374,9 @@ def stage_ast_discovery_and_parse(self, prev_result: dict) -> dict:
 
         except Exception as ingest_err:
             _log("error", repository_id, "parse_failed", f"Parse stage failed: {ingest_err}", elapsed_ms=(time.monotonic() - t0) * 1000)
-            from app.services.indexing_healer import IndexingHealer, classify_failure
+            from app.services.indexing_healer import IndexingHealer, classify_failure, user_facing_message
             failure_type = classify_failure(ingest_err)
-            reason = IndexingHealer(db).user_facing_message(failure_type, str(ingest_err))
+            reason = user_facing_message(failure_type, str(ingest_err))
             current_retries = repository.retry_count or 0
             if failure_type in {"auth", "not_found"} or current_retries >= 3:
                 _set_repo_failed(db, repository, job, failure_type, "parse", reason, str(ingest_err))
@@ -467,9 +467,9 @@ def stage_semantic_enrichment(self, prev_result: dict) -> dict:
         except Exception as e:
             _log("error", repository_id, "semantic_failed", f"Semantic enrichment failed: {e}", elapsed_ms=(time.monotonic() - t0) * 1000)
             logger.error("[SEMANTIC][ERROR] enrichment failed: %s", e)
-            from app.services.indexing_healer import IndexingHealer, classify_failure
+            from app.services.indexing_healer import IndexingHealer, classify_failure, user_facing_message
             failure_type = classify_failure(e)
-            reason = IndexingHealer(db).user_facing_message(failure_type, str(e))
+            reason = user_facing_message(failure_type, str(e))
             current_retries = repository.retry_count or 0
             if failure_type in {"auth", "not_found"} or current_retries >= 3:
                 _set_repo_failed(db, repository, job, failure_type, "semantic", reason, str(e))
@@ -558,9 +558,9 @@ def stage_graph_generation(self, prev_result: dict) -> dict:
         except Exception as e:
             _log("error", repository_id, "graph_failed", f"Graph generation failed: {e}", elapsed_ms=(time.monotonic() - t0) * 1000)
             logger.error("[GRAPH][ERROR] graph build failed: %s", e)
-            from app.services.indexing_healer import IndexingHealer, classify_failure
+            from app.services.indexing_healer import IndexingHealer, classify_failure, user_facing_message
             failure_type = classify_failure(e)
-            reason = IndexingHealer(db).user_facing_message(failure_type, str(e))
+            reason = user_facing_message(failure_type, str(e))
             current_retries = repository.retry_count or 0
             if failure_type in {"auth", "not_found"} or current_retries >= 3:
                 _set_repo_failed(db, repository, job, failure_type, "graph", reason, str(e))
@@ -631,9 +631,9 @@ def stage_embed_generation(self, prev_result: dict) -> dict:
         except Exception as e:
             _log("error", repository_id, "embed_failed", f"Embedding generation failed: {e}", elapsed_ms=(time.monotonic() - t0) * 1000)
             logger.error("[EMBED][ERROR] embedding failed: %s", e)
-            from app.services.indexing_healer import IndexingHealer, classify_failure
+            from app.services.indexing_healer import IndexingHealer, classify_failure, user_facing_message
             failure_type = classify_failure(e)
-            reason = IndexingHealer(db).user_facing_message(failure_type, str(e))
+            reason = user_facing_message(failure_type, str(e))
             current_retries = repository.retry_count or 0
             if failure_type in {"auth", "not_found"} or current_retries >= 3:
                 _set_repo_failed(db, repository, job, failure_type, "embed", reason, str(e))
@@ -781,9 +781,9 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
         except Exception as e:
             _log("error", repository_id, "finalize_failed", f"Finalize stage failed: {e}", elapsed_ms=(time.monotonic() - t0) * 1000)
             logger.error("[FINALIZE][ERROR] finalize failed: %s", e)
-            from app.services.indexing_healer import IndexingHealer, classify_failure
+            from app.services.indexing_healer import IndexingHealer, classify_failure, user_facing_message
             failure_type = classify_failure(e)
-            reason = IndexingHealer(db).user_facing_message(failure_type, str(e))
+            reason = user_facing_message(failure_type, str(e))
             current_retries = repository.retry_count or 0
             if failure_type in {"auth", "not_found"} or current_retries >= 3:
                 _set_repo_failed(db, repository, job, failure_type, "finalize", reason, str(e))

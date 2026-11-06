@@ -230,18 +230,73 @@ class WorkflowAgentV2:
                     "evidence_note": "Traced from application entrypoint via static import graph.",
                 })
 
-        # ── Findings (LLM Synthesis) ─────────────────────────────────────────
+        # ── Deterministic Findings (Grounded Evidence) ────────────────────────
+        deterministic_findings: list[Finding] = []
+        for w in workflows[:4]:
+            if w["confidence"] == "low":
+                deterministic_findings.append(Finding(
+                    agent=self.AGENT_NAME,
+                    finding=f"Low confidence workflow: `{w['name']}`",
+                    severity="medium",
+                    evidence=[Evidence(
+                        file=w["steps"][0]["file"] if w["steps"] else (files[0].path if files else ""),
+                        start_line=w["steps"][0].get("line", 1) if w["steps"] else 1,
+                        end_line=w["steps"][0].get("line", 1) if w["steps"] else 1,
+                        reason=f"Workflow relies on unverified static inferences ({w['confidence_basis']}).",
+                    )],
+                    impact="Runtime execution flow cannot be statically verified through call graphs.",
+                    recommendation="Add explicit interface definitions or route contracts to ensure verifiable execution paths.",
+                    tags=["workflow", "unverified-flow", "reliability"],
+                ))
+
+        for ep in entrypoints[:2]:
+            outbound = fwd.get(ep.path, [])
+            if not outbound:
+                deterministic_findings.append(Finding(
+                    agent=self.AGENT_NAME,
+                    finding=f"Isolated entrypoint: `{ep.path.rsplit('/', 1)[-1]}`",
+                    severity="low",
+                    evidence=[Evidence(
+                        file=ep.path,
+                        start_line=1,
+                        end_line=1,
+                        reason="No outbound dependency edges detected from this entrypoint in the graph.",
+                    )],
+                    impact="Entrypoint does not connect to internal application modules in the dependency graph.",
+                    recommendation="Verify whether this is a standalone script, CLI tool, or missing imports.",
+                    tags=["workflow", "entrypoint"],
+                ))
+
+        if not deterministic_findings and workflows:
+            w = workflows[0]
+            first_file = w["steps"][0]["file"] if w["steps"] else (files[0].path if files else "")
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Primary execution workflow: `{w['name']}`",
+                severity="low",
+                evidence=[Evidence(
+                    file=first_file,
+                    start_line=w["steps"][0].get("line", 1) if w["steps"] else 1,
+                    end_line=w["steps"][0].get("line", 1) if w["steps"] else 1,
+                    reason=f"{len(w['steps'])} verified steps with {w['confidence']} confidence.",
+                )],
+                impact="Main execution pipeline through application components.",
+                recommendation="Document key steps in architecture documentation.",
+                tags=["workflow", "execution-path"],
+            ))
+
+        # ── Findings (LLM Synthesis with Deterministic Fallback) ──────────────
         from app.agents.v2.llm_helper import ask_llm_for_findings
         
-        data_context = "Workflow Context:\\n"
-        data_context += f"Routes Found: {len(routes)}\\n"
-        data_context += f"Entrypoints Found: {len(entrypoints)}\\n"
+        data_context = "Workflow Context:\n"
+        data_context += f"Routes Found: {len(routes)}\n"
+        data_context += f"Entrypoints Found: {len(entrypoints)}\n"
         
-        data_context += "Traced Workflows (Sample):\\n"
+        data_context += "Traced Workflows (Sample):\n"
         for w in workflows[:10]:
-            data_context += f"  Workflow: {w['name']} (Confidence: {w['confidence']})\\n"
+            data_context += f"  Workflow: {w['name']} (Confidence: {w['confidence']})\n"
             for s in w["steps"]:
-                data_context += f"    Step {s['step']}: {s['file']} - {s['evidence_type']}\\n"
+                data_context += f"    Step {s['step']}: {s['file']} - {s['evidence_type']}\n"
                 
         system_prompt = (
             "You are an expert system analyst tracking execution workflows. "
@@ -251,7 +306,9 @@ class WorkflowAgentV2:
             "Base your findings STRICTLY on the provided data context."
         )
         
-        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
+        findings = ask_llm_for_findings(
+            self.AGENT_NAME, system_prompt, data_context, repo_id, fallback_findings=deterministic_findings
+        )
 
         return {
             "status": "completed",

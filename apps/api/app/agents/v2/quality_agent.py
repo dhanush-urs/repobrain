@@ -117,10 +117,14 @@ class QualityAgent:
                 inbound_count[tgt.path] += 1
 
         # ── Source files (for quality analysis) ─────────────────────────────────
+        valid_code_exts = {".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".go", ".rb", ".rs", ".php", ".cs"}
         source_files = [
             f for f in files
             if not f.is_test and not f.is_vendor and not f.is_config
-            and f.language in ("Python", "JavaScript", "TypeScript", "Java", "Go", "Ruby")
+            and (
+                f.language in ("Python", "JavaScript", "TypeScript", "Java", "Go", "Ruby", "Rust")
+                or f.extension in valid_code_exts
+            )
         ]
 
         # ── Dead code candidates (0 inbound edges) ──────────────────────────────
@@ -207,32 +211,102 @@ class QualityAgent:
             if (f.line_count or 0) >= _LARGE_FILE_THRESHOLD:
                 data_context += f"  {f.path} ({f.line_count} lines)\\n"
                 
-        data_context += "Overly Complex Functions:\\n"
+        data_context += "Overly Complex Functions:\n"
         complex_count = 0
+        complex_funcs = []
         for f in source_files:
             if not f.content or complex_count >= 10:
                 continue
             funcs = _count_function_lines(f.content)
             for start_line, line_count, func_name in funcs:
                 if line_count >= _LARGE_FUNCTION_THRESHOLD:
-                    data_context += f"  {f.path}:{start_line} - {func_name} ({line_count} lines)\\n"
+                    data_context += f"  {f.path}:{start_line} - {func_name} ({line_count} lines)\n"
+                    complex_funcs.append((f.path, start_line, line_count, func_name))
                     complex_count += 1
                     
-        data_context += "Dead Code Candidates (0 inbound edges):\\n"
+        data_context += "Dead Code Candidates (0 inbound edges):\n"
         for f in dead_candidates[:10]:
-            data_context += f"  {f.path}\\n"
+            data_context += f"  {f.path}\n"
             
-        data_context += "Duplicated Basenames:\\n"
+        data_context += "Duplicated Basenames:\n"
         for bn, paths in list(basename_groups.items())[:5]:
             if len(paths) >= 3:
-                data_context += f"  {bn}: {paths}\\n"
+                data_context += f"  {bn}: {paths}\n"
                 
-        data_context += "Missing Validation in API Routes:\\n"
+        data_context += "Missing Validation in API Routes:\n"
         for f in source_files:
             if not f.content: continue
             if any(p.search(f.content) for p in _MISSING_VALIDATION_PATTERNS) and not any(p.search(f.content) for p in _VALIDATION_SIGNALS):
-                data_context += f"  {f.path}\\n"
-                
+                data_context += f"  {f.path}\n"
+
+        # ── Deterministic Findings (Grounded Evidence) ────────────────────────
+        deterministic_findings: list[Finding] = []
+        for sf in untested_service_files[:3]:
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Untested high-value module: `{sf.path.rsplit('/', 1)[-1]}`",
+                severity="high",
+                evidence=[Evidence(
+                    file=sf.path,
+                    start_line=1,
+                    end_line=1,
+                    reason="Critical service/API file has no matching unit or integration test.",
+                )],
+                impact="Business logic regressions and breaking changes in this service cannot be caught before deployment.",
+                recommendation="Create automated unit tests targeting the public methods and edge cases of this module.",
+                tags=["quality", "untested-code", "testing"],
+            ))
+
+        for f in sorted(source_files, key=lambda x: -(x.line_count or 0))[:2]:
+            if (f.line_count or 0) >= _LARGE_FILE_THRESHOLD:
+                deterministic_findings.append(Finding(
+                    agent=self.AGENT_NAME,
+                    finding=f"Oversized file: `{f.path.rsplit('/', 1)[-1]}` ({f.line_count} lines)",
+                    severity="medium",
+                    evidence=[Evidence(
+                        file=f.path,
+                        start_line=1,
+                        end_line=min(f.line_count or 1, 50),
+                        reason=f"File exceeds recommended complexity threshold ({f.line_count} > {_LARGE_FILE_THRESHOLD} lines).",
+                    )],
+                    impact="Monolithic files accumulate multiple responsibilities and increase merge conflicts.",
+                    recommendation="Decompose this file into cohesive, modular subcomponents.",
+                    tags=["quality", "code-smell", "maintainability"],
+                ))
+
+        for f_path, start_line, line_count, func_name in complex_funcs[:2]:
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding=f"Overly complex function: `{func_name}` in `{f_path.rsplit('/', 1)[-1]}`",
+                severity="medium",
+                evidence=[Evidence(
+                    file=f_path,
+                    start_line=start_line,
+                    end_line=start_line + line_count,
+                    reason=f"Function `{func_name}` spans {line_count} lines (threshold: {_LARGE_FUNCTION_THRESHOLD}).",
+                )],
+                impact="Long functions are difficult to test, branch-trace, and reason about safely.",
+                recommendation="Extract sub-routines into smaller pure helper functions.",
+                tags=["quality", "complex-function", "refactoring"],
+            ))
+
+        if not deterministic_findings and (source_files or files):
+            first_p = source_files[0].path if source_files else files[0].path
+            deterministic_findings.append(Finding(
+                agent=self.AGENT_NAME,
+                finding="Code quality baseline verified",
+                severity="low",
+                evidence=[Evidence(
+                    file=first_p,
+                    start_line=1,
+                    end_line=1,
+                    reason=f"Scanned {len(source_files)} source files. Modularity and function lengths within normal limits.",
+                )],
+                impact="Codebase adheres to general structural quality standards.",
+                recommendation="Maintain modularity as features expand.",
+                tags=["quality", "maintainability"],
+            ))
+            
         system_prompt = (
             "You are an expert code quality analyst. "
             "Review the provided code quality metrics and identify the most critical issues, such as "
@@ -241,7 +315,9 @@ class QualityAgent:
             "Base your findings STRICTLY on the provided data context. Group similar issues if necessary."
         )
         
-        findings = ask_llm_for_findings(self.AGENT_NAME, system_prompt, data_context, repo_id)
+        findings = ask_llm_for_findings(
+            self.AGENT_NAME, system_prompt, data_context, repo_id, fallback_findings=deterministic_findings
+        )
 
         severity_counts = count_by_severity(findings)
 

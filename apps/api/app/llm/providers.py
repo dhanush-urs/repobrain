@@ -40,7 +40,11 @@ class SentenceTransformerEmbeddingProvider(EmbeddingProvider):
         if SentenceTransformer is None:
             raise ImportError("sentence-transformers is not installed")
         self._model_name = model_name
-        self.model = SentenceTransformer(model_name)
+        # Prefer cached local model files to avoid network timeouts to huggingface.co
+        try:
+            self.model = SentenceTransformer(model_name, local_files_only=True)
+        except Exception:
+            self.model = SentenceTransformer(model_name)
 
     def embed_text(self, text: str) -> list[float]:
         vector = self.model.encode(text)
@@ -144,18 +148,17 @@ class GeminiChatProvider(ChatProvider):
 class NvidiaLlamaChatProvider(ChatProvider):
     """
     Chat provider using NVIDIA NIM (OpenAI-compatible endpoint).
-    Works with any model on integrate.api.nvidia.com, e.g.
-    meta/llama-3.3-70b-instruct.
+    Works with any model on integrate.api.nvidia.com.
     """
 
     NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
-    DEFAULT_TIMEOUT = 45.0  # seconds — generous for large model first-token latency
+    DEFAULT_TIMEOUT = 12.0  # seconds — fail fast to fallback to local Ollama
 
-    def __init__(self):
+    def __init__(self, api_key: str | None = None, model_name: str | None = None):
         settings = get_settings()
 
-        api_key = settings.NVIDIA_API_KEY or ""
-        if not api_key:
+        self._api_key = api_key or settings.NVIDIA_API_KEY or ""
+        if not self._api_key:
             raise ValueError("NVIDIA_API_KEY is required for NvidiaLlamaChatProvider")
 
         try:
@@ -166,15 +169,16 @@ class NvidiaLlamaChatProvider(ChatProvider):
                 "Add it to requirements.txt: openai>=1.0"
             )
 
-        self._model_name = settings.NVIDIA_CHAT_MODEL
+        self._model_name = model_name or settings.NVIDIA_CHAT_MODEL or "meta/llama-3.3-70b-instruct"
         self._client = OpenAI(
             base_url=self.NVIDIA_BASE_URL,
-            api_key=api_key,
+            api_key=self._api_key,
             timeout=self.DEFAULT_TIMEOUT,
-            max_retries=0,  # fail fast — retries handled at call site if needed
+            max_retries=0,  # fail fast — so we can fall back to local Ollama!
         )
 
     def answer(self, system_prompt: str, user_prompt: str, json_mode: bool = False, timeout: float | None = None) -> str:
+        req_timeout = timeout if timeout is not None else self.DEFAULT_TIMEOUT
         kwargs = {
             "model": self._model_name,
             "messages": [
@@ -187,12 +191,42 @@ class NvidiaLlamaChatProvider(ChatProvider):
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
             
-        response = self._client.chat.completions.create(**kwargs)
+        response = self._client.chat.completions.create(timeout=req_timeout, **kwargs)
         return (response.choices[0].message.content or "").strip()
 
     @property
     def model_name(self) -> str:
         return self._model_name
+
+
+class FallbackChatProvider(ChatProvider):
+    """
+    Primary chat provider with automatic fallback (e.g. NVIDIA NIM -> Local Ollama).
+    """
+    def __init__(self, primary: ChatProvider, fallback: ChatProvider):
+        self.primary = primary
+        self.fallback = fallback
+        self._active_model = primary.model_name
+
+    def answer(self, system_prompt: str, user_prompt: str, json_mode: bool = False, timeout: float | None = None) -> str:
+        try:
+            print(f"[CHAT_PROVIDER] Attempting primary LLM ({self.primary.model_name})...")
+            res = self.primary.answer(system_prompt, user_prompt, json_mode=json_mode, timeout=timeout)
+            if res and len(res.strip()) > 0:
+                self._active_model = self.primary.model_name
+                print(f"[CHAT_PROVIDER] Primary LLM ({self.primary.model_name}) succeeded.")
+                return res
+            raise ValueError("Empty response from primary LLM")
+        except Exception as e:
+            print(f"[CHAT_PROVIDER][WARN] Primary LLM ({self.primary.model_name}) failed: {e}. Falling back to local Ollama ({self.fallback.model_name})...")
+            res = self.fallback.answer(system_prompt, user_prompt, json_mode=json_mode, timeout=timeout)
+            self._active_model = self.fallback.model_name
+            print(f"[CHAT_PROVIDER] Fallback LLM ({self.fallback.model_name}) succeeded.")
+            return res
+
+    @property
+    def model_name(self) -> str:
+        return self._active_model
 
 
 import asyncio
@@ -250,9 +284,9 @@ class OllamaChatProvider(ChatProvider):
         if not hasattr(self.__class__, "_sync_lock"):
             self.__class__._sync_lock = threading.Lock()
             
-        acquired = self.__class__._sync_lock.acquire(timeout=10.0)
+        acquired = self.__class__._sync_lock.acquire(timeout=90.0)
         if not acquired:
-            print(f"[LLM_BUSY] provider=ollama model={self._model_name} request_id={request_id} duration={(time.time()-start):.2f}s timeout=10.0s reason=concurrency_lock")
+            print(f"[LLM_BUSY] provider=ollama model={self._model_name} request_id={request_id} duration={(time.time()-start):.2f}s timeout=90.0s reason=concurrency_lock")
             raise Exception("LLM_BUSY: Ollama is busy processing another request.")
             
         try:
@@ -263,7 +297,7 @@ class OllamaChatProvider(ChatProvider):
                     {"role": "user", "content": user_prompt},
                 ],
                 "temperature": 0.1,
-                "max_tokens": 1024,
+                "max_tokens": 4096,
             }
             if json_mode:
                 kwargs["response_format"] = {"type": "json_object"}
@@ -372,16 +406,17 @@ _embedding_provider_cache: dict = {"provider": None, "type": None}
 def get_embedding_provider() -> EmbeddingProvider:
     settings = get_settings()
     provider_type = settings.EMBEDDING_PROVIDER.lower().strip()
+    cache_key = "gemini" if (provider_type == "gemini" and settings.ENABLE_GEMINI) else "local"
 
-    if _embedding_provider_cache["provider"] is not None and _embedding_provider_cache["type"] == provider_type:
+    if _embedding_provider_cache["provider"] is not None and _embedding_provider_cache["type"] == cache_key:
         return _embedding_provider_cache["provider"]
 
     # Priority 1: Gemini (if enabled and key present)
-    if provider_type == "gemini" and settings.ENABLE_GEMINI:
+    if cache_key == "gemini":
         try:
             provider = GeminiEmbeddingProvider()
             _embedding_provider_cache["provider"] = provider
-            _embedding_provider_cache["type"] = "gemini"
+            _embedding_provider_cache["type"] = cache_key
             return provider
         except Exception as e:
             print(f"[WARN] Failed to init GeminiEmbeddingProvider, falling back to SentenceTransformer: {e}")
@@ -390,7 +425,7 @@ def get_embedding_provider() -> EmbeddingProvider:
     try:
         provider = SentenceTransformerEmbeddingProvider()
         _embedding_provider_cache["provider"] = provider
-        _embedding_provider_cache["type"] = "sentence_transformer" # Can be anything not matching gemini
+        _embedding_provider_cache["type"] = cache_key
         return provider
     except Exception as e:
         print(f"[ERROR] sentence-transformers failed to load. Embeddings are completely broken: {e}")
@@ -409,51 +444,48 @@ def get_chat_provider() -> ChatProvider | None:
 
     print(f"[ASK_REPO] LLM_PROVIDER={provider!r}")
 
-    # ── Ollama (local Gemma / any Ollama model) ──────────────────────────────
-    if provider == "ollama":
+    # ── NVIDIA NIM with local Ollama fallback ────────────────────────────────
+    if provider in ("nvidia", "ollama"):
+        nvidia_provider = None
+        ollama_provider = None
+
+        api_key = settings.NVIDIA_API_KEY or ""
+        if api_key and len(api_key) >= 20:
+            try:
+                nvidia_provider = NvidiaLlamaChatProvider(api_key=api_key)
+                print(f"[ASK_REPO] NvidiaLlamaChatProvider initialized OK — model={nvidia_provider.model_name!r}")
+            except Exception as e:
+                print(f"[ASK_REPO][WARN] Failed to init NvidiaLlamaChatProvider: {e}")
+
+        # Check local Ollama
         base_url = settings.OLLAMA_BASE_URL or "http://host.docker.internal:11434"
         model = settings.OLLAMA_MODEL or "gemma3:4b"
-        print(f"[ASK_REPO] Initializing OllamaChatProvider — base_url={base_url!r} model={model!r}")
         try:
             health = check_ollama_health(base_url)
-            if health["status"] == "unavailable":
-                print(f"[ASK_REPO][WARN] Ollama unreachable ({health.get('error')}). Using deterministic fallback.")
-                return None
-            if health["status"] == "model_missing":
-                print(f"[ASK_REPO][WARN] Ollama is up but model {model!r} not yet available (still downloading?). Using deterministic fallback.")
-                return None
-            if health["status"] == "starting":
-                print(f"[ASK_REPO][WARN] Ollama server is still starting. Using deterministic fallback.")
-                return None
-            provider_obj = OllamaChatProvider()
-            print(f"[ASK_REPO] OllamaChatProvider initialized OK — model={provider_obj.model_name!r}")
-            _chat_provider_cache["provider"] = provider_obj
-            _chat_provider_cache["type"] = "ollama"
-            return provider_obj
+            if health.get("status") in ("ready", "running", "ok") or health.get("reachable"):
+                ollama_provider = OllamaChatProvider()
+                print(f"[ASK_REPO] OllamaChatProvider initialized OK — model={ollama_provider.model_name!r}")
         except Exception as e:
-            print(f"[ASK_REPO][ERROR] Failed to init OllamaChatProvider: {e}")
-            return None
+            print(f"[ASK_REPO][WARN] Failed to init OllamaChatProvider: {e}")
 
-    # ── NVIDIA NIM (Llama / OpenAI-compatible) ────────────────────────────────
-    if provider == "nvidia":
-        api_key = settings.NVIDIA_API_KEY or ""
-        key_preview = api_key[:8] + "..." if len(api_key) >= 8 else "(empty)"
-        print(f"[ASK_REPO] NVIDIA_API_KEY present: {'yes' if api_key else 'no'} — preview: {key_preview}")
-
-        if not api_key or len(api_key) < 20:
-            print("[ASK_REPO] NVIDIA_API_KEY is missing or too short. Using deterministic fallback.")
-            return None
-
-        print(f"[ASK_REPO] Initializing NvidiaLlamaChatProvider with model={settings.NVIDIA_CHAT_MODEL!r}")
-        try:
-            provider_obj = NvidiaLlamaChatProvider()
-            print(f"[ASK_REPO] NvidiaLlamaChatProvider initialized OK — model={provider_obj.model_name!r}")
+        # If user wants NVIDIA first with Ollama fallback
+        if nvidia_provider and ollama_provider:
+            provider_obj = FallbackChatProvider(primary=nvidia_provider, fallback=ollama_provider)
             _chat_provider_cache["provider"] = provider_obj
-            _chat_provider_cache["type"] = "nvidia"
+            _chat_provider_cache["type"] = provider
             return provider_obj
-        except Exception as e:
-            print(f"[ASK_REPO][ERROR] Failed to init NvidiaLlamaChatProvider: {e}")
-            return None
+
+        if nvidia_provider:
+            _chat_provider_cache["provider"] = nvidia_provider
+            _chat_provider_cache["type"] = provider
+            return nvidia_provider
+
+        if ollama_provider:
+            _chat_provider_cache["provider"] = ollama_provider
+            _chat_provider_cache["type"] = provider
+            return ollama_provider
+
+        return None
 
     # ── Gemini ────────────────────────────────────────────────────────────────
     if provider == "gemini":

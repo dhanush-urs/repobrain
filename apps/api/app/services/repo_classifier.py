@@ -3,102 +3,601 @@ repo_classifier.py — Repository type and domain module classification.
 
 Reads from: File table (paths, content for README), Symbol table (class names),
 DependencyEdge (structure). No LLM — fully deterministic, no hallucination risk.
+
+Evidence-tiered classification:
+- Tier 1: Direct structural evidence (application code, decorators, entrypoints)
+- Tier 2: Config/dependency evidence (manifests, configs)
+- Tier 3: Weak/indirect evidence (README, comments, test-only usage)
 """
 from __future__ import annotations
 import re
 import logging
 from pathlib import PurePosixPath
 from collections import Counter, defaultdict
+from enum import Enum
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func
 
 from app.db.models.file import File
 from app.db.models.symbol import Symbol
 from app.db.models.dependency_edge import DependencyEdge
+from app.schemas.repository_brain import EvidenceRef
 
 logger = logging.getLogger(__name__)
 
-# ── Repo type classification signals ──────────────────────────────────────────
-# Each type maps to: (readme_keywords, package_keywords, folder_signals)
-_REPO_TYPE_SIGNALS: dict[str, dict] = {
-    "AI Agent Framework": {
-        "readme": ["agent", "multi-agent", "crew", "autogen", "langchain", "llm", "task runner", "agent framework"],
-        "packages": ["crewai", "langchain", "autogen", "pyautogen", "openai", "anthropic", "langgraph", "agentops"],
-        "folders": ["agents", "crew", "tasks", "tools", "memory", "knowledge"],
-    },
-    "Machine Learning Platform": {
-        "readme": ["machine learning", "deep learning", "neural network", "model training", "dataset", "inference", "pytorch", "tensorflow"],
-        "packages": ["torch", "tensorflow", "sklearn", "scikit-learn", "transformers", "keras", "xgboost", "lightgbm", "numpy", "pandas"],
-        "folders": ["models", "training", "datasets", "experiments", "notebooks", "pipelines"],
-    },
-    "Developer Portal": {
-        "readme": ["developer portal", "catalog", "software catalog", "plugin", "backstage", "internal developer", "service catalog"],
-        "packages": ["@backstage/core", "@backstage/app", "@backstage/backend"],
-        "folders": ["catalog", "scaffolder", "techdocs", "plugins", "permission"],
-    },
-    "Scheduling Platform": {
-        "readme": ["scheduling", "calendar", "booking", "availability", "appointment", "event type", "time slot"],
-        "packages": ["@calcom", "cal.com", "ical", "node-ical", "dayjs", "date-fns"],
-        "folders": ["booking", "schedule", "availability", "calendar", "slots", "event-types"],
-    },
-    "Observability Platform": {
-        "readme": ["observability", "monitoring", "metrics", "traces", "logs", "alerting", "dashboard", "prometheus", "grafana"],
-        "packages": ["prometheus", "grafana", "opentelemetry", "jaeger", "zipkin", "datadog"],
-        "folders": ["metrics", "tracing", "alerts", "dashboards", "collectors"],
-    },
-    "Infrastructure Platform": {
-        "readme": ["infrastructure", "kubernetes", "deployment", "orchestration", "cluster", "cloud native", "operator"],
-        "packages": ["k8s.io", "sigs.k8s.io", "helm", "terraform"],
-        "folders": ["cmd", "pkg", "vendor", "config", "deploy", "manifests", "operator"],
-    },
-    "SaaS Platform": {
-        "readme": ["saas", "multi-tenant", "subscription", "billing", "organization", "workspace", "tenant"],
-        "packages": ["stripe", "paddle", "chargebee", "@stripe/stripe-js"],
-        "folders": ["billing", "subscriptions", "organizations", "tenants", "workspaces"],
-    },
-    "E-Commerce Platform": {
-        "readme": ["e-commerce", "ecommerce", "shop", "cart", "checkout", "order", "product", "payment", "storefront"],
-        "packages": ["stripe", "paypal", "woocommerce", "shopify", "saleor", "medusa"],
-        "folders": ["cart", "checkout", "orders", "products", "catalog", "payments"],
-    },
-    "CMS": {
-        "readme": ["content management", "cms", "headless cms", "content model", "editorial", "media library"],
-        "packages": ["@directus", "@strapi", "payload", "sanity", "@sanity", "contentful"],
-        "folders": ["content", "collections", "fields", "media", "admin"],
-    },
-    "API Platform": {
-        "readme": ["api platform", "rest api", "graphql api", "api gateway", "api server", "openapi", "swagger"],
-        "packages": ["fastapi", "express", "hono", "nestjs", "@nestjs/core", "fastify", "flask", "django"],
-        "folders": ["routes", "routers", "endpoints", "controllers", "api", "handlers"],
-    },
-    "Developer Tooling": {
-        "readme": ["cli tool", "command line", "build tool", "code generator", "linter", "formatter", "compiler", "bundler"],
-        "packages": ["commander", "yargs", "chalk", "ora", "inquirer", "esbuild", "rollup", "webpack"],
-        "folders": ["cli", "bin", "cmd", "commands", "generators"],
-    },
-    "Web Application": {
-        "readme": ["web app", "web application", "frontend", "full stack", "react app", "next.js app"],
-        "packages": ["react", "vue", "angular", "next", "nuxt", "svelte"],
-        "folders": ["pages", "components", "views", "layouts", "screens"],
-    },
+# ── File Source Role Classification ──────────────────────────────────────────────
+# Each file is classified by its role before pattern matching
+SOURCE_ROLE_PRODUCTION = "production_source"
+SOURCE_ROLE_TEST = "test"
+SOURCE_ROLE_EXAMPLE = "example"
+SOURCE_ROLE_FIXTURE = "fixture"
+SOURCE_ROLE_DOCUMENTATION = "documentation"
+SOURCE_ROLE_CONFIGURATION = "configuration"
+SOURCE_ROLE_RUNTIME_ENTRYPOINT = "runtime_entrypoint"
+
+# ── Evidence Kinds (replacing Tier 1/2/3) ────────────────────────────────────────
+# Evidence strength hierarchy:
+# VERIFIED: RUNTIME_ENTRYPOINT + ACTUAL_USAGE + DEPLOYMENT_CONFIG
+# VERIFIED: FRAMEWORK_IMPLEMENTATION + ACTUAL_USAGE + PACKAGE_METADATA
+# VERIFIED: DECLARED_DEPENDENCY + DIRECT_IMPORT + ACTUAL_USAGE
+# INFERRED: DECLARED_DEPENDENCY + DIRECT_IMPORT
+# INFERRED: DECLARED_DEPENDENCY only
+# WEAK: ACTUAL_USAGE in test/example only
+# WEAK/UNKNOWN: README / docs / comments only
+
+EVIDENCE_DECLARED_DEPENDENCY = "declared_dependency"
+EVIDENCE_DIRECT_IMPORT = "direct_import"
+EVIDENCE_ACTUAL_USAGE = "actual_usage"
+EVIDENCE_CONFIGURATION = "configuration"
+EVIDENCE_ADAPTER = "adapter"
+EVIDENCE_RUNTIME_ENTRYPOINT = "runtime_entrypoint"
+EVIDENCE_FRAMEWORK_IMPLEMENTATION = "framework_implementation"
+
+# Generic directory names to exclude from domain signals
+_GENERIC_DIRS = frozenset({
+    "src", "lib", "bin", "build", "dist", "out", "target", "obj",
+    "test", "tests", "spec", "specs", "example", "examples", "demo", "demos",
+    "doc", "docs", "documentation", "readme", "license", "licenses",
+    "vendor", "node_modules", "bower_components", "packages", "deps",
+    "config", "conf", "cfg", "settings", "setup", "scripts", "tools",
+    "util", "utils", "helper", "helpers", "common", "shared", "core",
+    "internal", "private", "public", "assets", "static", "media", "images",
+    "styles", "css", "scss", "less", "fonts", "icons", "components",
+    "containers", "pages", "views", "layouts", "templates", "partials",
+    "migrations", "seeds", "fixtures", "factories", "mocks", "stubs",
+    "bench", "benchmark", "perf", "profile", "debug", "tmp", "temp",
+    "cache", "logs", "log", "coverage", "reports", "artifacts",
+    "docker", "k8s", "kubernetes", "helm", "terraform", "ansible",
+    "ci", "cd", "github", "gitlab", "bitbucket", "jenkins", "circleci",
+    ".git", ".github", ".gitlab", ".vscode", ".idea", ".vs",
+})
+
+# ── Framework Tier 1 Structural Evidence ────────────────────────────────────────
+# These patterns are DIRECT evidence of an application framework
+# If found, the framework is the APPLICATION_FRAMEWORK (not just a dependency)
+
+TIER_1_PYTHON = {
+    "fastapi": [
+        r"FastAPI\s*\(",
+        r"APIRouter\s*\(",
+        r"@app\.(get|post|put|delete|patch|head|options|trace)\s*\(",
+        r"include_router\s*\(",
+    ],
+    "flask": [
+        r"Flask\s*\(",
+        r"@app\.route\s*\(",
+        r"Blueprint\s*\(",
+    ],
+    "django": [
+        r"manage\.py",
+        r"django\.conf\.settings",
+        r"django\.urls",
+        r"urlpatterns\s*=",
+        r"django\.db\.models",
+        r"django\.views",
+        r"django\.middleware",
+        r"django\.apps\.AppConfig",
+    ],
+    "starlette": [
+        r"Starlette\s*\(",
+        r"Router\s*\(",
+        r"@router\.(get|post|put|delete|patch)\s*\(",
+    ],
+    "tornado": [
+        r"tornado\.web\.Application",
+        r"tornado\.web\.RequestHandler",
+    ],
+    "bottle": [
+        r"bottle\.run\s*\(",
+        r"@route\s*\(",
+    ],
+    "falcon": [
+        r"falcon\.API\s*\(",
+        r"falcon\.App\s*\(",
+    ],
+    "aiohttp": [
+        r"aiohttp\.web\.Application",
+        r"web\.Application\s*\(",
+    ],
+    "sanic": [
+        r"Sanic\s*\(",
+        r"@app\.(get|post|put|delete)\s*\(",
+    ],
+    "quart": [
+        r"Quart\s*\(",
+        r"@app\.(get|post|put|delete)\s*\(",
+    ],
 }
 
-# ── Domain module extraction signals ─────────────────────────────────────────
-# Generic dirs that are implementation folders, NOT business domains
-_GENERIC_DIRS = frozenset({
-    "src", "tests", "test", "spec", "specs", "__tests__", "__pycache__",
-    "dist", "build", "node_modules", "vendor", "lib", "libs", "common",
-    "shared", "utils", "util", "helpers", "helper", "core", "base",
-    "internal", "external", "third_party", "assets", "static", "public",
-    "config", "configs", "docs", "documentation", "examples", "example",
-    "demo", "demos", "scripts", "script", "bin", "cmd", "tools", "tool",
-    "migrations", "fixtures", "mocks", "mock", "stubs", "atoms", "molecules",
-    "organisms", "types", "interfaces", "constants", "hooks", "context",
-    "store", "state", "actions", "reducers", "selectors", "effects",
-    "app", "main", "index", "components", "pages", "views", "layouts",
-    "middleware", "interceptors", "guards", "pipes", "decorators",
-    "generated", "auto-generated", "proto", "protos",
+TIER_1_TYPESCRIPT = {
+    "express": [
+        r"express\s*\(",
+        r"app\.(get|post|put|delete|patch|use)\s*\(",
+        r"express\.Router\s*\(",
+        r"Router\s*\(",
+    ],
+    "fastify": [
+        r"fastify\s*\(",
+        r"fastify\s*=\s*require\(['\"]fastify['\"]\)",
+    ],
+    "koa": [
+        r"new\s+Koa\s*\(",
+        r"require\(['\"]koa['\"]\)",
+    ],
+    "nestjs": [
+        r"@nestjs/core",
+        r"NestFactory",
+        r"@Module\s*\(",
+        r"@Controller\s*\(",
+    ],
+    "hapi": [
+        r"@hapi/hapi",
+        r"Hapi\.server\s*\(",
+    ],
+    "next": [
+        r"next\.config\.(js|ts)",
+        r"next\/app",
+    ],
+    "nuxt": [
+        r"nuxt\.config\.(js|ts)",
+    ],
+}
+
+TIER_1_GO = {
+    "gin": [
+        r"gin\.Default\s*\(",
+        r"gin\.New\s*\(",
+        r"gin\.Engine",
+    ],
+    "chi": [
+        r"chi\.NewRouter",
+        r"chi\.Mux",
+        r"github\.com/go-chi/chi",
+    ],
+    "echo": [
+        r"echo\.New\s*\(",
+        r"echo\.Instance",
+    ],
+    "fiber": [
+        r"fiber\.New\s*\(",
+        r"github\.com/gofiber/fiber",
+    ],
+    "gorilla/mux": [
+        r"gorilla/mux",
+        r"mux\.NewRouter",
+    ],
+    "httprouter": [
+        r"httprouter\.New\s*\(",
+    ],
+}
+
+TIER_1_JAVA = {
+    "spring": [
+        r"@SpringBootApplication",
+        r"@RestController",
+        r"@RequestMapping",
+        r"@GetMapping",
+        r"@PostMapping",
+        r"@Autowired",
+        r"@Service",
+        r"@Repository",
+        r"@Entity",
+    ],
+    "spring-boot": [
+        r"spring-boot-starter",
+        r"SpringApplication\.run",
+    ],
+    "quarkus": [
+        r"io\.quarkus",
+        r"@QuarkusMain",
+    ],
+    "micronaut": [
+        r"io\.micronaut",
+        r"@Controller\s*\(",
+    ],
+    "play": [
+        r"play\.api",
+        r"play\.mvc",
+    ],
+}
+
+TIER_1_RUST = {
+    "actix-web": [
+        r"actix_web",
+        r"HttpServer::new",
+        r"App::new",
+    ],
+    "axum": [
+        r"axum",
+        r"Router::new",
+    ],
+    "warp": [
+        r"warp",
+        r"Filter::",
+    ],
+    "rocket": [
+        r"rocket",
+        r"#[get\(|post\(|put\(|delete\(",
+    ],
+}
+
+TIER_1_CSHARP = {
+    "aspnet": [
+        r"Microsoft\.AspNetCore",
+        r"ControllerBase",
+        r"\[ApiController\]",
+        r"MapControllers",
+    ],
+    "minimal-api": [
+        r"WebApplication\.Create",
+        r"MapGet|MapPost|MapPut|MapDelete",
+    ],
+}
+
+# ── Framework Implementation Patterns (Provider-side) ───────────────────────────
+# These patterns indicate the repo IMPLEMENTS the framework (provider)
+# Found in PRODUCTION_SOURCE with package exports
+
+FRAMEWORK_IMPL_PYTHON = {
+    "fastapi": [
+        r"class\s+FastAPI\b",
+        r"def\s+FastAPI\s*\(",
+    ],
+    "flask": [
+        r"class\s+Flask\b",
+        r"def\s+Flask\s*\(",
+    ],
+    "django": [
+        r"class\s+AppConfig\b",
+        r"django\.apps",
+    ],
+    "starlette": [
+        r"class\s+Starlette\b",
+        r"class\s+Router\b",
+    ],
+    "tornado": [
+        r"class\s+Application\b",
+        r"tornado\.web\.Application",
+    ],
+    "falcon": [
+        r"class\s+(?:API|App)\b",
+    ],
+    "aiohttp": [
+        r"class\s+Application\b",
+    ],
+    "sanic": [
+        r"class\s+Sanic\b",
+    ],
+    "quart": [
+        r"class\s+Quart\b",
+    ],
+}
+
+FRAMEWORK_IMPL_TYPESCRIPT = {
+    "express": [
+        r"function\s+express\s*\(",
+        r"express\s*=\s*require\(['\"]express['\"]\)",
+    ],
+    "fastify": [
+        r"function\s+fastify\s*\(",
+    ],
+    "koa": [
+        r"function\s+Koa\s*\(",
+        r"class\s+Koa\b",
+    ],
+    "nestjs": [
+        r"class\s+NestFactory\b",
+        r"@nestjs/core",
+    ],
+    "hapi": [
+        r"function\s+server\s*\(",
+    ],
+    "next": [
+        r"next\.config\.(js|ts)",
+    ],
+    "nuxt": [
+        r"nuxt\.config\.(js|ts)",
+    ],
+}
+
+FRAMEWORK_IMPL_GO = {
+    "gin": [
+        r"func\s+New\s*\(",
+        r"gin\.Engine",
+    ],
+    "chi": [
+        r"func\s+NewRouter\s*\(",
+        r"chi\.Mux",
+    ],
+    "echo": [
+        r"func\s+New\s*\(",
+    ],
+    "fiber": [
+        r"func\s+New\s*\(",
+    ],
+}
+
+FRAMEWORK_IMPL_JAVA = {
+    "spring": [
+        r"class\s+SpringBootApplication\b",
+        r"@SpringBootApplication",
+    ],
+    "spring-boot": [
+        r"SpringApplication\.run",
+    ],
+    "quarkus": [
+        r"@QuarkusMain",
+    ],
+    "micronaut": [
+        r"@Controller\s*\(",
+    ],
+}
+
+FRAMEWORK_IMPL_RUST = {
+    "actix-web": [
+        r"struct\s+App\b",
+        r"HttpServer::new",
+    ],
+    "axum": [
+        r"struct\s+Router\b",
+        r"Router::new",
+    ],
+}
+
+FRAMEWORK_IMPL_CSHARP = {
+    "aspnet": [
+        r"WebApplication\.Create",
+        r"class\s+Program\b",
+    ],
+}
+
+# ── Testing Frameworks (NEVER application framework) ──────────────────────────
+TESTING_FRAMEWORKS = frozenset({
+    # Python
+    "pytest", "unittest", "nose", "nose2", "tox", "coverage", "hypothesis",
+    "mock", "unittest.mock", "pytest-mock", "factory_boy", "faker",
+    # JavaScript/TypeScript
+    "jest", "vitest", "mocha", "chai", "cypress", "playwright",
+    "testing-library", "supertest", "karma", "jasmine", "ava",
+    # Java
+    "junit", "testng", "mockito", "assertj", "hamcrest",
+    # Go
+    "testify", "ginkgo", "gomock",
+    # Rust
+    "proptest", "mockall",
+    # C#
+    "xunit", "nunit", "mstest", "moq",
+    # Generic
+    "test", "testing", "spec", "specs",
 })
+
+# ── Tier 2 Framework Evidence (Config/Dependency) ─────────────────────────────
+# These are package names that indicate framework PRESENCE but not necessarily
+# that the repo IS an application built with that framework
+
+TIER_2_PYTHON = {
+    "fastapi": "FastAPI",
+    "flask": "Flask",
+    "django": "Django",
+    "starlette": "Starlette",
+    "tornado": "Tornado",
+    "bottle": "Bottle",
+    "falcon": "Falcon",
+    "aiohttp": "aiohttp",
+    "sanic": "Sanic",
+    "quart": "Quart",
+    "tornado": "Tornado",
+    "bottle": "Bottle",
+    "falcon": "Falcon",
+}
+
+TIER_2_TYPESCRIPT = {
+    "express": "Express",
+    "fastify": "Fastify",
+    "koa": "Koa",
+    "nestjs": "NestJS",
+    "hapi": "Hapi",
+    "next": "Next.js",
+    "nuxt": "Nuxt.js",
+    "sveltekit": "SvelteKit",
+    "remix": "Remix",
+    "astro": "Astro",
+    "gatsby": "Gatsby",
+}
+
+TIER_2_GO = {
+    "gin": "Gin",
+    "chi": "Chi",
+    "echo": "Echo",
+    "fiber": "Fiber",
+    "gorilla/mux": "Gorilla Mux",
+    "httprouter": "HttpRouter",
+    "fiber": "Fiber",
+}
+
+TIER_2_JAVA = {
+    "spring-boot": "Spring Boot",
+    "spring-web": "Spring Web",
+    "spring-mvc": "Spring MVC",
+    "quarkus": "Quarkus",
+    "micronaut": "Micronaut",
+    "play": "Play",
+    "vertx": "Vert.x",
+}
+
+TIER_2_RUST = {
+    "actix-web": "Actix Web",
+    "axum": "Axum",
+    "warp": "Warp",
+    "rocket": "Rocket",
+    "tide": "Tide",
+}
+
+TIER_2_CSHARP = {
+    "aspnetcore": "ASP.NET Core",
+    "microsoft.aspnetcore": "ASP.NET Core",
+}
+
+# ── Testing Framework Package Names ───────────────────────────────────────────
+TESTING_PACKAGES = frozenset({
+    # Python
+    "pytest", "unittest", "nose", "nose2", "tox", "coverage", "hypothesis",
+    "mock", "pytest-mock", "factory_boy", "faker", "freezegun",
+    # JavaScript/TypeScript
+    "jest", "vitest", "mocha", "chai", "cypress", "playwright",
+    "@testing-library", "supertest", "karma", "jasmine", "ava",
+    # Java
+    "junit", "testng", "mockito", "assertj", "hamcrest",
+    # Go
+    "testify", "ginkgo", "gomock",
+    # Rust
+    "proptest", "mockall",
+    # C#
+    "xunit", "nunit", "mstest", "moq",
+    # Generic
+    "test", "testing", "spec", "specs",
+})
+
+# ── Library Indicators (packages that suggest LIBRARY repo type) ──────────────
+LIBRARY_INDICATORS = frozenset({
+    # Python
+    "setuptools", "wheel", "twine", "build", "pyproject.toml",
+    # JS/TS
+    "tsc", "typescript", "rollup", "webpack", "vite", "esbuild",
+    # Go
+    "go.mod",
+    # Rust
+    "cargo.toml",
+    # C#
+    ".csproj",
+})
+
+# ── CLI Indicators ────────────────────────────────────────────────────────────
+CLI_INDICATORS = frozenset({
+    # Python
+    "click", "typer", "argparse", "fire", "cliff", "cement", "cliff",
+    "argcomplete", "prompt_toolkit",
+    # JS/TS
+    "commander", "yargs", "vorpal", "oclif", "meow", "caporal",
+    # Go
+    "cobra", "pflag", "kingpin",
+    # Rust
+    "clap", "structopt", "argh",
+    # C#
+    "system.commandline", "commandlineparser",
+})
+
+# ── Service/Infrastructure Indicators ────────────────────────────────────────
+SERVICE_INDICATORS = frozenset({
+    "dockerfile", "docker-compose", "kubernetes", "k8s", "helm",
+    "terraform", "ansible", "prometheus", "grafana", "jaeger",
+    "zipkin", "opentelemetry", "consul", "vault", "nomad",
+})
+
+
+def _classify_file_role(path: str, file_kind: str, content: str) -> str:
+    """Classify file role before pattern matching."""
+    path_lower = (path or "").lower()
+    
+    if file_kind == "test" or "test" in path_lower or "spec" in path_lower:
+        return SOURCE_ROLE_TEST
+    if "example" in path_lower or "demo" in path_lower:
+        return SOURCE_ROLE_EXAMPLE
+    if path_lower.endswith((".md", ".rst", ".txt")) or "doc" in path_lower or "readme" in path_lower:
+        return SOURCE_ROLE_DOCUMENTATION
+    if any(path_lower.endswith(ext) for ext in [".toml", ".json", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".config", ".properties"]):
+        return SOURCE_ROLE_CONFIGURATION
+    if path_lower in {"main.py", "app.py", "index.js", "index.ts", "main.go", "cmd/main.go", "manage.py", "program.cs", "program.java", "main.rs", "src/main.rs", "bin/main.rs"}:
+        return SOURCE_ROLE_RUNTIME_ENTRYPOINT
+    return SOURCE_ROLE_PRODUCTION
+
+
+def _get_evidence_tier(source_type: str) -> int:
+    """Map evidence source type to tier (1=strongest, 3=weakest)."""
+    tier_1 = {
+        "ast", "flow_trace", "flow_tracer", "graph_service",
+        "architecture_detector", "entrypoint_service", "api_detection",
+        "impact_analysis", "symbol_graph", "graph_service"
+    }
+    tier_2 = {
+        "manifest", "manifest_file", "metadata", "config", "config_file",
+        "config_analysis", "database", "repo_classifier",
+        "archetype_service", "overview_insights", "stack_classification",
+        "file_kind_config", "file_kind_docs", "import", "docker_file"
+    }
+    tier_3 = {"structure", "readme", "metadata_chunk", "test"}
+    
+    if source_type in tier_1:
+        return 1
+    if source_type in tier_2:
+        return 2
+    if source_type in tier_3:
+        return 3
+    return 3
+
+
+def _determine_evidence_kind(file_role: str, pattern_type: str, framework_name: str, 
+                              is_provider_pattern: bool = False) -> tuple[str, str]:
+    """
+    Determine evidence kind and category based on file role and pattern context.
+    Returns (evidence_kind, category).
+    """
+    # Provider patterns in production source = framework implementation
+    if is_provider_pattern and file_role == SOURCE_ROLE_PRODUCTION:
+        return EVIDENCE_FRAMEWORK_IMPLEMENTATION, "framework_implementation"
+    
+    # Consumer patterns in production source/runtime entrypoint = actual usage
+    if file_role in (SOURCE_ROLE_PRODUCTION, SOURCE_ROLE_RUNTIME_ENTRYPOINT):
+        if pattern_type == "structural":
+            return EVIDENCE_ACTUAL_USAGE, "application_framework"
+        return EVIDENCE_ACTUAL_USAGE, "application_framework"
+    
+    # Config files
+    if file_role == SOURCE_ROLE_CONFIGURATION:
+        return EVIDENCE_CONFIGURATION, "framework_support"
+    
+    # Test/example files
+    if file_role in (SOURCE_ROLE_TEST, SOURCE_ROLE_EXAMPLE, SOURCE_ROLE_FIXTURE):
+        return EVIDENCE_ACTUAL_USAGE, "testing_framework"
+    
+    # Documentation
+    if file_role == SOURCE_ROLE_DOCUMENTATION:
+        return None, None  # Will be handled separately as README evidence
+    
+    return None, None
+
+
+class FrameworkDetectionResult:
+    """Result of framework detection with evidence kind and category."""
+    def __init__(self, name: str, category: str, evidence_kind: str, status: str, 
+                 evidence: list, confidence: int, version: str = None):
+        self.name = name
+        self.category = category  # "application_framework", "testing_framework", "library_support", "integration", "build_tool", "runtime", "infrastructure", "framework_implementation"
+        self.evidence_kind = evidence_kind  # "declared_dependency", "direct_import", "actual_usage", "configuration", "adapter", "runtime_entrypoint", "framework_implementation"
+        self.status = status
+        self.evidence = evidence
+        self.confidence = confidence
+        self.version = version
 
 
 class RepoClassifier:
@@ -115,12 +614,13 @@ class RepoClassifier:
         except Exception as e:
             logger.error("[RepoClassifier] failed repo=%s: %s", repository_id, e)
             return {
-                "repo_type": "Software Repository",
+                "repo_type": "UNKNOWN",
                 "repo_type_confidence": 0,
                 "domain_modules": [],
                 "architecture_pattern": "unknown",
                 "circular_deps": [],
                 "god_modules": [],
+                "repo_category": "UNKNOWN",
             }
 
     def _run(self, repository_id: str) -> dict:
@@ -133,12 +633,13 @@ class RepoClassifier:
 
         if not files:
             return {
-                "repo_type": "Unknown",
+                "repo_type": "UNKNOWN",
                 "repo_type_confidence": 0,
                 "domain_modules": [],
                 "architecture_pattern": "unknown",
                 "circular_deps": [],
                 "god_modules": [],
+                "repo_category": "UNKNOWN",
             }
 
         all_paths = [f[0] or "" for f in files]
@@ -194,175 +695,550 @@ class RepoClassifier:
                         pkg = line.split("=")[0].strip().lower()
                         manifest_packages.add(pkg)
 
-        # ── Score each repo type ──────────────────────────────────────────────
-        scores: dict[str, float] = {}
-        for repo_type, signals in _REPO_TYPE_SIGNALS.items():
-            score = 0.0
-            # README signals (0–4 points)
-            if readme_content:
-                hits = sum(1 for kw in signals["readme"] if kw in readme_content)
-                score += min(hits * 0.8, 4.0)
-            # Package signals (0–4 points)
-            pkg_hits = sum(1 for pkg in signals["packages"] if pkg.lower() in manifest_packages)
-            score += min(pkg_hits * 1.5, 4.0)
-            # Folder signals (0–2 points)
-            folder_hits = sum(1 for f in signals["folders"] if f.lower() in folder_names)
-            score += min(folder_hits * 0.6, 2.0)
-            scores[repo_type] = score
+        # ── Detect frameworks with evidence kinds ─────────────────────────────
+        framework_results = self._detect_frameworks_with_evidence(
+            files, manifest_packages, readme_content, folder_names, all_paths
+        )
 
-        best_type = max(scores, key=scores.get)
-        best_score = scores[best_type]
-        max_possible = 10.0
-        confidence = round(min(best_score / max_possible * 100, 99), 0)
+        # ── Separate frameworks by category ──────────────────────────────────
+        app_frameworks = [f for f in framework_results if f.category == "application_framework"]
+        testing_frameworks = [f for f in framework_results if f.category == "testing_framework"]
+        library_support = [f for f in framework_results if f.category == "framework_support"]
+        integration = [f for f in framework_results if f.category == "integration"]
+        build_tools = [f for f in framework_results if f.category == "build_tool"]
+        runtime = [f for f in framework_results if f.category == "runtime"]
+        infrastructure = [f for f in framework_results if f.category == "infrastructure"]
+
+        # ── Build stack dict with categories ──────────────────────────────────
+        stack_dict = defaultdict(list)
+        for f in framework_results:
+            cat = f.category.replace("_", " ").title()
+            if cat not in stack_dict:
+                stack_dict[cat] = []
+            stack_dict[cat].append({
+                "name": f.name,
+                "confidence": f.confidence,
+                "status": f.status,
+                "evidence": [e.basis for e in f.evidence] if f.evidence else ["Detected"],
+                "paths": [e.file for e in f.evidence if e.file] if f.evidence else [],
+                "method": "Evidence-kind detection",
+                "framework_category": f.category,
+                "evidence_kind": f.evidence_kind,
+            })
+
+        # ── Repo type classification ──────────────────────────────────────────
+        repo_category, repo_type_confidence = self._classify_repo_type(
+            folder_names, all_paths, manifest_packages, readme_content,
+            app_frameworks, testing_frameworks, library_support, files
+        )
 
         # ── Domain module extraction ──────────────────────────────────────────
-        domain_modules = self._extract_domain_modules(repository_id, files, best_type)
-
-        # Default to generic type if confidence is too low
-        if confidence < 15:
-            if domain_modules:
-                best_type = f"{domain_modules[0]['name']} Platform"
-            else:
-                best_type = "Software Repository"
-            confidence = 50
-
-
+        domain_modules = self._extract_domain_modules(repository_id, files, repo_category)
 
         # ── Architecture pattern detection ────────────────────────────────────
         arch_pattern = self._detect_architecture_pattern(
-            folder_names, all_paths, manifest_packages, best_type
+            folder_names, all_paths, manifest_packages, repo_category
         )
 
         # ── Graph analysis: circular deps + god modules ───────────────────────
         circular_deps = self._detect_circular_deps(repository_id)
         god_modules = self._detect_god_modules(repository_id, files)
 
-        # ── Stack Detection ──────────────────────────────────────────────
-        from collections import defaultdict
-        
-        stack_rows = self.db.execute(
-            select(File.path, File.framework_hints, File.imports_list, File.file_kind)
-            .where(
-                File.repository_id == repository_id,
-                File.is_generated.is_(False),
-                File.is_vendor.is_(False)
-            )
-        ).all()
-
-        CANONICAL_NAME_MAP = {
-            "postgresql": "Postgres",
-            "postgres": "Postgres",
-            "next.js": "Next.js",
-            "next": "Next.js",
-            "react.js": "React",
-            "vue.js": "Vue",
-        }
-
-        from app.services.overview_insights_service import _FW_CATEGORY_KEYWORDS
-
-        stack_dict = defaultdict(list)
-        detected_techs = {}
-
-        for path_str, fhints, ilist, fkind in stack_rows:
-            is_test = "test" in path_str.lower() or "example" in path_str.lower() or "docs" in path_str.lower()
-            
-            if fhints:
-                for t in fhints.replace(",", " ").split():
-                    t = t.strip().lower()
-                    if t:
-                        canon = CANONICAL_NAME_MAP.get(t, t.title() if t != "react" else "React")
-                        conf = 0.7 if is_test else 1.0
-                        if canon not in detected_techs:
-                            detected_techs[canon] = {"category": None, "confidence": conf, "path": path_str}
-                        else:
-                            detected_techs[canon]["confidence"] = max(detected_techs[canon]["confidence"], conf)
-            
-            if ilist:
-                for t in ilist.replace(",", " ").split():
-                    t = t.strip().lower()
-                    if t:
-                        canon = CANONICAL_NAME_MAP.get(t, t.title() if t != "react" else "React")
-                        conf = 0.5 if is_test else 0.8
-                        if canon not in detected_techs:
-                            detected_techs[canon] = {"category": None, "confidence": conf, "path": path_str}
-                        else:
-                            detected_techs[canon]["confidence"] = max(detected_techs[canon]["confidence"], conf)
-
-            if path_str.endswith("Dockerfile"):
-                canon = "Docker"
-                if canon not in detected_techs:
-                    detected_techs[canon] = {"category": None, "confidence": 1.0, "path": path_str}
-                else:
-                    detected_techs[canon]["confidence"] = 1.0
-
-            if path_str.endswith("next.config.js"):
-                canon = "Next.js"
-                if canon not in detected_techs:
-                    detected_techs[canon] = {"category": None, "confidence": 1.0, "path": path_str}
-                else:
-                    detected_techs[canon]["confidence"] = 1.0
-
-        for canon, info in detected_techs.items():
-            category = "Ecosystem"
-            if canon == "Postgres": category = "Database"
-            elif canon == "Docker": category = "Infra"
-            else:
-                for cat, keywords in _FW_CATEGORY_KEYWORDS.items():
-                    if any(kw in canon.lower() for kw in keywords):
-                        category = cat
-                        break
-            
-            if category == "Ecosystem":
-                if canon in ["Fastapi", "FastAPI", "Django", "Flask", "Spring"]: category = "Backend"
-                elif canon in ["React", "Next.js", "Vue"]: category = "Frontend"
-                elif canon in ["Celery"]: category = "Queue"
-                elif canon in ["Tensorflow", "TensorFlow", "Pytorch"]: category = "AI"
-
-            if canon == "Fastapi": canon = "FastAPI"
-            elif canon == "Tensorflow": canon = "TensorFlow"
-            
-            info["category"] = category
-            
-            # Hack: update key in detected_techs (handled below)
-
+        # ── Build final stack with categories ────────────────────────────────
         primary_fw = None
         best_conf = 0.0
-        for name, info in detected_techs.items():
-            if name == "Fastapi": name = "FastAPI"
-            if name == "Tensorflow": name = "TensorFlow"
-            
-            if info["confidence"] < 0.55:
-                continue
-            cat = info["category"]
-            stack_dict[cat].append({
-                "name": name,
-                "confidence": info["confidence"],
-                "status": "CONFIRMED",
-                "evidence": ["Detected in source files"],
-                "paths": [info["path"]],
-                "method": "Source code analysis"
-            })
-            if cat in ["Backend", "Frontend"] and info["confidence"] > best_conf:
-                best_conf = info["confidence"]
-                primary_fw = name
-                
-        # Sort each category alphabetically by name
-        sorted_stack = {}
-        for cat, items in stack_dict.items():
-            sorted_stack[cat] = sorted(items, key=lambda x: x["name"])
+        # Find primary framework from application frameworks
+        for f in app_frameworks:
+            if f.confidence > best_conf:
+                best_conf = f.confidence
+                primary_fw = f.name
+        for cat, items in sorted(stack_dict.items()):
+            sorted_stack = sorted(items, key=lambda x: x["name"])
+            stack_dict[cat] = sorted_stack
 
         return {
-            "repo_type": best_type,
-            "repo_type_confidence": int(confidence),
+            "repo_type": repo_category,
+            "repo_type_confidence": int(repo_type_confidence),
+            "repo_category": repo_category,
             "domain_modules": domain_modules,
             "architecture_pattern": arch_pattern["pattern"],
             "architecture_pattern_confidence": arch_pattern["confidence"],
             "architecture_evidence": arch_pattern["evidence"],
             "circular_deps": circular_deps[:5],
             "god_modules": god_modules[:5],
-            "stack": sorted_stack,
+            "stack": dict(stack_dict),
             "primary_framework": primary_fw,
+            "application_frameworks": [f.name for f in app_frameworks],
+            "testing_frameworks": [f.name for f in testing_frameworks],
+            "library_support": [f.name for f in library_support],
         }
+
+    def _detect_frameworks_with_evidence(
+        self, files: list, manifest_packages: set, readme_content: str,
+        folder_names: set, all_paths: list
+        ) -> list:
+        """
+        Detect frameworks with evidence kinds (replaces tier-based detection).
+        Returns list of FrameworkDetectionResult.
+        """
+        results = []
+    
+        # Track evidence by framework and kind
+        framework_evidence = defaultdict(lambda: {
+            "declared_dependency": [],
+            "direct_import": [],
+            "actual_usage": [],
+            "configuration": [],
+            "adapter": [],
+            "runtime_entrypoint": [],
+            "framework_implementation": [],
+            "test_usage": [],
+            "readme_mention": [],
+        })
+    
+        # Build import lookup for direct import detection
+        imports_by_file = {}
+        for path, _, _, _, _, _, _, imports_list in files:
+            if imports_list:
+                imports_by_file[path] = [imp.strip().lower() for imp in imports_list.split(',') if imp.strip()]
+    
+        # Map package names to framework names for quick lookup
+        pkg_to_framework = {}
+        for fw, pkg in TIER_2_PYTHON.items():
+            pkg_to_framework[pkg.lower()] = fw
+        for fw, pkg in TIER_2_TYPESCRIPT.items():
+            pkg_to_framework[pkg.lower()] = fw
+        for fw, pkg in TIER_2_GO.items():
+            pkg_to_framework[pkg.lower()] = fw
+        for fw, pkg in TIER_2_JAVA.items():
+            pkg_to_framework[pkg.lower()] = fw
+        for fw, pkg in TIER_2_RUST.items():
+            pkg_to_framework[pkg.lower()] = fw
+        for fw, pkg in TIER_2_CSHARP.items():
+            pkg_to_framework[pkg.lower()] = fw
+    
+        # Provider patterns for framework implementation detection
+        provider_patterns = {
+            "python": FRAMEWORK_IMPL_PYTHON,
+            "typescript": FRAMEWORK_IMPL_TYPESCRIPT,
+            "javascript": FRAMEWORK_IMPL_TYPESCRIPT,
+            "go": FRAMEWORK_IMPL_GO,
+            "java": FRAMEWORK_IMPL_JAVA,
+            "rust": FRAMEWORK_IMPL_RUST,
+            "csharp": FRAMEWORK_IMPL_CSHARP,
+        }
+    
+        # Consumer patterns (existing TIER_1 patterns)
+        consumer_patterns = {
+            "python": TIER_1_PYTHON,
+            "typescript": TIER_1_TYPESCRIPT,
+            "javascript": TIER_1_TYPESCRIPT,
+            "go": TIER_1_GO,
+            "java": TIER_1_JAVA,
+            "rust": TIER_1_RUST,
+            "csharp": TIER_1_CSHARP,
+        }
+    
+        # ── Scan source files for evidence ───────────────────────────────────
+        for path, lang, file_kind, content, _, is_gen, is_vendor, _ in files:
+            if is_gen or is_vendor or not content:
+                continue
+        
+            file_role = _classify_file_role(path, file_kind, content)
+            lang_lower = (lang or "").lower()
+            content_lower = content.lower()
+            path_lower = path.lower()
+        
+            # Get imports for this file
+            file_imports = imports_by_file.get(path, [])
+        
+            # Check provider patterns (framework implementation)
+            prov_patterns = provider_patterns.get(lang_lower, {})
+            for fw, patterns in prov_patterns.items():
+                for pattern in patterns:
+                    if re.search(pattern, content, re.IGNORECASE):
+                        framework_evidence[fw]["framework_implementation"].append(
+                            f"{path}:provider_pattern:{pattern}"
+                        )
+        
+            # Check consumer patterns (framework usage)
+            consumer_patterns = consumer_patterns.get(lang_lower, {})
+            for fw, patterns in consumer_patterns.items():
+                for pattern in patterns:
+                    if re.search(pattern, content, re.IGNORECASE):
+                        framework_evidence[fw]["actual_usage"].append(
+                            f"{path}:consumer_pattern:{pattern}"
+                        )
+        
+            # Check direct imports
+            for imp in file_imports:
+                if imp in pkg_to_framework:
+                    fw = pkg_to_framework[imp]
+                    framework_evidence[fw]["direct_import"].append(
+                        f"{path}:import:{imp}"
+                    )
+    
+        # ── Manifest/Dependency evidence (declared dependency) ──────────────
+        for fw, pkg_name in TIER_2_PYTHON.items():
+            if pkg_name.lower() in manifest_packages:
+                framework_evidence[fw]["declared_dependency"].append(f"requirements.txt:{pkg_name}")
+    
+        for fw, pkg_name in TIER_2_TYPESCRIPT.items():
+            if pkg_name.lower() in manifest_packages:
+                framework_evidence[fw]["declared_dependency"].append(f"package.json:{pkg_name}")
+    
+        for fw, pkg_name in TIER_2_GO.items():
+            if pkg_name.lower() in manifest_packages:
+                framework_evidence[fw]["declared_dependency"].append(f"go.mod:{pkg_name}")
+    
+        for fw, pkg_name in TIER_2_JAVA.items():
+            if pkg_name.lower() in manifest_packages:
+                framework_evidence[fw]["declared_dependency"].append(f"pom.xml/build.gradle:{pkg_name}")
+    
+        for fw, pkg_name in TIER_2_RUST.items():
+            if pkg_name.lower() in manifest_packages:
+                framework_evidence[fw]["declared_dependency"].append(f"Cargo.toml:{pkg_name}")
+    
+        for fw, pkg_name in TIER_2_CSHARP.items():
+            if pkg_name.lower() in manifest_packages:
+                framework_evidence[fw]["declared_dependency"].append(f".csproj:{pkg_name}")
+    
+        # ── Configuration evidence ──────────────────────────────────────────
+        for path, lang, file_kind, content, _, is_gen, is_vendor, _ in files:
+            if is_gen or is_vendor or not content:
+                continue
+            file_role = _classify_file_role(path, file_kind, content)
+            if file_role == SOURCE_ROLE_CONFIGURATION:
+                content_lower = content.lower()
+                for fw, pkg_name in TIER_2_PYTHON.items():
+                    if pkg_name.lower() in content_lower:
+                        framework_evidence[fw]["configuration"].append(f"{path}:config")
+                for fw, pkg_name in TIER_2_TYPESCRIPT.items():
+                    if pkg_name.lower() in content_lower:
+                        framework_evidence[fw]["configuration"].append(f"{path}:config")
+                for fw, pkg_name in TIER_2_GO.items():
+                    if pkg_name.lower() in content_lower:
+                        framework_evidence[fw]["configuration"].append(f"{path}:config")
+    
+        # ── Runtime entrypoint evidence ────────────────────────────────────
+        for path, lang, file_kind, content, _, is_gen, is_vendor, _ in files:
+            if is_gen or is_vendor or not content:
+                continue
+            file_role = _classify_file_role(path, file_kind, content)
+            if file_role == SOURCE_ROLE_RUNTIME_ENTRYPOINT:
+                content_lower = content.lower()
+                for fw, patterns in TIER_1_PYTHON.items():
+                    for pattern in patterns:
+                        if re.search(pattern, content_lower):
+                            framework_evidence[fw]["runtime_entrypoint"].append(f"{path}:entrypoint")
+                for fw, patterns in TIER_1_TYPESCRIPT.items():
+                    for pattern in patterns:
+                        if re.search(pattern, content_lower):
+                            framework_evidence[fw]["runtime_entrypoint"].append(f"{path}:entrypoint")
+    
+        # ── README evidence (weak) ──────────────────────────────────────────
+        if readme_content:
+            for fw in pkg_to_framework.values():
+                if fw.lower() in readme_content:
+                    framework_evidence[fw]["readme_mention"].append("README")
+    
+        # ── Test/example usage (weak) ───────────────────────────────────────
+        for path, lang, file_kind, content, _, is_gen, is_vendor, _ in files:
+            if is_gen or is_vendor or not content:
+                continue
+            file_role = _classify_file_role(path, file_kind, content)
+            if file_role in (SOURCE_ROLE_TEST, SOURCE_ROLE_EXAMPLE, SOURCE_ROLE_FIXTURE):
+                content_lower = content.lower()
+                for fw in pkg_to_framework.values():
+                    if fw.lower() in content_lower:
+                        framework_evidence[fw]["test_usage"].append(f"{path}:test")
+    
+        # ── Collect all frameworks detected ────────────────────────────────
+        all_frameworks = set(framework_evidence.keys())
+    
+        # Add frameworks from manifest
+        for fw, pkg in TIER_2_PYTHON.items():
+            if pkg.lower() in manifest_packages:
+                all_frameworks.add(fw)
+        for fw, pkg in TIER_2_TYPESCRIPT.items():
+            if pkg.lower() in manifest_packages:
+                all_frameworks.add(fw)
+        for fw, pkg in TIER_2_GO.items():
+            if pkg.lower() in manifest_packages:
+                all_frameworks.add(fw)
+        for fw, pkg in TIER_2_JAVA.items():
+            if pkg.lower() in manifest_packages:
+                all_frameworks.add(fw)
+        for fw, pkg in TIER_2_RUST.items():
+            if pkg.lower() in manifest_packages:
+                all_frameworks.add(fw)
+        for fw, pkg in TIER_2_CSHARP.items():
+            if pkg.lower() in manifest_packages:
+                all_frameworks.add(fw)
+    
+        # ── Evaluate evidence for each framework ───────────────────────────
+        for fw in all_frameworks:
+            ev = framework_evidence[fw]
+        
+            # Count evidence by kind
+            has_declared = len(ev["declared_dependency"]) > 0
+            has_import = len(ev["direct_import"]) > 0
+            has_usage = len(ev["actual_usage"]) > 0
+            has_config = len(ev["configuration"]) > 0
+            has_adapter = len(ev["adapter"]) > 0
+            has_entrypoint = len(ev["runtime_entrypoint"]) > 0
+            has_impl = len(ev["framework_implementation"]) > 0
+            has_test = len(ev["test_usage"]) > 0
+            has_readme = len(ev["readme_mention"]) > 0
+        
+            # Determine evidence kind, category, status, confidence
+            evidence_kind = None
+            category = None
+            status = "UNKNOWN"
+            confidence = 0
+            evidence_list = []
+        
+            # Testing frameworks are always testing_framework
+            if fw.lower() in TESTING_FRAMEWORKS:
+                category = "testing_framework"
+                if has_test:
+                    evidence_kind = EVIDENCE_ACTUAL_USAGE
+                    status = "WEAK"
+                    confidence = 40
+                elif has_readme:
+                    evidence_kind = None
+                    status = "WEAK"
+                    confidence = 20
+                else:
+                    continue
+        
+            # Framework implementation (provider)
+            elif has_impl and has_usage:
+                category = "framework_implementation"
+                evidence_kind = EVIDENCE_FRAMEWORK_IMPLEMENTATION
+                status = "VERIFIED"
+                confidence = 90
+        
+            # Framework implementation without usage (library/framework code)
+            elif has_impl:
+                category = "framework_implementation"
+                evidence_kind = EVIDENCE_FRAMEWORK_IMPLEMENTATION
+                status = "VERIFIED"
+                confidence = 85
+        
+            # Runtime entrypoint + actual usage + declared dependency = VERIFIED application framework
+            elif has_entrypoint and has_usage and has_declared:
+                category = "application_framework"
+                evidence_kind = EVIDENCE_RUNTIME_ENTRYPOINT
+                status = "VERIFIED"
+                confidence = 95
+        
+            # Declared dependency + direct import + actual usage = VERIFIED
+            elif has_declared and has_import and has_usage:
+                category = "application_framework"
+                evidence_kind = EVIDENCE_ACTUAL_USAGE
+                status = "VERIFIED"
+                confidence = 85
+        
+            # Declared dependency + direct import = INFERRED
+            elif has_declared and has_import:
+                category = "application_framework"
+                evidence_kind = EVIDENCE_DIRECT_IMPORT
+                status = "INFERRED"
+                confidence = 65
+        
+            # Declared dependency only = INFERRED (weak)
+            elif has_declared:
+                category = "integration"
+                evidence_kind = EVIDENCE_DECLARED_DEPENDENCY
+                status = "INFERRED"
+                confidence = 45
+        
+            # Config only = framework_support
+            elif has_config:
+                category = "framework_support"
+                evidence_kind = EVIDENCE_CONFIGURATION
+                status = "INFERRED"
+                confidence = 50
+        
+            # Test-only usage = testing_framework or WEAK
+            elif has_test:
+                if fw.lower() in TESTING_FRAMEWORKS:
+                    category = "testing_framework"
+                else:
+                    category = "testing_framework"
+                evidence_kind = EVIDENCE_ACTUAL_USAGE
+                status = "WEAK"
+                confidence = 30
+        
+            # README only = WEAK/UNKNOWN
+            elif has_readme:
+                category = "integration"
+                evidence_kind = None
+                status = "WEAK"
+                confidence = 20
+        
+            else:
+                continue  # No significant evidence
+        
+            # Build evidence list
+            evidence = []
+            for p in ev["framework_implementation"]:
+                evidence.append(EvidenceRef(source_type="ast", file=p.split(":")[0] if ":" in p else "unknown", basis=f"Framework implementation: {p}"))
+            for p in ev["actual_usage"]:
+                evidence.append(EvidenceRef(source_type="ast", file=p.split(":")[0] if ":" in p else "unknown", basis=f"Actual usage: {p}"))
+            for p in ev["direct_import"]:
+                evidence.append(EvidenceRef(source_type="import", file=p.split(":")[0] if ":" in p else "unknown", basis=f"Direct import: {p}"))
+            for p in ev["declared_dependency"]:
+                evidence.append(EvidenceRef(source_type="manifest", file=p.split(":")[0] if ":" in p else "unknown", basis=f"Declared dependency: {p}"))
+            for p in ev["configuration"]:
+                evidence.append(EvidenceRef(source_type="config", file=p.split(":")[0] if ":" in p else "unknown", basis=f"Configuration: {p}"))
+            for p in ev["runtime_entrypoint"]:
+                evidence.append(EvidenceRef(source_type="structure", file=p.split(":")[0] if ":" in p else "unknown", basis=f"Runtime entrypoint: {p}"))
+            for p in ev["test_usage"]:
+                evidence.append(EvidenceRef(source_type="test", file=p.split(":")[0] if ":" in p else "unknown", basis=f"Test usage: {p}"))
+            for p in ev["readme_mention"]:
+                evidence.append(EvidenceRef(source_type="readme", file="README", basis="README mention"))
+        
+            # Normalize framework name
+            name = fw
+            if fw == "fastapi":
+                name = "FastAPI"
+            elif fw == "spring-boot":
+                name = "Spring Boot"
+            elif fw == "spring-web":
+                name = "Spring Web"
+            elif fw == "spring-mvc":
+                name = "Spring MVC"
+            elif fw == "gorilla/mux":
+                name = "Gorilla Mux"
+        
+            results.append(FrameworkDetectionResult(
+                name=name,
+                category=category,
+                evidence_kind=evidence_kind,
+                status=status,
+                evidence=evidence,
+                confidence=min(confidence, 99),
+                version=None
+            ))
+        pass
+        
+        return results
+        
+    def _classify_repo_type(self, folder_names: set, all_paths: list,
+                            manifest_packages: set, readme_content: str,
+                            app_frameworks: list, testing_frameworks: list,
+                            library_support: list, files: list) -> tuple[str, int]:
+        """
+        Classify repository type based on evidence.
+        Returns (repo_category, confidence).
+        """
+        signals = defaultdict(int)
+        evidence = []
+        
+        # ── Signal: Entry points (strongest for APPLICATION) ────────────────
+        entrypoint_patterns = [
+            r"main\.py", r"__main__\.py", r"app\.py", r"server\.py",
+            r"index\.js", r"index\.ts", r"main\.js", r"main\.ts",
+            r"cmd\/main\.go", r"cmd\/.*\.go", r"main\.go",
+            r"Program\.cs", r"Program\.java", r"Main\.java",
+            r"main\.rs", r"src\/main\.rs", r"bin\/.*\.rs",
+        ]
+        
+        entrypoint_count = 0
+        for pattern in entrypoint_patterns:
+            for path in all_paths:
+                if re.search(pattern, path, re.IGNORECASE):
+                    entrypoint_count += 1
+                    break
+        
+        if entrypoint_count >= 1:
+            signals["APPLICATION"] += entrypoint_count * 3
+            evidence.append(EvidenceRef(source_type="structure", basis=f"Entry points detected: {entrypoint_count}"))
+        
+        # ── Signal: CLI indicators ──────────────────────────────────────────
+        cli_files = sum(1 for p in all_paths 
+                       if any(cli in p.lower() for cli in CLI_INDICATORS))
+        if cli_files:
+            signals["CLI"] += cli_files * 2
+            evidence.append(EvidenceRef(source_type="structure", basis=f"CLI indicators: {cli_files} files"))
+        
+        # ── Signal: Library indicators ──────────────────────────────────────
+        lib_score = 0
+        # Package config files
+        for pkg_file in ["pyproject.toml", "setup.py", "setup.cfg", "package.json", "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "*.csproj"]:
+            for path in all_paths:
+                if path.lower().endswith(pkg_file.replace("*", "")):
+                    lib_score += 2
+                    break
+        
+        # Exports/__init__.py for Python libraries
+        if any(p.endswith("__init__.py") and not p.startswith("test") for p in all_paths):
+            lib_score += 3
+        
+        # Library exports in JS/TS
+        if any("export " in (f[3] or "").lower() for f in files if f[3]):
+            lib_score += 2
+        
+        # Go module
+        if "go.mod" in [p.lower() for p in all_paths]:
+            lib_score += 3
+        
+        # Cargo.toml with lib
+        if "cargo.toml" in [p.lower() for p in all_paths]:
+            lib_score += 2
+        
+        if lib_score >= 5:
+            signals["LIBRARY"] += lib_score
+            evidence.append(EvidenceRef(source_type="structure", basis=f"Library indicators score: {lib_score}"))
+        
+        # ── Signal: Monorepo ────────────────────────────────────────────────
+        monorepo_dirs = {"packages", "apps", "libs", "services", "modules"}
+        monorepo_hits = monorepo_dirs & folder_names
+        multi_pkg_json = sum(1 for p in all_paths if p.endswith("package.json")) > 3
+        
+        if monorepo_hits and multi_pkg_json:
+            signals["MONOREPO"] += len(monorepo_hits) * 3
+            evidence.append(EvidenceRef(source_type="structure", basis=f"Monorepo dirs: {monorepo_hits} + {multi_pkg_json} package.json"))
+        
+        # ── Signal: Service/Infrastructure ──────────────────────────────────
+        if any(s in folder_names for s in ["docker", "k8s", "kubernetes", "helm", "terraform"]):
+            signals["SERVICE"] += 3
+            evidence.append(EvidenceRef(source_type="structure", basis="Service/infra configs detected"))
+        
+        # ── Signal: Framework/Platform ──────────────────────────────────────
+        if app_frameworks:
+            signals["FRAMEWORK"] += len(app_frameworks) * 3
+            evidence.append(EvidenceRef(source_type="ast", basis=f"Application frameworks: {[f.name for f in app_frameworks]}"))
+        
+        # ── Signal: SDK/Plugin/Tool ─────────────────────────────────────────
+        if any("sdk" in f.name.lower() for f in library_support):
+            signals["SDK"] += 3
+            evidence.append(EvidenceRef(source_type="structure", basis="SDK patterns detected"))
+        
+        if any("plugin" in f.name.lower() for f in library_support):
+            signals["PLUGIN"] += 2
+            evidence.append(EvidenceRef(source_type="structure", basis="Plugin patterns detected"))
+        
+        # ── Determine best match ────────────────────────────────────────────
+        if not signals:
+            return "UNKNOWN", 0
+        
+        best = max(signals, key=signals.get)
+        score = signals[best]
+        confidence = min(round(score * 5), 95)
+        
+        # Override: if we have application frameworks but repo looks like library
+        if best == "APPLICATION" and signals.get("LIBRARY", 0) > signals.get("APPLICATION", 0):
+            best = "LIBRARY"
+            confidence = min(round(signals["LIBRARY"] * 5), 95)
+        
+        return best, confidence
+
+    # =========================================================================
+    # DOMAIN MODULES EXTRACTION
+    # =========================================================================
 
     def _extract_domain_modules(self, repository_id: str, files: list, repo_type: str) -> list[dict]:
         """
@@ -435,6 +1311,10 @@ class RepoClassifier:
                 })
 
         return domain_modules
+
+    # =========================================================================
+    # ARCHITECTURE PATTERN DETECTION
+    # =========================================================================
 
     def _detect_architecture_pattern(
         self, folder_names: set, all_paths: list, packages: set, repo_type: str
@@ -546,14 +1426,17 @@ class RepoClassifier:
             "evidence": evidence[best][:3],
         }
 
+    # =========================================================================
+    # CIRCULAR DEPENDENCY DETECTION
+    # =========================================================================
+
     def _detect_circular_deps(self, repository_id: str) -> list[dict]:
         """
         Detect circular dependency chains using edge data from DB.
         Uses a simple DFS cycle detector on file-level import graph.
         """
         edges = self.db.execute(
-            select(DependencyEdge.source_file_id, DependencyEdge.target_file_id,
-                   File.path.label("src_path"))
+            select(DependencyEdge.source_file_id, DependencyEdge.target_file_id, File.path)
             .join(File, File.id == DependencyEdge.source_file_id)
             .where(DependencyEdge.repository_id == repository_id)
             .limit(2000)  # cap for performance
@@ -614,6 +1497,10 @@ class RepoClassifier:
                 "length": len(cycle),
             })
         return result
+
+    # =========================================================================
+    # GOD MODULE DETECTION
+    # =========================================================================
 
     def _detect_god_modules(self, repository_id: str, files: list) -> list[dict]:
         """

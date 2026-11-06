@@ -43,3 +43,10 @@ apps/web/tsconfig.tsbuildinfo
 apps/api/alembic 2.ini
 apps/api/data/
 celerybeat-schedule
+*.bak
+*.bak*
+*.py.bak
+*.py.bak*
+.opencode/
+pytest_out.txt
+skipped.txt

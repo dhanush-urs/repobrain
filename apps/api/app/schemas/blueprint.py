@@ -25,39 +25,157 @@ class EvidenceStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+class EvidenceTier(int, Enum):
+    """Evidence tier model: 1=direct structural, 2=config/dependency, 3=weak/indirect."""
+
+    TIER_1_DIRECT = 1
+    TIER_2_CONFIG = 2
+    TIER_3_WEAK = 3
+
+
 class EvidenceSourceType(str, Enum):
     """Type of evidence source — mirrors RepositoryBrain."""
 
-    MANIFEST = "manifest"
+    # TIER 1 - Direct Structural Evidence
     AST = "ast"
     GRAPH = "graph"
-    STRUCTURE = "structure"
-    MANIFEST_FILE = "manifest_file"
-    METADATA = "metadata"
-    API_DETECTION = "api_detection"
     FLOW_TRACE = "flow_trace"
     FLOW_TRACER = "flow_tracer"
-    IMPACT_ANALYSIS = "impact_analysis"
-    ARCHITECTURE_DETECTOR = "architecture_detector"
-    REPO_CLASSIFIER = "repo_classifier"
-    OVERVIEW_INSIGHTS = "overview_insights"
-    ARCHETYPE_SERVICE = "archetype_service"
-    ENTRYPOINT_SERVICE = "entrypoint_service"
-    SYMBOL_GRAPH = "symbol_graph"
     GRAPH_SERVICE = "graph_service"
+    ARCHITECTURE_DETECTOR = "architecture_detector"
+    ENTRYPOINT_SERVICE = "entrypoint_service"
+    API_DETECTION = "api_detection"
+    IMPACT_ANALYSIS = "impact_analysis"
     IMPACT_REVERSE_INDEX = "impact_reverse_index"
-    README = "readme"
-    METADATA_CHUNK = "metadata_chunk"
+    SYMBOL_GRAPH = "symbol_graph"
+
+    # ORM/Database AST evidence source types
+    AST_JPA_ANNOTATION = "ast_jpa_annotation"
+    AST_JPA_QUERY = "ast_jpa_query"
+    AST_SQLALCHEMY_MODEL = "ast_sqlalchemy_model"
+    AST_SQLALCHEMY_COLUMN = "ast_sqlalchemy_column"
+    AST_SQLALCHEMY_RELATIONSHIP = "ast_sqlalchemy_relationship"
+    AST_SQLALCHEMY_QUERY = "ast_sqlalchemy_query"
+    AST_SQLALCHEMY_ENGINE = "ast_sqlalchemy_engine"
+    AST_SQLALCHEMY_SESSION = "ast_sqlalchemy_session"
+    AST_DJANGO_MODEL = "ast_django_model"
+    AST_DJANGO_FIELD = "ast_django_field"
+    AST_DJANGO_QUERY = "ast_django_query"
+    AST_DJANGO_CONNECTION = "ast_django_connection"
+    AST_PRISMA_MODEL = "ast_prisma_model"
+    AST_PRISMA_RELATION = "ast_prisma_relation"
+    AST_PRISMA_QUERY = "ast_prisma_query"
+    AST_PRISMA_CLIENT = "ast_prisma_client"
+    AST_TYPEORM_ENTITY = "ast_typeorm_entity"
+    AST_TYPEORM_COLUMN = "ast_typeorm_column"
+    AST_TYPEORM_RELATION = "ast_typeorm_relation"
+    AST_TYPEORM_QUERY = "ast_typeorm_query"
+    AST_TYPEORM_DATASOURCE = "ast_typeorm_datasource"
+    AST_TYPEORM_REPOSITORY = "ast_typeorm_repository"
+    AST_SEQUELIZE_MODEL = "ast_sequelize_model"
+    AST_SEQUELIZE_COLUMN = "ast_sequelize_column"
+    AST_SEQUELIZE_CONNECTION = "ast_sequelize_connection"
+    AST_MONGOOSE_SCHEMA = "ast_mongoose_schema"
+    AST_MONGOOSE_MODEL = "ast_mongoose_model"
+    AST_MONGOOSE_CONNECTION = "ast_mongoose_connection"
+    AST_REPOSITORY_CLASS = "ast_repository_class"
+    AST_ANNOTATION = "ast_annotation"
+    AST_INTERFACE_DECLARATION = "ast_interface_declaration"
+
+    # TIER 2 - Config/Dependency Evidence
+    MANIFEST = "manifest"
+    MANIFEST_FILE = "manifest_file"
+    METADATA = "metadata"
+    CONFIG = "config"
+    CONFIG_FILE = "config_file"
+    CONFIG_ANALYSIS = "config_analysis"
+    DATABASE = "database"
+    REPO_CLASSIFIER = "repo_classifier"
+    ARCHETYPE_SERVICE = "archetype_service"
+    OVERVIEW_INSIGHTS = "overview_insights"
     STACK_CLASSIFICATION = "stack_classification"
     FILE_KIND_CONFIG = "file_kind_config"
     FILE_KIND_DOCS = "file_kind_docs"
-    CONFIG = "config"
-    TEST = "test"
     IMPORT = "import"
     DOCKER_FILE = "docker_file"
-    DATABASE = "database"
-    CONFIG_FILE = "config_file"
-    CONFIG_ANALYSIS = "config_analysis"
+
+    # TIER 3 - Weak/Indirect Evidence
+    STRUCTURE = "structure"
+    README = "readme"
+    METADATA_CHUNK = "metadata_chunk"
+    TEST = "test"
+
+    @property
+    def evidence_tier(self) -> int:
+        """Return evidence tier (1=strongest, 3=weakest)."""
+        tier_1 = {
+            "ast", "flow_trace", "flow_tracer", "graph_service",
+            "architecture_detector", "entrypoint_service", "api_detection",
+            "impact_analysis", "symbol_graph", "graph_service"
+        }
+        tier_2 = {
+            "manifest", "manifest_file", "metadata", "config", "config_file",
+            "config_analysis", "database", "repo_classifier",
+            "archetype_service", "overview_insights", "stack_classification",
+            "file_kind_config", "file_kind_docs", "import", "docker_file"
+        }
+        tier_3 = {"structure", "readme", "metadata_chunk", "test"}
+        
+        if self.value in tier_1:
+            return 1
+        if self.value in tier_2:
+            return 2
+        if self.value in tier_3:
+            return 3
+        return 3  # Default to weakest
+
+
+class FrameworkCategory(str, Enum):
+    """Framework classification category."""
+
+    APPLICATION_FRAMEWORK = "application_framework"
+    TESTING_FRAMEWORK = "testing_framework"
+    LIBRARY = "library"
+    FRAMEWORK_SUPPORT = "framework_support"
+    INTEGRATION = "integration"
+    BUILD_TOOL = "build_tool"
+    RUNTIME = "runtime"
+    INFRASTRUCTURE = "infrastructure"
+    UNKNOWN = "unknown"
+
+
+class RepoCategory(str, Enum):
+    """Repository type classification category."""
+
+    APPLICATION = "application"
+    LIBRARY = "library"
+    CLI = "cli"
+    FRAMEWORK = "framework"
+    SERVICE = "service"
+    SDK = "sdk"
+    PLUGIN = "plugin"
+    TOOL = "tool"
+    UNKNOWN = "unknown"
+
+
+class RepoStructure(str, Enum):
+    """Repository structure classification category."""
+
+    MONOREPO = "monorepo"
+    SINGLE_PACKAGE = "single_package"
+    MODULAR = "modular"
+    LAYERED = "layered"
+    SERVICE = "service"
+    UNKNOWN = "unknown"
+
+
+class EvidenceStatus(str, Enum):
+    """Confidence level of evidence — mirrors RepositoryBrain."""
+
+    VERIFIED = "VERIFIED"
+    INFERRED = "INFERRED"
+    WEAK = "WEAK"
+    UNKNOWN = "UNKNOWN"
 
 
 class ProvenancedValue(BaseModel):
@@ -94,6 +212,7 @@ class EvidenceRef(BaseModel):
     symbol: Optional[str] = None
     basis: Optional[str] = None
     details: Optional[str] = None
+    evidence_tier: Optional[int] = None  # 1=direct structural, 2=config/dep, 3=weak
 
 
 # ============================================================================
@@ -108,6 +227,8 @@ class BlueprintRepositoryOverview(BaseModel):
     type_evidence: Optional[List[EvidenceRef]] = None
     description: Optional[str] = None
     repository_url: Optional[str] = None
+    repo_category: Optional[RepoCategory] = None  # application, library, cli, framework, etc.
+    repo_structure: Optional[RepoStructure] = None  # monorepo, single_package, modular, layered, service
 
 
 class BlueprintTechnologyItem(BaseModel):
@@ -118,6 +239,8 @@ class BlueprintTechnologyItem(BaseModel):
     status: EvidenceStatus = EvidenceStatus.UNKNOWN
     evidence: List[EvidenceRef] = Field(default_factory=list)
     version: Optional[str] = None
+    framework_category: Optional[FrameworkCategory] = None  # application_framework, testing_framework, etc.
+    evidence_tier: Optional[int] = None  # Evidence tier of the strongest evidence
 
 
 class BlueprintTechnologyStack(BaseModel):
@@ -130,6 +253,7 @@ class BlueprintTechnologyStack(BaseModel):
     ai_ml: List[BlueprintTechnologyItem] = Field(default_factory=list)
     queues: List[BlueprintTechnologyItem] = Field(default_factory=list)
     orms: List[BlueprintTechnologyItem] = Field(default_factory=list)
+    testing_frameworks: List[BlueprintTechnologyItem] = Field(default_factory=list)  # pytest, jest, etc.
 
     # Backward-compat flat lists
     backend: List[str] = Field(default_factory=list)
@@ -398,6 +522,8 @@ class BlueprintMetadata(BaseModel):
     services_detected: int
     content_coverage_pct: int
     overall_confidence: int
+    repo_category: Optional[RepoCategory] = None  # application, library, cli, etc.
+    repo_structure: Optional[RepoStructure] = None  # monorepo, single_package, modular, layered, service
 
 
 class BlueprintFullResponse(BaseModel):
