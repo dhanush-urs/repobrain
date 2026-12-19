@@ -8,8 +8,8 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - ../../apps/web:/app/apps/web:delegated
-      - /app/apps/web/node_modules
+      - ../../apps/web:/app:delegated
+      - /app/node_modules
     environment:
       - NODE_ENV=development
     depends_on:
@@ -30,6 +30,8 @@ services:
     volumes:
       - ../../apps/api:/app:delegated
       - repobrain-data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     env_file:
       - ../../.env
     environment:
@@ -38,15 +40,15 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
       neo4j:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/live"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/ready"]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 10s
+      retries: 30
+      start_period: 30s
     networks:
       - repobrain-net
 
@@ -60,6 +62,8 @@ services:
     volumes:
       - ../../apps/api:/app:delegated
       - repobrain-data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     env_file:
       - ../../.env
     environment:
@@ -68,7 +72,7 @@ services:
       api:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
       postgres:
         condition: service_healthy
     networks:
@@ -94,6 +98,11 @@ services:
       - repobrain-net
 
   redis:
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     image: redis:7-alpine
     container_name: repobrain-redis
     ports:
@@ -104,6 +113,12 @@ services:
       - repobrain-net
 
   neo4j:
+    healthcheck:
+      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "repobrainneo4j", "RETURN 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
     image: neo4j:5.26
     container_name: repobrain-neo4j
     environment:

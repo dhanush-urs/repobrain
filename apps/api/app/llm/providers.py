@@ -1,4 +1,3 @@
-from google import genai
 try:
     from sentence_transformers import SentenceTransformer
 except ImportError:
@@ -67,6 +66,8 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         if not settings.GEMINI_API_KEY:
             raise ValueError("GEMINI_API_KEY is required for Gemini embeddings")
 
+        from google import genai
+
         self.client = genai.Client(api_key=settings.GEMINI_API_KEY)
         self._model_name = settings.GEMINI_EMBEDDING_MODEL
 
@@ -108,6 +109,8 @@ class GeminiChatProvider(ChatProvider):
 
         if not settings.GEMINI_API_KEY:
             raise ValueError("GEMINI_API_KEY is required for Gemini chat")
+
+        from google import genai
 
         self.client = genai.Client(api_key=settings.GEMINI_API_KEY)
         self._model_name = settings.GEMINI_CHAT_MODEL
