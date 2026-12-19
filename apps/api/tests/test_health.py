@@ -18,8 +18,8 @@ def test_health_live(client):
 def test_health_ready(client):
     """TC-C1: Readiness check — DB must be ok"""
     response = client.get("/api/v1/health/ready")
-    assert response.status_code == 200
     data = response.json()
+    assert response.status_code == (200 if data["status"] == "ready" else 503)
     assert "status" in data
     assert "database" in data
     assert data["database"]["ok"] is True

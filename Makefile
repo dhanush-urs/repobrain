@@ -1,4 +1,4 @@
-DOCKER_COMPOSE := $(shell command -v docker-compose 2> /dev/null || echo "docker compose")
+DOCKER_COMPOSE := docker compose --env-file .env
 
 .PHONY: up down logs restart api-shell api-worker-shell postgres-shell neo4j-shell web-shell ollama-shell dev-clean doctor
 
@@ -6,7 +6,7 @@ doctor:
 	@./scripts/doctor.sh
 
 up:
-	@echo "Checking Mac host Ollama..."
+	@echo "Checking host Ollama..."
 	@if curl -s -f http://localhost:11434/api/tags > /dev/null; then \
 		echo "✓ Ollama reachable"; \
 		if curl -s http://localhost:11434/api/tags | grep -q "gemma3:4b"; then \
@@ -23,7 +23,7 @@ up:
 	else \
 		echo "⚠ Ollama unavailable. RepoBrain started, but Ask Repo LLM generation is unavailable."; \
 	fi
-	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml up -d --build --wait --wait-timeout 300
 	@echo ""
 	@echo "RepoBrain startup"
 	@echo "✓ PostgreSQL"
@@ -64,7 +64,7 @@ logs:
 	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml logs -f
 
 restart:
-	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml down -v
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml down
 	$(MAKE) up
 
 # ---------------------------------------------------------------------------
@@ -130,7 +130,7 @@ clean-analysis:
 # ---------------------------------------------------------------------------
 fresh-start:
 	@echo "Destroying all containers and volumes..."
-	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml down -v --remove-orphans
+	$(DOCKER_COMPOSE) -f infra/compose/docker-compose.dev.yml down --remove-orphans
 	@echo "Pruning Docker caches..."
 	docker system prune -af --volumes
 	@echo "Rebuilding and starting services without cache..."

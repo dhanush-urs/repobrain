@@ -103,8 +103,7 @@ async def lifespan(app: FastAPI):
         logger.info("Database initialization completed successfully")
     except Exception as exc:
         logger.warning(f"Database initialization failed on startup: {exc}")
-        logger.warning("Service is starting in DEGRADED mode (DB unavailable)")
-        # Continue startup - don't block on DB issues
+        raise RuntimeError("Database initialization failed; refusing to serve with an invalid schema") from exc
 
     # 3) Runtime state sanity validation — emit warnings for dirty state, never block
     try:

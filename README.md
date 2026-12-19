@@ -6,7 +6,7 @@ RepoBrain is a production-grade, AI-powered repository intelligence platform. It
 
 *   **Whole-Codebase Understanding**: AST-based symbol extraction for Python and JavaScript/TypeScript.
 *   **Graph-Based Analysis**: Neo4j-powered dependency mapping and blast-radius estimation.
-*   **AI Repository Expert**: Grounded Q&A ("Ask Repo") with file and line-level citations using Gemini.
+*   **AI Repository Expert**: Grounded Q&A ("Ask Repo") with file and line-level citations using Ollama by default (optional cloud providers).
 *   **Risk Hotspots**: Automated ranking of files by complexity, dependency churn, and change-proneness.
 *   **Semantic Search**: High-performance vector search across the entire codebase.
 *   **Automated Onboarding**: AI-generated repository guides and architecture summaries.
@@ -19,7 +19,7 @@ RepoBrain is a production-grade, AI-powered repository intelligence platform. It
 *   **Database**: PostgreSQL + `pgvector` for metadata and embeddings.
 *   **Graph**: Neo4j for code relationship mapping.
 *   **Async Processing**: Redis + Celery for background ingestion and parsing.
-*   **AI Engine**: Google Gemini (via `google-genai`).
+*   **AI Engine**: Ollama (Gemma 3 4B by default), with optional Gemini/NVIDIA providers.
 
 ## 📦 Project Structure
 
@@ -42,13 +42,13 @@ repobrain/
 
 - Docker & Docker Compose
 - A `.env` file with valid credentials (copy from `.env.example`)
-- Google Gemini API Key (set `GEMINI_API_KEY` in `.env`)
+- Ollama running on the host with `gemma3:4b` downloaded (`ollama pull gemma3:4b`)
 
 ### 2. Configure environment
 
 ```bash
 cp .env.example .env
-# Edit .env and fill in GEMINI_API_KEY and any other required values
+# Default local Ollama setup needs no API key.
 ```
 
 ### 3. Start the full stack
@@ -74,7 +74,7 @@ make down
 | Command | Purpose |
 |---|---|
 | `make logs` | Tail live logs from all containers |
-| `make restart` | Hard restart (tears down volumes, rebuilds) |
+| `make restart` | Restart and rebuild (preserves volumes) |
 | `make api-shell` | Open a shell in the API container |
 | `make api-worker-shell` | Open a shell in the Celery worker container |
 | `make postgres-shell` | Open a psql session |

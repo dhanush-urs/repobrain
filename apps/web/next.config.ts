@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   // Only use standalone output for production builds to avoid issues in dev
   output: process.env.NODE_ENV === "production" ? "standalone" : undefined,
   // Ensure the tracing root is correctly set to the workspace root for docker context
-  outputFileTracingRoot: path.join(__dirname, "../../"),
+  outputFileTracingRoot: path.resolve(__dirname),
   // Proxy /api/v1/* to the backend API so browser-side relative fetches work.
   // This means client components can use fetch('/api/v1/...') without needing
   // NEXT_PUBLIC_API_BASE_URL to be set.

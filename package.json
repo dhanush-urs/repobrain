@@ -4,13 +4,10 @@
   "version": "0.1.0",
   "packageManager": "pnpm@10.6.1",
   "scripts": {
-    "dev:web": "pnpm --filter web dev",
-    "build:web": "pnpm --filter web build",
-    "lint:web": "pnpm --filter web lint",
+    "dev:web": "pnpm --filter repobrain-web dev",
+    "build:web": "pnpm --filter repobrain-web build",
+    "lint:web": "pnpm --filter repobrain-web lint",
     "format": "echo \"Add formatter later\"",
-    "typecheck": "pnpm --filter web typecheck"
-  },
-  "devDependencies": {
-    "@playwright/test": "^1.63.0"
+    "typecheck": "pnpm --filter repobrain-web typecheck"
   }
 }

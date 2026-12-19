@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from redis import Redis
 from sqlalchemy import text
 
@@ -23,7 +23,7 @@ def liveness_check():
 
 
 @router.get("/ready")
-def readiness_check():
+def readiness_check(response: Response):
     settings = get_settings()
 
     db_ok = False
@@ -74,6 +74,8 @@ def readiness_check():
         neo4j_error = str(exc)
 
     all_ok = db_ok and redis_ok and neo4j_ok
+    if not all_ok:
+        response.status_code = 503
 
     return {
         "status": "ready" if all_ok else "degraded",

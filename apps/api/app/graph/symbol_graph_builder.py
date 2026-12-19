@@ -191,7 +191,7 @@ class PythonSymbolExtractor:
                 qualified_name=module_name,
                 type=SymbolType.MODULE,
                 language="Python",
-                file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+                file_path=str(file_path),
                 line_start=1,
                 line_end=len(content.splitlines()),
                 documentation=ast.get_docstring(tree),
@@ -254,7 +254,7 @@ class PythonSymbolExtractor:
             qualified_name=qualified_name,
             type=SymbolType.CLASS,
             language="Python",
-            file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+            file_path=str(file_path),
             line_start=node.lineno,
             line_end=self._get_end_lineno(node),
             signature=f"class {class_name}({', '.join(base_classes)})",
@@ -278,7 +278,7 @@ class PythonSymbolExtractor:
                     qualified_name=method_qualified,
                     type=SymbolType.METHOD,
                     language="Python",
-                    file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+                    file_path=str(file_path),
                     line_start=item.lineno,
                     line_end=self._get_end_lineno(item),
                     signature=self._extract_function_signature(item),
@@ -333,7 +333,7 @@ class PythonSymbolExtractor:
             qualified_name=qualified_name,
             type=symbol_type,
             language="Python",
-            file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+            file_path=str(file_path),
             line_start=node.lineno,
             line_end=self._get_end_lineno(node),
             signature=self._extract_function_signature(node),
@@ -472,13 +472,13 @@ class GoSymbolExtractor:
         package_name = self._extract_package_name(content)
         if package_name:
             package_node = SymbolNode(
-                id=f"{package_name}",
+                id=f"{repository_id}:package:{package_name}",
                 repository_id=repository_id,
                 name=package_name.split('/')[-1],
                 qualified_name=package_name,
                 type=SymbolType.PACKAGE,
                 language="Go",
-                file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+                file_path=str(file_path),
                 line_start=1,
                 line_end=len(content.splitlines()),
             )
@@ -500,14 +500,15 @@ class GoSymbolExtractor:
         edges.extend(interface_edges)
         
         # Extract imports
-        import_edges = self._extract_imports(content, file_path, repository_id, package_name)
+        import_nodes, import_edges = self._extract_imports(content, file_path, repository_id, package_name)
+        nodes.extend(import_nodes)
         edges.extend(import_edges)
         
         return nodes, edges
     
     def _extract_package_name(self, content: str) -> str:
         """Extract package name from Go file."""
-        forline in content.splitlines():
+        for line in content.splitlines():
             if line.strip().startswith('package '):
                 return line.strip().replace('package ', '')
         return ""
@@ -518,7 +519,7 @@ class GoSymbolExtractor:
         edges = []
         
         # Pattern: func FunctionName(params) return_type
-        func_pattern = re.compile(r'func\s+(\w+)\s*\(([^)]*)\)\s*(?:\(\w+\))?')
+        func_pattern = re.compile(r'func\s+(\w+)\s*\(([^)]*)\)\s*(?:\s+([^\n{]+))?')
         
         for line_num, line in enumerate(content.splitlines(), 1):
             match = func_pattern.match(line)
@@ -537,7 +538,7 @@ class GoSymbolExtractor:
                     qualified_name=qualified_name,
                     type = SymbolType.FUNCTION,
                     language="Go",
-                    file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+                    file_path=str(file_path),
                     line_start=line_num,
                     line_end=line_num,
                     signature=f"func {func_name}({params}) {return_type}".strip(),
@@ -568,7 +569,7 @@ class GoSymbolExtractor:
                     qualified_name=qualified_name,
                     type=SymbolType.STRUCT,
                     language="Go",
-                    file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+                    file_path=str(file_path),
                     line_start=line_num,
                     line_end=line_num,
                     signature=f"type {struct_name} struct",
@@ -599,7 +600,7 @@ class GoSymbolExtractor:
                     qualified_name=qualified_name,
                     type=SymbolType.INTERFACE,
                     language="Go",
-                    file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+                    file_path=str(file_path),
                     line_start=line_num,
                     line_end=line_num,
                     signature=f"type {interface_name} interface",
@@ -610,6 +611,7 @@ class GoSymbolExtractor:
     
     def _extract_imports(self, content: str, file_path: Path, repository_id: str, package_name: str) -> Tuple[List[SymbolNode], List[Edge]]:
         """Extract imports from Go code."""
+        nodes = []
         edges = []
         
         # Pattern: import "package/path"
@@ -659,7 +661,8 @@ class JavaScriptSymbolExtractor:
         edges.extend(class_edges)
         
         # Extract imports
-        import_edges = self._extract_imports(content, file_path, repository_id)
+        import_nodes, import_edges = self._extract_imports(content, file_path, repository_id)
+        nodes.extend(import_nodes)
         edges.extend(import_edges)
         
         return nodes, edges
@@ -687,7 +690,7 @@ class JavaScriptSymbolExtractor:
                     qualified_name=func_name,
                     type=SymbolType.FUNCTION,
                     language="TypeScript" if is_typescript else "JavaScript",
-                    file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+                    file_path=str(file_path),
                     line_start=line_num,
                     line_end=line_num,
                     signature=f"function {func_name}({params})",
@@ -704,7 +707,7 @@ class JavaScriptSymbolExtractor:
         # Pattern: class ClassName { or class ClassName extends BaseClass {
         class_pattern = re.compile(r'class\s+(\w+)(?:\s+extends\s+(\w+))?')
         
-        for line_num, line in content.splitlines(), 1):
+        for line_num, line in enumerate(content.splitlines(), 1):
             match = class_pattern.match(line)
             if match:
                 class_name = match.group(1)
@@ -723,7 +726,7 @@ class JavaScriptSymbolExtractor:
                     qualified_name=class_name,
                     type=SymbolType.CLASS,
                     language="TypeScript" if is_typescript else "JavaScript",
-                    file_path=str(file_path.relative_to(file_path.parent.parent.parent.parent)),
+                    file_path=str(file_path),
                     line_start=line_num,
                     line_end=line_num,
                     signature=signature,
@@ -744,6 +747,7 @@ class JavaScriptSymbolExtractor:
     
     def _extract_imports(self, content: str, file_path: Path, repository_id: str) -> Tuple[List[SymbolNode], List[Edge]]:
         """Extract imports from JS/TS code."""
+        nodes = []
         edges = []
         
         # Pattern: import { x } from 'module' or import x from 'module'
@@ -752,7 +756,7 @@ class JavaScriptSymbolExtractor:
         for line in content.splitlines():
             match = import_pattern.match(line)
             if match:
-                imported_module = match.group(2)
+                imported_module = match.group(1)
                 module_id = f"{repository_id}:module:{imported_module}"
                 edges.append(Edge(
                     repository_id=repository_id,
@@ -796,6 +800,7 @@ class SymbolGraphBuilder:
                 try:
                     nodes, edges = extractor.extract(file_path, self.repository_id)
                     for node in nodes:
+                        node.file_path = str(file_path.resolve().relative_to(self.repo_root.resolve()))
                         graph.add_node(node)
                     for edge in edges:
                         graph.add_edge(edge)
@@ -816,6 +821,7 @@ class SymbolGraphBuilder:
                 try:
                     nodes, edges = extractor.extract(file_path, self.repository_id)
                     for node in nodes:
+                        node.file_path = str(file_path.resolve().relative_to(self.repo_root.resolve()))
                         graph.add_node(node)
                     for edge in edges:
                         graph.add_edge(edge)

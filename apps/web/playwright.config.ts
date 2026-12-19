@@ -6,8 +6,7 @@ import { defineConfig, devices } from "@playwright/test";
  * Tests run against the locally running dev/prod server.
  * Set BASE_URL env var to override (e.g. for CI against a staging deployment).
  *
- * Run the indexing lifecycle suite:
- *   npm run test:e2e:lifecycle
+ * For live indexing smoke checks use scripts/smoke_e2e.py from the repository root.
  *
  * Run all E2E tests:
  *   npm run test:e2e

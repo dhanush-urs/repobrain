@@ -48,7 +48,7 @@ class Settings(BaseSettings):
         return origins
 
     # Provider selection
-    LLM_PROVIDER: str = "nvidia"           # nvidia | ollama | gemini | none
+    LLM_PROVIDER: str = "ollama"           # nvidia | ollama | gemini | none
     EMBEDDING_PROVIDER: str = "local"      # local | gemini
 
     # Gemini
