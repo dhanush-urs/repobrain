@@ -31,6 +31,58 @@ settings = get_settings()
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _validate_public_network_host(hostname: str) -> None:
+    """Reject loopback, private, link-local, metadata, and reserved IPs to mitigate SSRF."""
+    import ipaddress
+    import socket
+
+    if os.getenv("REPOBRAIN_ALLOW_PRIVATE_GIT", "").lower() in ("1", "true", "yes"):
+        return
+    h = (hostname or "").strip().lower()
+    if h in ("localhost", "metadata.google.internal"):
+        raise ValueError("Repository URL points to a disallowed internal host.")
+    try:
+        ip_literal = ipaddress.ip_address(h)
+        if not ip_literal.is_global:
+            raise ValueError("Repository URL points to a disallowed non-public IP address.")
+        return
+    except ValueError as exc:
+        if "disallowed" in str(exc):
+            raise
+    try:
+        infos = socket.getaddrinfo(h, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        # Let git handle DNS failure gracefully as a clone error
+        return
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr)
+            if not ip.is_global:
+                raise ValueError("Repository URL resolves to a disallowed non-public IP address.")
+        except ValueError as exc:
+            if "disallowed" in str(exc):
+                raise
+
+
+def _check_cloned_repo_size(target_path: Path) -> None:
+    """Enforce maximum cloned working-tree size to guard against disk exhaustion."""
+    max_mb = int(os.getenv("REPOBRAIN_MAX_CLONE_MB", "500"))
+    max_bytes = max_mb * 1024 * 1024
+    total = 0
+    for root, dirs, files in os.walk(target_path):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        for fn in files:
+            try:
+                total += (Path(root) / fn).stat().st_size
+            except OSError:
+                continue
+            if total > max_bytes:
+                shutil.rmtree(target_path, ignore_errors=True)
+                raise ValueError(f"Repository exceeds maximum allowed size of {max_mb} MB.")
+
+
 def _non_interactive_env() -> dict[str, str]:
     """
     Return an environment dict that prevents git from ever prompting for
@@ -43,6 +95,8 @@ def _non_interactive_env() -> dict[str, str]:
     # Use a no-op askpass so git never blocks waiting for a password.
     env["GIT_ASKPASS"] = "true"
     env["SSH_ASKPASS"] = "true"
+    # Prevent file:// or ext:: protocol redirects during clone
+    env["GIT_ALLOW_PROTOCOL"] = "https:http"
     return env
 
 
@@ -62,14 +116,18 @@ def _build_clone_url(repo_url: str) -> str:
 
     # Normalise: strip leading/trailing whitespace and trailing slash
     url = repo_url.strip().rstrip("/")
+    if not url or url.startswith("-"):
+        raise ValueError("Invalid repository URL.")
     parsed = urlparse(url)
 
-    # Reject non-HTTP(S) schemes — catches leading-quote bugs like "'https://..."
-    if parsed.scheme not in ("http", "https"):
+    # Reject non-HTTP(S) schemes, missing hostnames, or embedded credentials
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(
-            f"Invalid repository URL scheme '{parsed.scheme}': only http/https URLs are supported. "
-            f"Received: {repo_url!r}"
+            f"Invalid repository URL scheme '{parsed.scheme}': only http/https URLs are supported."
         )
+    if parsed.username or parsed.password:
+        raise ValueError("Repository URLs must not contain embedded credentials.")
+    _validate_public_network_host(parsed.hostname)
 
     # Only inject token for github.com HTTPS URLs
     if token and parsed.scheme in ("http", "https") and "github.com" in (parsed.netloc or ""):
@@ -268,14 +326,9 @@ def clone_repository(
                         except GitCommandError as e:
                             branch_err = str(e).lower()
                             if "not found" in branch_err or "did not match" in branch_err or "invalid" in branch_err:
-                                # Branch doesn't exist — fall back to default branch.
-                                try:
-                                    repo = Repo.clone_from(
-                                        clone_url, target_path,
-                                        env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
-                                    )
-                                except GitCommandError as e2:
-                                    raise ValueError(_classify_clone_error(e2, repo_url)) from e2
+                                raise ValueError(
+                                    f"Requested branch or tag '{branch}' was not found in {repo_url}."
+                                ) from e
                             else:
                                 raise ValueError(_classify_clone_error(e, repo_url)) from e
                     else:
@@ -305,6 +358,7 @@ def clone_repository(
             # Verify the working tree was actually populated (guards against
             # silent checkout failures from CDN timeouts or partial clones).
             _verify_working_tree(target_path)
+            _check_cloned_repo_size(target_path)
             _git_logger.info(
                 "[git] CLONE_COMPLETED url=%s target=%s",
                 _safe_url(clone_url), target_path,

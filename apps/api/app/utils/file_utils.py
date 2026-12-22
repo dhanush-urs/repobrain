@@ -213,7 +213,7 @@ def safe_read_text(path: Path, max_bytes: int = 2_000_000) -> str:
 def count_lines(text: str) -> int:
     if not text:
         return 0
-    return text.count("\n") + 1
+    return len(text.splitlines())
 
 
 def is_probably_text_file(path: Path) -> bool:

@@ -77,12 +77,8 @@ def init_db() -> None:
     else:
         logger.info("Database schema is up to date.")
 
-    # 2. In dev mode, still run create_all just in case it's a completely fresh DB
-    if app_env != "production":
-        logger.info(f"Dev mode (APP_ENV={app_env}): running create_all() for local convenience.")
-        Base.metadata.create_all(bind=engine)
-
-    # 3. Ensure enrichment columns added by migration a0a725601d8a are present.
+    # 2. Schema management is strictly handled by Alembic migrations (no create_all fallback).
+    #    Verify extra enrichment columns exist idempotently for legacy upgraded DBs.
     with engine.begin() as conn:
         _ensure_extra_columns(conn)
-    logger.info("init_db: extra column check complete.")
+    logger.info("init_db: migration validation and column check complete.")

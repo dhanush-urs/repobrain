@@ -30,6 +30,19 @@ type Message = {
     confidence: number;
     evidence: Array<{ file: string }>;
   }>;
+  symbol_definitions?: Array<{
+    qualified_name: string;
+    name: string;
+    symbol_type: string;
+    file: string;
+    start_line: number;
+    end_line: number;
+    is_overload?: boolean;
+    is_generated_copy?: boolean;
+    inherited_from?: string | null;
+    href?: string;
+  }>;
+  ambiguous_symbol?: boolean;
   mode?: string;
   confidence_label?: string | null;
   response_state?: ResponseState;
@@ -128,7 +141,7 @@ function InlineCopy({ text }: { text: string }) {
 
 // ─── Evidence panel ───────────────────────────────────────────────────────────
 
-function EvidencePanel({ msg, repoId }: { msg: Message; repoId: string }) {
+function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string; onRetry?: () => void }) {
   const [open, setOpen] = useState(false);
 
   // For error states, don't show normal evidence panel
@@ -151,12 +164,9 @@ function EvidencePanel({ msg, repoId }: { msg: Message; repoId: string }) {
             <p className="text-[10px] text-muted mt-0.5">{stateMeta.description}</p>
           </div>
           <button
-            onClick={() => {
-              // Find the user message that triggered this error and re-submit
-              const messages = document.querySelectorAll('[data-testid="ask-repo-response"]');
-              // The retry will be handled by the parent component
-            }}
-            className="px-2.5 py-1.5 text-[10px] font-medium rounded border border-current hover:bg-current/10 transition-colors"
+            onClick={() => onRetry?.()}
+            disabled={!onRetry}
+            className="px-2.5 py-1.5 text-[10px] font-medium rounded border border-current hover:bg-current/10 transition-colors disabled:opacity-50"
           >
             Retry
           </button>
@@ -304,7 +314,28 @@ function EvidencePanel({ msg, repoId }: { msg: Message; repoId: string }) {
 
 // ─── Message body renderer ────────────────────────────────────────────────────
 
-function MessageBody({ content, claims, repoId }: { content: string, claims?: Message['claims'], repoId?: string }) {
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function MessageBody({
+  content,
+  claims,
+  symbolDefinitions,
+  ambiguousSymbol,
+  repoId,
+}: {
+  content: string;
+  claims?: Message["claims"];
+  symbolDefinitions?: Message["symbol_definitions"];
+  ambiguousSymbol?: boolean;
+  repoId?: string;
+}) {
   const lines = content.split("\n");
   const nodes: React.ReactNode[] = [];
   let codeLines: string[] = [];
@@ -330,16 +361,18 @@ function MessageBody({ content, claims, repoId }: { content: string, claims?: Me
     } else if (inCode) {
       codeLines.push(line);
     } else {
-      const rendered = line
+      const safeLine = escapeHtml(line);
+      const rendered = safeLine
         .replace(/`([^`]+)`/g, (match, p1) => {
           const isFile = repoId && (/^[\w\-\.\/]+\.[a-zA-Z0-9]+$/.test(p1) || p1.includes('/'));
           if (isFile) {
-            return `<a href="/repos/${repoId}/files?path=${encodeURIComponent(p1)}" class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px] text-info hover:underline">${p1}</a>`;
+            return `<a href="/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(p1)}" class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px] text-info hover:underline">${p1}</a>`;
           }
           return `<code class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px]">${p1}</code>`;
         })
         .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/\*([^*]+)\*/g, '<em class="opacity-80">$1</em>');
+        .replace(/\*([^*]+)\*/g, '<em class="opacity-80">$1</em>')
+        .replace(/(^|\s)_([^_]+)_(\s|$|[.,;:])/g, '$1<em class="opacity-80">$2</em>$3');
 
       if (line.startsWith("**") && line.endsWith("**") && line.length < 80) {
         nodes.push(
@@ -376,21 +409,63 @@ function MessageBody({ content, claims, repoId }: { content: string, claims?: Me
   return (
     <div className="space-y-1">
       {nodes}
+      {symbolDefinitions && symbolDefinitions.length > 0 && (
+        <div className="mt-3 space-y-1.5 border-t border-border/20 pt-2.5">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-info/80">
+            {ambiguousSymbol
+              ? "Verified Symbol Definitions (Multiple Matches — Select Target)"
+              : "Verified Symbol Definitions"}
+          </p>
+          {symbolDefinitions.slice(0, 8).map((sd, sIdx) => {
+            const href =
+              sd.href ||
+              (repoId
+                ? `/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(sd.file)}&line=${sd.start_line}`
+                : "#");
+            return (
+              <a
+                key={`${sd.file}-${sd.qualified_name}-${sd.start_line}-${sIdx}`}
+                href={href}
+                className="flex items-center justify-between gap-2 rounded border border-info/20 bg-info/[0.04] px-2.5 py-1.5 text-[11px] hover:bg-info/[0.09] transition-colors"
+              >
+                <span className="font-mono text-foreground truncate">
+                  {sd.qualified_name}{" "}
+                  <span className="text-muted text-[10px]">
+                    ({sd.symbol_type}
+                    {sd.is_overload ? ", overload" : ""}
+                    {sd.is_generated_copy ? ", copy" : ""}
+                    {sd.inherited_from ? `, inherited from ${sd.inherited_from}` : ""})
+                  </span>
+                </span>
+                <span className="font-mono text-[10px] text-info shrink-0 max-w-[46%] truncate" title={`${sd.file}:${sd.start_line}-${sd.end_line}`}>
+                  {sd.file}:{sd.start_line}-{sd.end_line}
+                </span>
+              </a>
+            );
+          })}
+        </div>
+      )}
       {claims && claims.length > 0 && (
         <div className="mt-4 space-y-2 border-t border-border/20 pt-3">
-          <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary">Verified Claims</p>
+          <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary">
+            {claims.every(c => c.verified) ? "Verified Claims" : "Key Claims"}
+          </p>
           {claims.map((claim, idx) => (
             <div key={idx} className="flex flex-col gap-1 rounded bg-black/10 p-2 border border-border/10">
               <div className="flex items-start gap-2">
-                <Check size={12} className={claim.verified ? "text-success mt-0.5" : "text-muted mt-0.5"} />
+                {claim.verified ? (
+                  <Check size={12} className="text-success mt-0.5 shrink-0" />
+                ) : (
+                  <AlertCircle size={12} className="text-muted mt-0.5 shrink-0" />
+                )}
                 <span className="text-[11px] text-foreground/90">{claim.text}</span>
               </div>
               {claim.evidence && claim.evidence.length > 0 && (
                 <div className="pl-5 flex items-center gap-2 flex-wrap">
                   <span className="text-[9px] text-muted">Evidence:</span>
-                  {claim.evidence.map((ev, eIdx) => (
+                  {Array.from(new Set(claim.evidence.map((ev) => ev.file).filter(Boolean))).slice(0, 6).map((ef, eIdx) => (
                     <span key={eIdx} className="text-[9px] font-mono bg-white/[0.05] px-1 py-0.5 rounded text-info/80">
-                      {ev.file}
+                      {ef}
                     </span>
                   ))}
                 </div>
@@ -425,7 +500,7 @@ export function AskRepoChat({ repoId }: Props) {
       setLoading(true);
 
       try {
-        const result: AskRepoResponse = await askRepo(repoId, { question: q, top_k: 8 });
+        const result: AskRepoResponse = await askRepo(repoId, { question: q, top_k: 20 });
         const responseState = (result as any).response_state ?? 
           (result.mode === "error" ? "BACKEND_ERROR" : 
            result.mode === "not_found" ? "UNKNOWN" : "SUCCESS");
@@ -437,6 +512,8 @@ export function AskRepoChat({ repoId }: Props) {
             role: "assistant",
             content: result.answer || "No answer available.",
             claims: responseState === "SUCCESS" ? result.claims : [],
+            symbol_definitions: (result as any).symbol_definitions ?? [],
+            ambiguous_symbol: Boolean((result as any).ambiguous_symbol),
             mode: result.mode,
             confidence_label: responseState === "SUCCESS" ? result.confidence_label ?? null : "none",
             response_state: responseState,
@@ -507,7 +584,7 @@ export function AskRepoChat({ repoId }: Props) {
 
       {/* Message thread */}
       <div className="min-h-[200px] max-h-[560px] overflow-y-auto space-y-4 pr-1">
-        {messages.map((msg) => (
+        {messages.map((msg, idx) => (
           <div
             key={msg.id}
             className={`flex gap-3 ${msg.role === "user" ? "flex-row-reverse" : "flex-row"}`}
@@ -530,10 +607,24 @@ export function AskRepoChat({ repoId }: Props) {
                   : "bg-white/[0.02] border border-border/40 text-foreground"
               }`}
             >
-              <MessageBody content={msg.content} claims={msg.claims} repoId={repoId} />
+              <MessageBody
+                content={msg.content}
+                claims={msg.claims}
+                symbolDefinitions={msg.symbol_definitions}
+                ambiguousSymbol={msg.ambiguous_symbol}
+                repoId={repoId}
+              />
               {msg.role === "assistant" && (
                 <>
-                  <EvidencePanel msg={msg} repoId={repoId} />
+                  <EvidencePanel
+                    msg={msg}
+                    repoId={repoId}
+                    onRetry={
+                      idx > 0 && messages[idx - 1]?.role === "user"
+                        ? () => submit(messages[idx - 1].content)
+                        : undefined
+                    }
+                  />
                   <div className="mt-2 flex justify-end">
                     <InlineCopy text={msg.content} />
                   </div>

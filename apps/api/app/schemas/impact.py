@@ -28,6 +28,7 @@ class ImpactRelationshipStatus(str, Enum):
 
     STATIC_VERIFIED = "STATIC_VERIFIED"
     STATIC_INFERRED = "STATIC_INFERRED"
+    DYNAMIC_POSSIBLE = "DYNAMIC_POSSIBLE"
     AMBIGUOUS = "AMBIGUOUS"
     UNRESOLVED = "UNRESOLVED"
 
@@ -138,6 +139,7 @@ class BlastRadius(BaseModel):
     affected_endpoints: int = 0
     affected_tests: int = 0
     affected_modules: int = 0
+    possible_runtime_symbols: int = 0
 
     @property
     def total_symbols(self) -> int:
@@ -166,6 +168,7 @@ class ImpactResult(BaseModel):
     inheritance_impact: list[ImpactEntity] = Field(default_factory=list)
     implementation_impact: list[ImpactEntity] = Field(default_factory=list)
     module_impact: list[ImpactEntity] = Field(default_factory=list)
+    possible_runtime_impact: list[ImpactEntity] = Field(default_factory=list)
     blast_radius: BlastRadius
     message: Optional[str] = None
 
@@ -204,6 +207,7 @@ class ImpactAnalysisResponse(BaseModel):
     inheritance_impact: list[ImpactEntity] = Field(default_factory=list)
     implementation_impact: list[ImpactEntity] = Field(default_factory=list)
     module_impact: list[ImpactEntity] = Field(default_factory=list)
+    possible_runtime_impact: list[ImpactEntity] = Field(default_factory=list)
     blast_radius: BlastRadius
     message: Optional[str] = None
 

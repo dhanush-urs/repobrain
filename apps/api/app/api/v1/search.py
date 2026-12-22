@@ -494,7 +494,7 @@ def ask_repository_v2(
         logger.error(f"Ask Repo V2 failed: {e}", exc_info=True)
         if err_str in ["LLM_UNAVAILABLE", "LLM_BUSY", "LLM_TIMEOUT", "RATE_LIMITED"]:
             return pipeline._error_response(question, err_str, "default")
-        raise HTTPException(status_code=500, detail=f"Internal error: {err_str}")
+        raise HTTPException(status_code=500, detail="Unable to answer question due to an internal error.")
 
 
 @router.get("/repos/{repo_id}/chunks", response_model=EmbeddingChunkListResponse)

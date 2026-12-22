@@ -98,8 +98,8 @@ class RiskAgent:
                     )
 
                 if is_untested:
-                    risk_copy["collaboration_signals"].append("no_test_coverage")
-                    risk_copy["impact_explanation"] += " No test coverage detected."
+                    risk_copy["collaboration_signals"].append("no_matching_test_file")
+                    risk_copy["impact_explanation"] += " No matching test file detected (runtime code coverage not measured)."
 
                 # Compound risk: on critical path AND untested
                 if wf_ids and is_untested:

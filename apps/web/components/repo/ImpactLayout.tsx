@@ -28,6 +28,7 @@ type ImpactResult = {
   high_impact?: ImpactNode[];
   medium_impact?: ImpactNode[];
   low_impact?: ImpactNode[];
+  possible_runtime_impact?: ImpactNode[];
   execution_impact?: {
     paths_affected?: number;
     critical_flows?: string[];
@@ -53,6 +54,9 @@ type ImpactNode = {
   risk_score?: number;
   reason?: string;
   edge_type?: string;
+  status?: string;
+  basis?: string;
+  target_symbol?: string;
   verified?: boolean;
 };
 
@@ -107,20 +111,20 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
     setResult(null);
 
     try {
+      const looksLikeFile = val.includes("/") || /\.(py|js|jsx|ts|tsx|mjs|cjs|java|go|rs|rb|php|css|scss|html|json|ya?ml|md|sql|sh)$/i.test(val);
       const res = await fetch(`/api/v1/repos/${repoId}/impact-simulate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           target: {
-            type: (val.includes("/") || val.match(/\.[a-zA-Z0-9]+$/)) ? "file" : "function",
+            type: looksLikeFile ? "file" : "function",
             value: val,
           },
         }),
       });
 
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(text || `Request failed (${res.status})`);
+        throw new Error(`Impact analysis request failed (HTTP ${res.status}). Please retry.`);
       }
 
       const data: ImpactResult = await res.json();
@@ -232,7 +236,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
           </div>
           <Button
             variant="primary"
-            onClick={handleSimulate}
+            onClick={() => handleSimulate()}
             disabled={simulating || !query.trim() || !isReady}
             className="px-4 h-8 text-meta font-medium"
           >
@@ -301,7 +305,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                   {result.confidence !== undefined && (
                     <p className="text-meta text-muted mt-2">
                       Confidence:{" "}
-                      {Math.round(result.confidence)}% — derived from
+                      {Math.round(result.confidence <= 1 ? result.confidence * 100 : result.confidence)}% — derived from
                       static analysis
                     </p>
                   )}
@@ -483,6 +487,44 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                   Impact is traced through static import/dependency chains.
                   Dynamic calls and runtime-only dependencies are not detected.
                 </p>
+              </div>
+            )}
+
+            {/* POSSIBLE RUNTIME / POLYMORPHIC RELATIONSHIPS */}
+            {(result.possible_runtime_impact?.length ?? 0) > 0 && (
+              <div className="space-y-3 secondary-focus">
+                <h2 className="text-meta font-medium uppercase tracking-widest text-warning/80">
+                  Possible Runtime / Inheritance Relationships (Unconfirmed)
+                </h2>
+                <p className="text-meta text-muted">
+                  These relationships involve dynamic dispatch, method overrides, inheritance, or structural
+                  interface satisfaction and are kept separate from statically verified direct callers.
+                </p>
+                <div className="space-y-2">
+                  {(result.possible_runtime_impact ?? []).slice(0, 12).map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-[4px] border border-warning/20 bg-warning/[0.03] px-4 py-3 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="text-meta font-mono text-foreground">
+                          {item.function || item.file}
+                          {item.line ? `:${item.line}` : ""}
+                          {item.target_symbol ? ` -> ${item.target_symbol}` : ""}
+                        </div>
+                        <span className="text-[10px] font-medium uppercase px-2 py-0.5 rounded-full bg-warning/10 text-warning">
+                          {item.status || (item.verified ? "VERIFIED" : "DYNAMIC_POSSIBLE")}
+                        </span>
+                      </div>
+                      {item.file && (
+                        <p className="text-meta text-muted font-mono">{item.file}</p>
+                      )}
+                      {item.reason && (
+                        <p className="text-meta text-secondary">{item.reason}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 

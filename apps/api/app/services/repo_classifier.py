@@ -1375,14 +1375,17 @@ class RepoClassifier:
         if repo_type == "AI Agent Framework":
             signals["Agent-Oriented Architecture"] += 4
 
-        # Event-driven: queues, events, subscribers, publishers
+        # Event-driven: require real event/queue/worker directories or non-library queue stack
+        # (never classify a library/framework as event-driven solely due to example/callback mentions)
         event_dirs = {"events", "subscribers", "publishers", "queues", "workers", "consumers", "producers"}
         event_hits = event_dirs & folder_names
         if event_hits:
             signals["Event-Driven Architecture"] += len(event_hits) * 2
-            evidence["Event-Driven Architecture"].append(f"Event dirs: {', '.join(event_hits)}")
-        if {"celery", "kafka", "rabbitmq", "redis", "bull", "bullmq"} & packages:
+            evidence["Event-Driven Architecture"].append(f"Event dirs: {', '.join(sorted(event_hits))}")
+        queue_hits = {"celery", "kafka", "rabbitmq", "bull", "bullmq"} & packages
+        if queue_hits and repo_type not in ("LIBRARY", "FRAMEWORK", "CLI"):
             signals["Event-Driven Architecture"] += 3
+            evidence["Event-Driven Architecture"].append(f"Queue deps: {', '.join(sorted(queue_hits))}")
 
         # Clean/Layered: domain, application, infrastructure, presentation layers
         clean_dirs = {"domain", "application", "infrastructure", "presentation", "usecases", "use_cases"}

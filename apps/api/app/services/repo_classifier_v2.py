@@ -24,6 +24,16 @@ FRAMEWORKS = {
     "sqlalchemy", "pydantic",
 }
 TESTING = {"pytest", "jest", "unittest", "mocha", "junit", "testify", "vitest", "cypress"}
+_TESTING_IMPORT_PATTERNS: dict[str, re.Pattern] = {
+    "pytest": re.compile(r"^\s*(?:import\s+pytest\b|from\s+pytest\b)", re.MULTILINE),
+    "unittest": re.compile(r"^\s*(?:import\s+unittest\b|from\s+unittest\b)", re.MULTILINE),
+    "jest": re.compile(r"(?:from\s+['\"]@?jest(?:/[^'\"]*)?['\"]|require\(\s*['\"]@?jest(?:/[^'\"]*)?['\"]\s*\)|\bjest\.(?:mock|fn|spyOn|describe|useFakeTimers)\b)"),
+    "mocha": re.compile(r"(?:from\s+['\"]mocha['\"]|require\(\s*['\"]mocha['\"]\s*\))"),
+    "junit": re.compile(r"(?:^\s*import\s+(?:static\s+)?org\.junit\.|<artifactId>\s*junit(?:-jupiter)?\s*</artifactId>)", re.MULTILINE),
+    "testify": re.compile(r"github\.com/stretchr/testify"),
+    "vitest": re.compile(r"(?:from\s+['\"]vitest['\"]|require\(\s*['\"]vitest['\"]\s*\))"),
+    "cypress": re.compile(r"(?:from\s+['\"]cypress['\"]|require\(\s*['\"]cypress['\"]\s*\)|\bcy\.visit\()"),
+}
 STD_LIB_PYTHON = {"os", "sys", "json", "datetime", "typing", "pathlib", "re", "collections", "threading", "asyncio"}
 
 class NewRepoClassifier:
@@ -40,21 +50,41 @@ class NewRepoClassifier:
         if not files:
             return self._empty_result()
             
+        _SKIP_MANIFEST_DIRS = frozenset({
+            "example", "examples", "doc", "docs", "docs_src",
+            "test", "tests", "__tests__", "fixture", "fixtures",
+            "testdata", "bench", "benchmarks", "demo", "demos",
+            "node_modules", "vendor",
+        })
+        _TEST_ONLY_HINTS = frozenset({
+            "pytest", "unittest", "mocha", "jest", "vitest", "cypress",
+            "playwright", "supertest", "junit", "testng", "mockito",
+            "assertj", "testify", "ginkgo", "gomock",
+        })
         manifest_packages = set()
         for path, _, _, content, _, _, _, imports_list, framework_hints in files:
-            if framework_hints:
+            norm_parts = (path or "").replace("\\", "/").lower().split("/")[:-1]
+            in_non_prod_dir = bool(set(norm_parts) & _SKIP_MANIFEST_DIRS)
+            p_lower = (path or "").lower()
+            is_req_test_file = p_lower.endswith(("requirements/tests.txt", "requirements/tests.in", "requirements-dev.txt"))
+
+            if framework_hints and not in_non_prod_dir:
                 for h in framework_hints.split(","):
                     if h.strip(): manifest_packages.add(h.strip().lower())
 
-            
-            p_lower = (path or "").lower()
             if not content: continue
-            
-            if p_lower.endswith("requirements.txt"):
+
+            if in_non_prod_dir and not is_req_test_file:
+                continue
+
+            if p_lower.endswith("requirements.txt") or is_req_test_file:
                 for line in content.splitlines():
                     pkg = re.split(r"[>=<!;\[\s]", line.strip())[0].strip().lower()
-                    if pkg and not pkg.startswith("#"): manifest_packages.add(pkg)
-            elif p_lower.endswith("package.json"):
+                    if pkg and not pkg.startswith("#"):
+                        if is_req_test_file and pkg not in _TEST_ONLY_HINTS:
+                            continue
+                        manifest_packages.add(pkg)
+            elif p_lower.endswith("package.json") and not in_non_prod_dir:
                 import json
                 try:
                     data = json.loads(content)
@@ -62,7 +92,7 @@ class NewRepoClassifier:
                         manifest_packages.update(k.lower() for k in dep_dict)
                 except Exception:
                     pass
-            elif p_lower.endswith("cargo.toml"):
+            elif p_lower.endswith("cargo.toml") and not in_non_prod_dir:
                 for line in content.splitlines():
                     line = line.strip()
                     if line.startswith("[") or "=" not in line: continue
@@ -255,36 +285,64 @@ class NewRepoClassifier:
                             explanation="Imported in source"
                         ))
 
-            # Testing frameworks
-            for t_fw in TESTING:
-                if content and t_fw in content.lower():
-                    is_test_role = role in (SourceRole.TEST, SourceRole.FIXTURE)
-                    classifier.add_evidence(Evidence(
-                        repository_id=repository_id,
-                        file_path=path,
-                        line_start=1, line_end=1,
-                        source_role=role, language=lang,
-                        entity_name=t_fw,
-                        entity_type=EntityType.TESTING_FRAMEWORK,
-                        evidence_kind=EvidenceKind.ACTUAL_USAGE if is_test_role else EvidenceKind.TEST_USAGE,
-                        production_relevance=False,
-                        confidence=Confidence.VERIFIED if is_test_role else Confidence.WEAK,
-                        explanation=f"Used {t_fw}"
-                    ))
+            # Testing frameworks (strict import/manifest evidence only — never raw substring search in prose)
+            if role != SourceRole.DOCUMENTATION:
+                is_test_role = role in (SourceRole.TEST, SourceRole.FIXTURE)
+                imp_tokens = set()
+                if imports_list:
+                    for raw_imp in imports_list.splitlines():
+                        imp_tokens.add(raw_imp.strip().lower())
+                for t_fw in TESTING:
+                    matched_imp = any(
+                        tok == t_fw
+                        or tok.startswith(f"{t_fw}.")
+                        or tok.startswith(f"import {t_fw}")
+                        or tok.startswith(f"from {t_fw}")
+                        or (t_fw == "junit" and "org.junit" in tok)
+                        or (t_fw == "testify" and "stretchr/testify" in tok)
+                        for tok in imp_tokens
+                    )
+                    matched_pat = False
+                    if not matched_imp and content and is_test_role:
+                        pat = _TESTING_IMPORT_PATTERNS.get(t_fw)
+                        if pat and pat.search(content):
+                            matched_pat = True
+                    if matched_imp or matched_pat:
+                        classifier.add_evidence(Evidence(
+                            repository_id=repository_id,
+                            file_path=path,
+                            line_start=1, line_end=1,
+                            source_role=role, language=lang,
+                            entity_name=t_fw,
+                            entity_type=EntityType.TESTING_FRAMEWORK,
+                            evidence_kind=EvidenceKind.ACTUAL_USAGE if is_test_role else EvidenceKind.TEST_USAGE,
+                            production_relevance=False,
+                            confidence=Confidence.VERIFIED if (matched_imp or is_test_role) else Confidence.INFERRED,
+                            explanation=f"Imported/configured {t_fw}"
+                        ))
                     
-        # Dependencies
+        # Dependencies (distinguish frameworks, testing deps, and regular packages)
         for pkg in manifest_packages:
-            e_type = EntityType.EXTERNAL_FRAMEWORK if pkg in FRAMEWORKS else EntityType.EXTERNAL_PACKAGE
+            if pkg in TESTING or pkg in ("junit-jupiter", "junit-jupiter-api", "jest-cli"):
+                canonical = "junit" if "junit" in pkg else ("jest" if "jest" in pkg else pkg)
+                e_type = EntityType.TESTING_FRAMEWORK
+                pkg_name = canonical
+            elif pkg in FRAMEWORKS:
+                e_type = EntityType.EXTERNAL_FRAMEWORK
+                pkg_name = pkg
+            else:
+                e_type = EntityType.EXTERNAL_PACKAGE
+                pkg_name = pkg
             classifier.add_evidence(Evidence(
                 repository_id=repository_id,
                 file_path="manifest",
                 line_start=1, line_end=1,
                 source_role=SourceRole.CONFIGURATION,
                 language=None,
-                entity_name=pkg,
+                entity_name=pkg_name,
                 entity_type=e_type,
                 evidence_kind=EvidenceKind.RUNTIME_DEPENDENCY,
-                production_relevance=True,
+                production_relevance=(e_type != EntityType.TESTING_FRAMEWORK),
                 confidence=Confidence.INFERRED,
                 explanation="Declared in manifest"
             ))

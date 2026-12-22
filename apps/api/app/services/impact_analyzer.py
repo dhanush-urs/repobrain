@@ -105,7 +105,7 @@ class ImpactAnalyzer:
         )
         
         # Add timing
-        elapsed = (time.monotonic() - time.time()) * 1000
+        elapsed = (time.monotonic() - start_time) * 1000
         logger.info(
             f"Impact analysis for {target.identifier} in repo {repository_id} "
             f"completed in {elapsed:.2f}ms"
@@ -186,7 +186,7 @@ class ImpactAnalyzer:
         reverse_index = self.reverse_index
         
         # ===== EXECUTION IMPACT (CALLS) =====
-        execution_direct, execution_transitive = self._analyze_execution_impact(
+        execution_direct, execution_transitive, possible_runtime = self._analyze_execution_impact(
             target_symbol_ids, max_depth, include_inferred
         )
         
@@ -203,12 +203,30 @@ class ImpactAnalyzer:
         inheritance_impact = self._analyze_inheritance_impact(target_symbol_ids, max_depth, include_inferred)
         
         # ===== IMPLEMENTATION IMPACT =====
-        implementation_impact = self._analyze_implementation_impact(target_symbol_ids, max_depth, include_inferred)
+        implementation_impact, inferred_implementations = self._analyze_implementation_impact(
+            target_symbol_ids, max_depth, include_inferred
+        )
+        possible_runtime.extend(inferred_implementations)
         
         # ===== MODULE IMPACT (IMPORTS) =====
         module_impact = self._analyze_module_impact(target_symbol_ids, max_depth, include_inferred)
         
-        # Build blast radius
+        # Deduplicate possible_runtime by (identifier, relationship_type, target)
+        seen_possible: set[tuple[str, str, str]] = set()
+        deduped_possible: list[dict] = []
+        for item in possible_runtime:
+            rel = (item.get("relationships") or [{}])[0]
+            key = (
+                item.get("identifier", ""),
+                rel.get("relationship_type", ""),
+                rel.get("target_symbol", ""),
+            )
+            if key not in seen_possible:
+                seen_possible.add(key)
+                deduped_possible.append(item)
+        possible_runtime = deduped_possible
+
+        # Build blast radius (confirmed static vs possible runtime tracked separately)
         blast_radius = self._calculate_blast_radius(
             execution_impact=execution_direct + execution_transitive,
             api_impact=api_impact,
@@ -217,16 +235,22 @@ class ImpactAnalyzer:
             inheritance_impact=inheritance_impact,
             implementation_impact=implementation_impact,
             module_impact=module_impact,
+            possible_runtime_impact=possible_runtime,
         )
         
         # Build message
         message = None
-        if blast_radius.is_empty:
+        if blast_radius.is_empty and not possible_runtime:
             message = "No verified repository dependencies were found."
+        elif blast_radius.is_empty and possible_runtime:
+            message = (
+                f"No statically confirmed callers were found, but {len(possible_runtime)} "
+                "possible runtime/inferred relationship(s) were detected (unconfirmed)."
+            )
         
         return {
             "target": {
-                "type": "symbol",  # will be overridden by target.type
+                "type": target.type.value if hasattr(target.type, "value") else str(target.type),
                 "identifier": target.identifier,
             },
             "execution_impact": self._entities_to_dict(execution_direct + execution_transitive),
@@ -236,6 +260,7 @@ class ImpactAnalyzer:
             "inheritance_impact": self._entities_to_dict(inheritance_impact),
             "implementation_impact": self._entities_to_dict(implementation_impact),
             "module_impact": self._entities_to_dict(module_impact),
+            "possible_runtime_impact": self._entities_to_dict(possible_runtime),
             "blast_radius": self._blast_radius_to_dict(blast_radius),
             "message": message,
         }
@@ -245,22 +270,30 @@ class ImpactAnalyzer:
         target_symbol_ids: list[str],
         max_depth: int,
         include_inferred: bool,
-    ) -> tuple[list[dict], list[dict]]:
-        """Analyze execution impact via CALLS relationships."""
+    ) -> tuple[list[dict], list[dict], list[dict]]:
+        """Analyze execution impact via CALLS relationships.
+
+        Separates statically verified callers from possible runtime dynamic-dispatch
+        relationships (status=DYNAMIC_POSSIBLE, verified=False) so uncertain edges
+        are never misrepresented as confirmed dependencies.
+        """
         reverse_index = self.reverse_index
         
         # Direct callers (distance 1)
-        direct = []
+        direct: list[dict] = []
+        possible_runtime: list[dict] = []
         for target_id in target_symbol_ids:
             callers_with_meta = reverse_index.get_callers_with_metadata(target_id)
             for caller_id, edge_data in callers_with_meta:
-                if not include_inferred and edge_data.status != "STATIC_VERIFIED":
+                if edge_data.edge_type != "CALLS":
                     continue
                 caller_symbol = self._get_symbol(caller_id)
-                target_symbol = self._get_symbol(target_id)
-                if caller_symbol:
-                    direct.append(self._build_entity(
-                        identifier=caller_symbol.name,
+                if not caller_symbol:
+                    continue
+                caller_label = caller_symbol.qualified_name or caller_symbol.name
+                if edge_data.status == "DYNAMIC_POSSIBLE":
+                    possible_runtime.append(self._build_entity(
+                        identifier=caller_label,
                         entity_type="symbol",
                         distance=1,
                         category="execution_impact",
@@ -269,20 +302,30 @@ class ImpactAnalyzer:
                         edge_data=edge_data,
                         relationship_type="CALLS",
                     ))
+                    continue
+                if not include_inferred and edge_data.status != "STATIC_VERIFIED":
+                    continue
+                direct.append(self._build_entity(
+                    identifier=caller_label,
+                    entity_type="symbol",
+                    distance=1,
+                    category="execution_impact",
+                    source_id=caller_id,
+                    target_id=target_id,
+                    edge_data=edge_data,
+                    relationship_type="CALLS",
+                ))
         
-        # Transitive callers (distance > 1) - bounded BFS
-        transitive = []
+        # Transitive callers (distance > 1) - bounded BFS on static edges only
+        transitive: list[dict] = []
         if max_depth > 1:
             visited = set(target_symbol_ids)
-            for target_id in target_symbol_ids:
-                visited.add(target_id)
-            
             queue = deque()
             for target_id in target_symbol_ids:
                 for caller_id in reverse_index.get_callers(target_id):
                     if caller_id not in visited:
                         edge_data = reverse_index.get_edge_data(caller_id, target_id, "CALLS")
-                        if edge_data and (include_inferred or edge_data.status == "STATIC_VERIFIED"):
+                        if edge_data and edge_data.status != "DYNAMIC_POSSIBLE" and (include_inferred or edge_data.status == "STATIC_VERIFIED"):
                             queue.append(TraversalNode(
                                 symbol_id=caller_id,
                                 distance=1,
@@ -292,33 +335,51 @@ class ImpactAnalyzer:
             while queue:
                 node = queue.popleft()
                 
-                if node.distance >= max_depth:
+                if node.distance > max_depth:
                     continue
                 
                 if node.symbol_id in visited:
                     continue
                 visited.add(node.symbol_id)
                 
-                # Add to transitive
-                caller_symbol = self._get_symbol(node.symbol_id)
-                target_symbol = self._get_symbol(target_symbol_ids[0])  # first target
-                if caller_symbol and target_symbol:
-                    transitive.append(self._build_entity(
-                        identifier=caller_symbol.name,
-                        entity_type="symbol",
-                        distance=node.distance,
-                        category="execution_impact",
-                        source_id=node.symbol_id,
-                        target_id=target_symbol_ids[0],
-                        edge_data=None,  # will build path separately
-                        relationship_type="CALLS",
-                    ))
+                # Add to transitive (avoid duplicating distance-1 direct callers)
+                if node.distance > 1:
+                    caller_symbol = self._get_symbol(node.symbol_id)
+                    if caller_symbol and node.path:
+                        first_src, first_tgt, first_type = node.path[-1]
+                        hop_edge = reverse_index.get_edge_data(first_src, first_tgt, first_type)
+                        transitive.append(self._build_entity(
+                            identifier=caller_symbol.qualified_name or caller_symbol.name,
+                            entity_type="symbol",
+                            distance=node.distance,
+                            category="execution_impact",
+                            source_id=node.symbol_id,
+                            target_id=first_tgt,
+                            edge_data=hop_edge,
+                            relationship_type="CALLS",
+                        ))
                 
+                if node.distance >= max_depth:
+                    continue
+
                 # Enqueue callers of this caller
                 for caller_id in reverse_index.get_callers(node.symbol_id):
                     if caller_id not in visited:
                         edge_data = reverse_index.get_edge_data(caller_id, node.symbol_id, "CALLS")
-                        if edge_data and (include_inferred or edge_data.status == "STATIC_VERIFIED"):
+                        if edge_data and edge_data.status == "DYNAMIC_POSSIBLE":
+                            caller_sym = self._get_symbol(caller_id)
+                            if caller_sym:
+                                possible_runtime.append(self._build_entity(
+                                    identifier=caller_sym.qualified_name or caller_sym.name,
+                                    entity_type="symbol",
+                                    distance=node.distance + 1,
+                                    category="execution_impact",
+                                    source_id=caller_id,
+                                    target_id=node.symbol_id,
+                                    edge_data=edge_data,
+                                    relationship_type="CALLS",
+                                ))
+                        elif edge_data and (include_inferred or edge_data.status == "STATIC_VERIFIED"):
                             new_path = node.path + [(caller_id, node.symbol_id, "CALLS")]
                             queue.append(TraversalNode(
                                 symbol_id=caller_id,
@@ -326,7 +387,7 @@ class ImpactAnalyzer:
                                 path=new_path,
                             ))
         
-        return direct, transitive
+        return direct, transitive, possible_runtime
     
     def _analyze_api_impact(
         self,
@@ -363,8 +424,9 @@ class ImpactAnalyzer:
                         api_path = self._extract_api_path(handler_file, handler_symbol.name)
                         
                         if api_path:
+                            http_m = getattr(handles_edge, "http_method", None)
                             results.append(self._build_entity(
-                                identifier=f"{handles_edge.http_method} {api_path}" if handles_edge.http_method else api_path,
+                                identifier=f"{http_m} {api_path}" if http_m else api_path,
                                 entity_type="api_endpoint",
                                 distance=2,  # API -> Handler -> Target
                                 category="api_impact",
@@ -460,24 +522,23 @@ class ImpactAnalyzer:
         max_depth: int,
         include_inferred: bool,
     ) -> list[dict]:
-        """Analyze INHERITS impact."""
+        """Analyze INHERITS impact (subclasses, embedded structs/interfaces)."""
         inh_edges = self.db.scalars(
             select(SymbolEdge).where(
                 SymbolEdge.repository_id == self.repository_id,
                 SymbolEdge.edge_type == "INHERITS",
-                SymbolEdge.verified == True,
                 SymbolEdge.target_symbol_id.in_(target_symbol_ids),
             )
         ).all()
         
         results = []
         for edge in inh_edges:
-            if not include_inferred and edge.status != "STATIC_VERIFIED":
+            if not include_inferred and not edge.verified:
                 continue
             source = self._get_symbol(edge.source_symbol_id)
             if source:
                 results.append(self._build_entity(
-                    identifier=source.name,
+                    identifier=source.qualified_name or source.name,
                     entity_type="symbol",
                     distance=1,
                     category="inheritance_impact",
@@ -494,35 +555,38 @@ class ImpactAnalyzer:
         target_symbol_ids: list[str],
         max_depth: int,
         include_inferred: bool,
-    ) -> list[dict]:
-        """Analyze IMPLEMENTS impact."""
+    ) -> tuple[list[dict], list[dict]]:
+        """Analyze IMPLEMENTS impact (separating explicit vs inferred structural satisfaction)."""
         impl_edges = self.db.scalars(
             select(SymbolEdge).where(
                 SymbolEdge.repository_id == self.repository_id,
                 SymbolEdge.edge_type == "IMPLEMENTS",
-                SymbolEdge.verified == True,
                 SymbolEdge.target_symbol_id.in_(target_symbol_ids),
             )
         ).all()
         
-        results = []
+        confirmed: list[dict] = []
+        inferred: list[dict] = []
         for edge in impl_edges:
-            if not include_inferred and edge.status != "STATIC_VERIFIED":
-                continue
             source = self._get_symbol(edge.source_symbol_id)
-            if source:
-                results.append(self._build_entity(
-                    identifier=source.name,
-                    entity_type="symbol",
-                    distance=1,
-                    category="implementation_impact",
-                    source_id=edge.source_symbol_id,
-                    target_id=edge.target_symbol_id,
-                    edge_data=edge,
-                    relationship_type="IMPLEMENTS",
-                ))
+            if not source:
+                continue
+            ent = self._build_entity(
+                identifier=source.qualified_name or source.name,
+                entity_type="symbol",
+                distance=1,
+                category="implementation_impact",
+                source_id=edge.source_symbol_id,
+                target_id=edge.target_symbol_id,
+                edge_data=edge,
+                relationship_type="IMPLEMENTS",
+            )
+            if edge.verified and edge.status == "STATIC_VERIFIED":
+                confirmed.append(ent)
+            else:
+                inferred.append(ent)
         
-        return results
+        return confirmed, inferred
     
     def _analyze_module_impact(
         self,
@@ -594,7 +658,7 @@ class ImpactAnalyzer:
         
         return False
     
-    def _compute_distance(self, source_id: str, target_id: str) -> int:
+    def _compute_distance(self, source_id: str, target_id: str, max_depth: int = 25) -> int:
         """Compute shortest path distance from source to target (reverse traversal)."""
         reverse_index = self.reverse_index
         
@@ -632,22 +696,29 @@ class ImpactAnalyzer:
         source_symbol = self._get_symbol(source_id)
         target_symbol = self._get_symbol(target_id)
         
-        # Build path segments
+        # Build path segments with verified repository-relative file paths
+        source_file_obj = self._get_file(source_symbol.file_id) if (source_symbol and source_symbol.file_id) else None
+        target_file_obj = self._get_file(target_symbol.file_id) if (target_symbol and target_symbol.file_id) else None
+        source_file_path = source_file_obj.path if source_file_obj else ""
+        target_file_path = target_file_obj.path if target_file_obj else ""
+        source_label = (source_symbol.qualified_name or source_symbol.name) if source_symbol else ""
+        target_label = (target_symbol.qualified_name or target_symbol.name) if target_symbol else "unknown"
+
         segments = []
         if source_symbol:
             segments.append({
-                "symbol": source_symbol.name,
-                "file": source_symbol.file_id and self._get_file(source_symbol.file_id).path or "",
-                "line": None,
+                "symbol": source_label,
+                "file": source_file_path,
+                "line": edge_data.source_line if edge_data else source_symbol.start_line,
                 "relationship": None,
                 "status": None,
             })
         
         if edge_data:
             segments.append({
-                "symbol": target_symbol.name if target_symbol else "unknown",
-                "file": "",
-                "line": edge_data.target_line,
+                "symbol": target_label,
+                "file": target_file_path,
+                "line": edge_data.target_line if edge_data else (target_symbol.start_line if target_symbol else None),
                 "relationship": relationship_type,
                 "status": edge_data.status,
             })
@@ -659,13 +730,13 @@ class ImpactAnalyzer:
             "category": category,
             "path": {"segments": segments},
             "relationships": [{
-                "source_symbol": source_symbol.name if source_symbol else "",
-                "target_symbol": target_symbol.name if target_symbol else "",
+                "source_symbol": source_label,
+                "target_symbol": target_label,
                 "relationship_type": relationship_type,
                 "status": edge_data.status if edge_data else "UNRESOLVED",
-                "source_file": "",
+                "source_file": source_file_path,
                 "source_line": edge_data.source_line if edge_data else None,
-                "target_file": "",
+                "target_file": target_file_path,
                 "target_line": edge_data.target_line if edge_data else None,
                 "basis": edge_data.basis if edge_data else None,
             }] if edge_data else [],
@@ -681,26 +752,17 @@ class ImpactAnalyzer:
         inheritance_impact: list,
         implementation_impact: list,
         module_impact: list,
+        possible_runtime_impact: list | None = None,
     ) -> BlastRadius:
         """Calculate blast radius summary."""
-        all_symbols = set()
+        possible_runtime_impact = possible_runtime_impact or []
         files = set()
-        endpoints = 0
-        tests = 0
+        endpoints = len(api_impact)
+        tests = len(test_impact)
         modules = set()
         
-        for impact in execution_impact:
-            if impact.get("entity_type") == "symbol":
-                all_symbols.add(impact.get("identifier"))
-        
-        for impact in api_impact:
-            endpoints += 1
-        
-        for impact in test_impact:
-            tests += 1
-        
-        # Count unique files
-        for impact in execution_impact + api_impact + test_impact:
+        # Count unique files from confirmed static impacts only
+        for impact in execution_impact + api_impact + test_impact + inheritance_impact + implementation_impact:
             path = impact.get("path", {}).get("segments", [])
             for seg in path:
                 if seg.get("file"):
@@ -713,6 +775,7 @@ class ImpactAnalyzer:
             affected_endpoints=endpoints,
             affected_tests=tests,
             affected_modules=len(modules),
+            possible_runtime_symbols=len(possible_runtime_impact),
         )
     
     def _entities_to_dict(self, entities: list[dict]) -> list[dict]:
@@ -733,6 +796,7 @@ class ImpactAnalyzer:
             "inheritance_impact": [],
             "implementation_impact": [],
             "module_impact": [],
+            "possible_runtime_impact": [],
             "blast_radius": BlastRadius().model_dump(),
             "message": message,
         }
@@ -749,6 +813,25 @@ class ImpactAnalyzer:
     
     def _get_file(self, file_id: str) -> File | None:
         return self.db.get(File, file_id)
+
+    def _extract_api_path(self, handler_file: File | None, handler_name: str) -> str | None:
+        """Best-effort extraction of an API route path tied to a handler symbol name."""
+        if not handler_file or not handler_name:
+            return None
+        if " " in handler_name and handler_name.split(" ", 1)[1].startswith("/"):
+            return handler_name.split(" ", 1)[1]
+        content = handler_file.content or ""
+        if not content:
+            return None
+        import re
+        pat = re.compile(
+            r'@(?:app|router|bp|blueprint)\.(?:get|post|put|delete|patch|route)\(\s*["\']([^"\']+)["\'][^\n]*\n(?:@[^\n]*\n)*\s*(?:async\s+)?def\s+'
+            + re.escape(handler_name)
+            + r'\b',
+            re.IGNORECASE,
+        )
+        m = pat.search(content)
+        return m.group(1) if m else None
 
 
 def analyze_impact(

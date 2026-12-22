@@ -21,6 +21,8 @@ COPY requirements-dev.txt .
 
 RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements-dev.txt
+# Keep kombu compatible with pinned celery==5.4.0 and redis==5.2.1 (kombu 5.7+ requires redis>=6.1.0)
+RUN pip install --no-cache-dir "kombu>=5.4.0,<5.5.0" tree-sitter-java "tree-sitter-go>=0.23.0"
 
 COPY alembic.ini pyproject.toml ./
 COPY alembic/ ./alembic/

@@ -1,11 +1,32 @@
 from datetime import datetime
-from pydantic import BaseModel, Field
+from urllib.parse import urlparse
+from pydantic import BaseModel, Field, field_validator
 
 
 class RepoCreateRequest(BaseModel):
-    repo_url: str = Field(..., min_length=1)
-    branch: str = Field(default="main", min_length=1)
-    local_path: str | None = None
+    repo_url: str = Field(..., min_length=1, max_length=500)
+    branch: str = Field(default="main", min_length=1, max_length=255)
+
+    @field_validator("repo_url")
+    @classmethod
+    def validate_repo_url(cls, v: str) -> str:
+        url = (v or "").strip()
+        if not url or url.startswith("-"):
+            raise ValueError("Invalid repository URL.")
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("Only http:// or https:// repository URLs with a valid hostname are allowed.")
+        if parsed.username or parsed.password:
+            raise ValueError("Repository URLs must not contain embedded credentials.")
+        return url
+
+    @field_validator("branch")
+    @classmethod
+    def validate_branch(cls, v: str) -> str:
+        br = (v or "").strip()
+        if not br or br.startswith("-") or ".." in br or "\x00" in br:
+            raise ValueError("Invalid branch or tag name.")
+        return br
 
 
 # Maps raw pipeline status values to human-readable stage labels
@@ -36,7 +57,6 @@ class RepoResponse(BaseModel):
     name: str
     owner: str
     default_branch: str | None = None
-    local_path: str | None = None
     status: str
     # Human-readable pipeline stage label (derived from status)
     current_stage: str | None = None

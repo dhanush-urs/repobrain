@@ -76,13 +76,12 @@ async def lifespan(app: FastAPI):
             logger.info(f"STARTUP LLM: Selected Provider: {provider.__class__.__name__}, Model: {provider.model_name}")
             if _s.LLM_PROVIDER == "ollama":
                 health = check_ollama_health(_s.OLLAMA_BASE_URL)
-                if health.get("status") == "healthy":
-                    logger.info(f"STARTUP LLM: Ollama is healthy. Available models: {len(health.get('models', []))}")
-                    # Check if the requested model is actually pulled
-                    if not any(m.get("name", "").startswith(_s.OLLAMA_MODEL) for m in health.get("models", [])):
-                        logger.warning(f"STARTUP LLM: Model '{_s.OLLAMA_MODEL}' not found in Ollama! Retrieval may fail.")
+                if health.get("status") in ("ready", "healthy"):
+                    logger.info(f"STARTUP LLM: Ollama is ready ({health.get('model')}).")
+                elif health.get("status") == "model_missing":
+                    logger.warning(f"STARTUP LLM: Model '{_s.OLLAMA_MODEL}' not found in Ollama! Retrieval may fail.")
                 else:
-                    logger.error(f"STARTUP LLM: Ollama health check failed: {health.get('error')}")
+                    logger.error(f"STARTUP LLM: Ollama health check failed: {health.get('error') or health.get('status')}")
         else:
             logger.error("STARTUP LLM: No LLM Provider configured or available!")
     except Exception as llm_err:

@@ -61,21 +61,26 @@ def create_repo(payload: RepoCreateRequest, db: Session = Depends(get_db)):
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except (OperationalError, ProgrammingError) as e:
+    except (OperationalError, ProgrammingError):
         logger.exception("Database schema mismatch during repository creation")
         raise HTTPException(
             status_code=500,
             detail={
                 "error_type": "schema_mismatch",
                 "message": "Database schema is outdated. Migration required.",
-                "details": str(e)
             }
         )
-    except Exception as e:
+    except Exception:
         logger.exception("Failed to persist repository")
-        raise HTTPException(status_code=500, detail={"error_type": "database_error", "message": "Failed to create repository", "error": str(e)})
+        raise HTTPException(status_code=500, detail={"error_type": "database_error", "message": "Failed to create repository"})
 
     # Trigger initial indexing task immediately without BackgroundTasks
+    try:
+        from app.services.ask_repo_pipeline import invalidate_ask_cache
+        invalidate_ask_cache(repo_id)
+    except Exception:
+        pass
+
     try:
         job = job_service.create_job(
             repository_id=repo.id,
@@ -317,7 +322,6 @@ def get_repos(db: Session = Depends(get_db)):
             name=repo.name,
             owner=owner,
             default_branch=repo.default_branch or "main",
-            local_path=getattr(repo, "local_path", None),
             status=repo.status,
             current_stage=_STAGE_LABELS.get(repo.status, repo.status),
             total_files=live_total,
@@ -412,7 +416,6 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
         name=repo.name,
         owner=owner,
         default_branch=repo.default_branch or "main",
-        local_path=getattr(repo, "local_path", None),
         status=repo.status,
         current_stage=_STAGE_LABELS.get(repo.status, repo.status),
         total_files=total_files,
@@ -427,6 +430,171 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
     )
 
 
+@router.delete("/{repo_id}", status_code=status.HTTP_200_OK)
+def delete_repo(repo_id: str, db: Session = Depends(get_db)):
+    """
+    Safely delete a repository and all associated data:
+    - Cancels in-flight Agents runs and active Celery indexing jobs.
+    - Removes Neo4j nodes/edges scoped to repository_id (best-effort).
+    - Removes Redis cache entries scoped to repository_id (best-effort).
+    - Cascades deletion across PostgreSQL tables (files, symbols, edges,
+      embeddings, blueprints, agent results, guided demos, intelligence, jobs).
+    - Safely deletes the local cloned repository directory only if its realpath
+      is strictly inside the configured repos root directory.
+    """
+    import os
+    import shutil
+    from pathlib import Path
+    from sqlalchemy import delete as sa_delete, text
+    from app.core.config import get_settings
+    from app.db.models.repo_job import RepoJob
+
+    repo = db.get(Repository, repo_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+
+    local_path_raw = repo.local_path
+    repo_name = repo.name
+
+    # 1. Cancel active Agents run if any
+    try:
+        from app.api.v1.agents import _ACTIVE_LOCK, _ACTIVE_RUNS
+        with _ACTIVE_LOCK:
+            active = _ACTIVE_RUNS.pop(repo_id, None)
+            if active:
+                active["cancel_event"].set()
+    except Exception:
+        logger.debug("[delete_repo] agents cancellation skipped for %s", repo_id)
+
+    # 2. Best-effort cancel active Celery indexing/embedding jobs
+    try:
+        active_jobs = db.scalars(
+            select(RepoJob).where(
+                RepoJob.repository_id == repo_id,
+                RepoJob.status.in_(["queued", "running", "pending"]),
+            )
+        ).all()
+        if active_jobs:
+            from app.workers.celery_app import celery_app
+            for job in active_jobs:
+                if job.task_id:
+                    try:
+                        celery_app.control.revoke(job.task_id, terminate=False)
+                    except Exception:
+                        pass
+                job.status = "cancelled"
+                job.message = "Cancelled because repository was deleted"
+            db.flush()
+    except Exception:
+        logger.debug("[delete_repo] celery revoke skipped for %s", repo_id)
+
+    # 3. Best-effort Neo4j graph cleanup scoped strictly to repository_id
+    neo4j_deleted = False
+    try:
+        from app.graph.neo4j_client import Neo4jClient
+        nc = Neo4jClient()
+        try:
+            with nc.driver.session() as ns:
+                ns.run(
+                    "MATCH (n) WHERE n.repository_id = $rid OR n.repo_id = $rid DETACH DELETE n",
+                    rid=repo_id,
+                ).consume()
+            neo4j_deleted = True
+        finally:
+            nc.close()
+    except Exception:
+        logger.debug("[delete_repo] neo4j cleanup skipped for %s", repo_id)
+
+    # 4. Best-effort Redis cache cleanup scoped strictly to repo_id
+    try:
+        import redis as _redis
+        r_url = get_settings().REDIS_URL
+        if r_url:
+            rc = _redis.from_url(r_url, socket_timeout=2)
+            for pat in (f"*{repo_id}*",):
+                for key in rc.scan_iter(match=pat, count=200):
+                    rc.delete(key)
+    except Exception:
+        logger.debug("[delete_repo] redis cleanup skipped for %s", repo_id)
+
+    # 4b. Invalidate in-process Ask Repo cache for this repository
+    try:
+        from app.services.ask_repo_pipeline import invalidate_ask_cache
+        invalidate_ask_cache(repo_id)
+    except Exception:
+        pass
+
+    # 5. Cascade-delete all PostgreSQL rows in one transaction with deadlock retry
+    #    (active workers may concurrently update repositories / repo_jobs during delete)
+    import time as _time
+    from sqlalchemy.exc import OperationalError as _OperationalError
+
+    last_db_err = None
+    for attempt in range(4):
+        try:
+            # Canonical lock order: lock repositories row then execute SQL DELETE directly
+            # so PostgreSQL's ON DELETE CASCADE constraints handle all child tables (prevents
+            # SQLAlchemy ORM from attempting UPDATE child SET repository_id = NULL).
+            row_exists = db.execute(
+                text("SELECT id FROM repositories WHERE id = :rid FOR UPDATE"),
+                {"rid": repo_id},
+            ).fetchone()
+            if row_exists is None:
+                db.rollback()
+                break
+            db.execute(
+                text("DELETE FROM repositories WHERE id = :rid"),
+                {"rid": repo_id},
+            )
+            db.commit()
+            last_db_err = None
+            break
+        except _OperationalError as exc:
+            db.rollback()
+            last_db_err = exc
+            if attempt < 3:
+                _time.sleep(0.25 * (attempt + 1))
+                continue
+        except Exception as exc:
+            db.rollback()
+            last_db_err = exc
+            break
+    if last_db_err is not None:
+        logger.exception("[delete_repo] DB cascade delete failed for %s", repo_id, exc_info=last_db_err)
+        raise HTTPException(status_code=500, detail="Failed to delete repository records.")
+
+    # 6. Safely remove local cloned repository directory (realpath containment guard!)
+    files_removed = False
+    try:
+        settings = get_settings()
+        repos_root = Path(os.path.realpath(getattr(settings, "REPOS_DIR", None) or "/app/data/repos"))
+        candidate_path = Path(local_path_raw) if local_path_raw else (repos_root / repo_id)
+        real_candidate = Path(os.path.realpath(candidate_path))
+        if (
+            real_candidate != repos_root
+            and repos_root in real_candidate.parents
+            and real_candidate.name == repo_id
+            and real_candidate.exists()
+            and not candidate_path.is_symlink()
+        ):
+            shutil.rmtree(real_candidate)
+            files_removed = True
+    except Exception:
+        logger.warning("[delete_repo] local clone cleanup failed for %s", repo_id, exc_info=True)
+
+    logger.info(
+        "[delete_repo] deleted repo=%s name=%s neo4j=%s files=%s",
+        repo_id, repo_name, neo4j_deleted, files_removed,
+    )
+    return {
+        "deleted": True,
+        "repository_id": repo_id,
+        "name": repo_name,
+        "neo4j_cleaned": neo4j_deleted,
+        "files_removed": files_removed,
+    }
+
+
 
 @router.post("/{repo_id}/reindex", status_code=status.HTTP_202_ACCEPTED)
 def reindex_repo(repo_id: str, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
@@ -437,6 +605,12 @@ def reindex_repo(repo_id: str, background_tasks: BackgroundTasks, db: Session = 
     repo = repository_service.get_repository(repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
+
+    try:
+        from app.services.ask_repo_pipeline import invalidate_ask_cache
+        invalidate_ask_cache(repo_id)
+    except Exception:
+        pass
 
     try:
         job = job_service.create_job(
@@ -459,7 +633,7 @@ def reindex_repo(repo_id: str, background_tasks: BackgroundTasks, db: Session = 
         }
     except Exception as e:
         logger.error(f"Could not enqueue reindex task: {e}", exc_info=True)
-        raise HTTPException(status_code=503, detail=f"Task broker unavailable: {e}")
+        raise HTTPException(status_code=503, detail="Task broker unavailable. Please try again later.")
 
 
 @router.post("/{repo_id}/parse", status_code=status.HTTP_202_ACCEPTED)

@@ -123,71 +123,131 @@ function runSimulation(
   nodes: LayoutNode[],
   edges: GraphEdge[]
 ): LayoutNode[] {
-  const result: LayoutNode[] = nodes.map((n) => ({ ...n }));
-  const idxById = new Map<string, number>(result.map((n, i) => [n.id, i]));
+  const degreeSet = new Set<string>();
+  for (const e of edges) {
+    degreeSet.add(e.source);
+    degreeSet.add(e.target);
+  }
 
-  for (let iter = 0; iter < SIM_ITERATIONS; iter++) {
-    // Reset forces
-    for (const n of result) {
-      n.vx = n.vx ?? 0;
-      n.vy = n.vy ?? 0;
-    }
+  const connected = nodes.filter((n) => degreeSet.has(n.id)).map((n) => ({ ...n }));
+  const isolated = nodes.filter((n) => !degreeSet.has(n.id)).map((n) => ({ ...n }));
 
-    // Repulsion between every pair
-    for (let i = 0; i < result.length; i++) {
-      for (let j = i + 1; j < result.length; j++) {
-        const a = result[i];
-        const b = result[j];
+  // Reserve a clean lower grid when there are isolated nodes so nothing piles into corners
+  const hasIsolated = isolated.length > 0;
+  const connTop = 48;
+  const connBottom = hasIsolated ? (isolated.length > 24 ? H * 0.56 : H * 0.68) : H - PADDING;
+  const connLeft = PADDING;
+  const connRight = W - PADDING;
+  const cx = (connLeft + connRight) / 2;
+  const cy = (connTop + connBottom) / 2;
+
+  if (connected.length > 0) {
+    const idxById = new Map<string, number>(connected.map((n, i) => [n.id, i]));
+    const radiusX = Math.max(80, (connRight - connLeft) * 0.38);
+    const radiusY = Math.max(60, (connBottom - connTop) * 0.36);
+
+    // Deterministic circular initial placement for the connected subgraph
+    connected.forEach((n, i) => {
+      const angle = (2 * Math.PI * i) / connected.length;
+      n.x = cx + radiusX * Math.cos(angle);
+      n.y = cy + radiusY * Math.sin(angle);
+      n.vx = 0;
+      n.vy = 0;
+    });
+
+    const repScale = Math.max(1200, 4000 / Math.sqrt(Math.max(1, connected.length)));
+    const maxStep = 18;
+
+    for (let iter = 0; iter < 140; iter++) {
+      const alpha = Math.max(0.05, 1 - iter / 140);
+
+      // Pairwise repulsion + collision separation
+      for (let i = 0; i < connected.length; i++) {
+        for (let j = i + 1; j < connected.length; j++) {
+          const a = connected[i];
+          const b = connected[j];
+          const dx = b.x - a.x || 0.01;
+          const dy = b.y - a.y || 0.01;
+          const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+          const minDist = nodeRadius(a) + nodeRadius(b) + 18;
+          let force = (repScale / (dist * dist)) * alpha;
+          if (dist < minDist) {
+            force += (minDist - dist) * 0.35;
+          }
+          const fx = (dx / dist) * force;
+          const fy = (dy / dist) * force;
+          a.vx -= fx;
+          a.vy -= fy;
+          b.vx += fx;
+          b.vy += fy;
+        }
+      }
+
+      // Spring attraction along edges
+      for (const edge of edges) {
+        const ai = idxById.get(edge.source);
+        const bi = idxById.get(edge.target);
+        if (ai === undefined || bi === undefined) continue;
+        const a = connected[ai];
+        const b = connected[bi];
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const force = REPULSION / (dist * dist);
+        const force = (dist - 95) * SPRING_STRENGTH * alpha;
         const fx = (dx / dist) * force;
         const fy = (dy / dist) * force;
-        a.vx -= fx;
-        a.vy -= fy;
-        b.vx += fx;
-        b.vy += fy;
+        a.vx += fx;
+        a.vy += fy;
+        b.vx -= fx;
+        b.vy -= fy;
       }
-    }
 
-    // Spring attraction along edges
-    for (const edge of edges) {
-      const ai = idxById.get(edge.source);
-      const bi = idxById.get(edge.target);
-      if (ai === undefined || bi === undefined) continue;
-      const a = result[ai];
-      const b = result[bi];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      const force = (dist - IDEAL_DIST) * SPRING_STRENGTH;
-      const fx = (dx / dist) * force;
-      const fy = (dy / dist) * force;
-      a.vx += fx;
-      a.vy += fy;
-      b.vx -= fx;
-      b.vy -= fy;
-    }
+      // Gentle center gravity
+      for (const n of connected) {
+        n.vx += (cx - n.x) * GRAVITY * alpha;
+        n.vy += (cy - n.y) * GRAVITY * alpha;
+      }
 
-    // Center gravity
-    const cx = W / 2;
-    const cy = H / 2;
-    for (const n of result) {
-      n.vx += (cx - n.x) * GRAVITY;
-      n.vy += (cy - n.y) * GRAVITY;
-    }
-
-    // Integrate + damp + clamp
-    for (const n of result) {
-      n.vx *= DAMPING;
-      n.vy *= DAMPING;
-      n.x = Math.min(W - PADDING, Math.max(PADDING, n.x + n.vx));
-      n.y = Math.min(H - PADDING, Math.max(PADDING, n.y + n.vy));
+      // Integrate with damping + velocity clamp + bounds
+      for (const n of connected) {
+        n.vx *= DAMPING;
+        n.vy *= DAMPING;
+        const speed = Math.sqrt(n.vx * n.vx + n.vy * n.vy);
+        if (speed > maxStep) {
+          n.vx = (n.vx / speed) * maxStep;
+          n.vy = (n.vy / speed) * maxStep;
+        }
+        n.x = Math.min(connRight, Math.max(connLeft, n.x + n.vx));
+        n.y = Math.min(connBottom, Math.max(connTop, n.y + n.vy));
+      }
     }
   }
 
-  return result;
+  // Place isolated (degree-0) nodes in an evenly spaced non-overlapping grid
+  if (hasIsolated) {
+    const gridLeft = 44;
+    const gridRight = W - 44;
+    const gridTop = connected.length > 0 ? connBottom + 44 : 60;
+    const gridBottom = H - 52;
+    const availW = Math.max(100, gridRight - gridLeft);
+    const availH = Math.max(60, gridBottom - gridTop);
+    const aspect = availW / availH;
+    const cols = Math.max(1, Math.min(isolated.length, Math.ceil(Math.sqrt(isolated.length * aspect))));
+    const rows = Math.max(1, Math.ceil(isolated.length / cols));
+    const stepX = cols > 1 ? availW / (cols - 1) : 0;
+    const stepY = rows > 1 ? availH / (rows - 1) : 0;
+
+    isolated.forEach((n, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      n.x = cols > 1 ? gridLeft + col * stepX : W / 2;
+      n.y = rows > 1 ? gridTop + row * stepY : (gridTop + gridBottom) / 2;
+      n.vx = 0;
+      n.vy = 0;
+    });
+  }
+
+  return [...connected, ...isolated];
 }
 
 // ---------------------------------------------------------------------------
@@ -937,7 +997,7 @@ export function GraphClient({ repoId, initialData }: Props) {
                     y1={pts.y1}
                     x2={pts.x2}
                     y2={pts.y2}
-                    stroke={highlighted ? "rgba(99,102,241,0.8)" : "rgba(99,102,241,0.25)"}
+                    stroke={highlighted ? "rgba(99,102,241,0.85)" : selectedNode ? "rgba(99,102,241,0.08)" : "rgba(99,102,241,0.28)"}
                     strokeWidth={highlighted ? 2 : 1}
                     markerEnd={highlighted ? "url(#arrow-highlight)" : "url(#arrow)"}
                     style={{ transition: "stroke 0.15s ease, stroke-width 0.15s ease" }}
@@ -945,74 +1005,116 @@ export function GraphClient({ repoId, initialData }: Props) {
                 );
               })}
 
-              {/* Nodes */}
-              {layoutNodes.map((node, nodeIdx) => {
-                const r = nodeRadius(node);
-                const color = nodeColor(node.node_type);
-                const isSelected = selectedNode?.id === node.id;
-                const isConnected = connectedIds.has(node.id);
-                const filename = node.path?.split("/").pop() ?? node.label ?? node.id;
-                const dimmed =
-                  selectedNode !== null && !isSelected && !isConnected;
+              {/* Nodes (with screen-space bounding-box label collision culling) */}
+              {(() => {
+                const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+                const visibleLabelIds = new Set<string>();
+                const prioritized = [...layoutNodes].sort((a, b) => {
+                  const pa = selectedNode?.id === a.id ? 3 : connectedIds.has(a.id) ? 2 : a.is_entrypoint ? 1 : 0;
+                  const pb = selectedNode?.id === b.id ? 3 : connectedIds.has(b.id) ? 2 : b.is_entrypoint ? 1 : 0;
+                  if (pa !== pb) return pb - pa;
+                  return ((b.inbound_count ?? 0) + (b.outbound_count ?? 0)) - ((a.inbound_count ?? 0) + (a.outbound_count ?? 0));
+                });
+                const maxLabels = layoutNodes.length <= 25 ? 25 : Math.min(48, Math.max(18, Math.round(24 * zoom)));
+                for (const node of prioritized) {
+                  const isSelected = selectedNode?.id === node.id;
+                  const isConnected = connectedIds.has(node.id);
+                  const isIsolated = (node.inbound_count ?? 0) + (node.outbound_count ?? 0) === 0;
+                  if (!isSelected && !isConnected && isIsolated && layoutNodes.length > 30) continue;
+                  if (!isSelected && !isConnected && visibleLabelIds.size >= maxLabels) continue;
 
-                return (
-                  <g
-                    key={`node-${node.id}-${nodeIdx}`}
-                    data-node="true"
-                    transform={`translate(${node.x},${node.y})`}
-                    style={{
-                      cursor: "pointer",
-                      opacity: dimmed ? 0.3 : 1,
-                      transition: "opacity 0.15s ease",
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleNodeClick(node);
-                    }}
-                    onMouseEnter={(e) => {
-                      const svgRect = svgRef.current?.getBoundingClientRect();
-                      if (!svgRect) return;
-                      setTooltip({
-                        x: e.clientX - svgRect.left,
-                        y: e.clientY - svgRect.top - 12,
-                        text: node.path ?? node.label ?? node.id,
-                      });
-                    }}
-                    onMouseLeave={() => setTooltip(null)}
-                  >
-                    {/* Type badge above */}
-                    <text
-                      y={-r - 10}
-                      textAnchor="middle"
-                      fontSize={7}
-                      fill={color}
-                      style={{ pointerEvents: "none" }}
+                  const r = isIsolated && layoutNodes.length > 30 ? 8 : nodeRadius(node);
+                  const fname = node.path?.split("/").pop() ?? node.label ?? node.id;
+                  const display = fname.length > 18 ? fname.slice(0, 16) + "…" : fname;
+                  const halfW = Math.max(24, (display.length * 3.1) / Math.max(0.5, zoom));
+                  const padY = 9 / Math.max(0.5, zoom);
+                  const sx = node.x;
+                  const sy = node.y + r + 10;
+                  const box = { x1: sx - halfW, y1: sy - padY, x2: sx + halfW, y2: sy + padY };
+                  const overlaps = !isSelected && placedBoxes.some(
+                    (b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2)
+                  );
+                  if (!overlaps) {
+                    visibleLabelIds.add(node.id);
+                    placedBoxes.push(box);
+                  }
+                }
+
+                return layoutNodes.map((node, nodeIdx) => {
+                  const isIsolated = (node.inbound_count ?? 0) + (node.outbound_count ?? 0) === 0;
+                  const r = isIsolated && layoutNodes.length > 30 ? 8 : nodeRadius(node);
+                  const color = nodeColor(node.node_type);
+                  const isSelected = selectedNode?.id === node.id;
+                  const isConnected = connectedIds.has(node.id);
+                  const filename = node.path?.split("/").pop() ?? node.label ?? node.id;
+                  const dimmed =
+                    selectedNode !== null && !isSelected && !isConnected;
+                  const showLabel = visibleLabelIds.has(node.id);
+                  const showTypeBadge = showLabel && (isSelected || isConnected || (layoutNodes.length <= 24 && zoom >= 0.85));
+
+                  return (
+                    <g
+                      key={`node-${node.id}-${nodeIdx}`}
+                      data-node="true"
+                      transform={`translate(${node.x},${node.y})`}
+                      style={{
+                        cursor: "pointer",
+                        opacity: dimmed ? 0.14 : 1,
+                        transition: "opacity 0.15s ease",
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleNodeClick(node);
+                      }}
+                      onMouseEnter={(e) => {
+                        const svgRect = svgRef.current?.getBoundingClientRect();
+                        if (!svgRect) return;
+                        setTooltip({
+                          x: e.clientX - svgRect.left,
+                          y: e.clientY - svgRect.top - 12,
+                          text: node.path ?? node.label ?? node.id,
+                        });
+                      }}
+                      onMouseLeave={() => setTooltip(null)}
                     >
-                      {node.node_type ?? ""}
-                    </text>
+                      {/* Type badge above (hidden on dense graphs to prevent overlap) */}
+                      {showTypeBadge && (
+                        <text
+                          y={-r - 10}
+                          textAnchor="middle"
+                          fontSize={7}
+                          fill={color}
+                          style={{ pointerEvents: "none" }}
+                        >
+                          {node.node_type ?? ""}
+                        </text>
+                      )}
 
-                    {/* Circle */}
-                    <circle
-                      r={r}
-                      fill={color}
-                      fillOpacity={isSelected ? 0.3 : 0.15}
-                      stroke={color}
-                      strokeWidth={isSelected ? 3 : 1.5}
-                    />
+                      {/* Circle */}
+                      <circle
+                        r={r}
+                        fill={color}
+                        fillOpacity={isSelected ? 0.35 : 0.15}
+                        stroke={color}
+                        strokeWidth={isSelected ? 3 : 1.5}
+                      />
 
-                    {/* Label below */}
-                    <text
-                      y={r + 13}
-                      textAnchor="middle"
-                      fontSize={9}
-                      fill="rgba(255,255,255,0.7)"
-                      style={{ pointerEvents: "none" }}
-                    >
-                      {filename.length > 18 ? filename.slice(0, 16) + "…" : filename}
-                    </text>
-                  </g>
-                );
-              })}
+                      {/* Label below */}
+                      {showLabel && (
+                        <text
+                          y={r + 13}
+                          textAnchor="middle"
+                          fontSize={9}
+                          fill="rgba(255,255,255,0.78)"
+                          style={{ pointerEvents: "none" }}
+                        >
+                          {filename.length > 18 ? filename.slice(0, 16) + "…" : filename}
+                        </text>
+                      )}
+                    </g>
+                  );
+                });
+              })()}
             </g>
           </svg>
 

@@ -196,6 +196,22 @@ export async function createRepository(payload: {
   return normalizeRepository(data);
 }
 
+export async function deleteRepository(repoId: string): Promise<{ deleted: boolean; repository_id: string }> {
+  const res = await fetch(`${API_BASE_URL}/repos/${encodeURIComponent(repoId)}`, {
+    method: "DELETE",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    let msg = `Delete failed (HTTP ${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.detail && typeof data.detail === "string") msg = data.detail;
+    } catch {}
+    throw new Error(msg);
+  }
+  return await res.json();
+}
+
 export async function triggerParse(
   repoId: string
 ): Promise<{ message: string }> {
@@ -330,7 +346,11 @@ export async function askRepo(
     }), 30000));
   } catch (err: any) {
     const isAbort = err?.name === "AbortError" || err?.message?.includes("timeout") || err?.message?.includes("abort");
-    const isNetwork = err?.message?.includes("fetch") || err?.message?.includes("network") || err?.message?.includes("Failed to fetch");
+    const isNetwork =
+      err?.message?.includes("fetch") ||
+      err?.message?.includes("network") ||
+      err?.message?.includes("Failed to fetch") ||
+      err?.message?.includes("Load failed");
 
     let userMessage: string;
     if (isAbort) {
@@ -690,16 +710,54 @@ export async function generateGuidedDemo(repoId: string): Promise<GuidedDemoResu
 
 export type AgentRunResponse = {
   repo_id: string;
-  status: "running" | "idle" | "completed" | "failed";
+  run_id?: string;
+  status: "running" | "idle" | "completed" | "partial" | "failed" | "cancelled" | "timed_out";
+  objective?: string | null;
+  anchors?: string[];
   message?: string;
 };
 
-export async function runAgents(repoId: string): Promise<AgentRunResponse> {
+export type AgentRunPayload = {
+  objective?: string;
+  anchors?: string[];
+  force?: boolean;
+  include_llm?: boolean;
+};
+
+export async function runAgents(repoId: string, payload?: AgentRunPayload): Promise<AgentRunResponse> {
   return safeFetch(
     `/repos/${repoId}/agents/run`,
-    { method: "POST", cache: "no-store" },
+    {
+      method: "POST",
+      headers: payload ? { "Content-Type": "application/json" } : undefined,
+      body: payload ? JSON.stringify(payload) : undefined,
+      cache: "no-store",
+    },
     { repo_id: repoId, status: "failed" as const, message: "Failed to start analysis" },
+    15000,
+  );
+}
+
+export async function cancelAgents(repoId: string): Promise<AgentRunResponse> {
+  return safeFetch(
+    `/repos/${repoId}/agents/cancel`,
+    { method: "POST", cache: "no-store" },
+    { repo_id: repoId, status: "failed" as const, message: "Failed to cancel analysis" },
     10000,
+  );
+}
+
+export async function retryAgents(repoId: string, payload?: AgentRunPayload): Promise<AgentRunResponse> {
+  return safeFetch(
+    `/repos/${repoId}/agents/retry`,
+    {
+      method: "POST",
+      headers: payload ? { "Content-Type": "application/json" } : undefined,
+      body: payload ? JSON.stringify(payload) : undefined,
+      cache: "no-store",
+    },
+    { repo_id: repoId, status: "failed" as const, message: "Failed to retry analysis" },
+    15000,
   );
 }
 
@@ -1109,11 +1167,15 @@ export type BlueprintResult = {
 
 export async function getBlueprint(repoId: string): Promise<BlueprintResult | null> {
   try {
-    const url = `${API_BASE_URL}/repos/${repoId}/blueprint`;
+    const url = `${API_BASE_URL}/repos/${repoId}/blueprint?allow_empty=true`;
     const res = await fetch(url, { cache: "no-store" });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const payload = await res.json();
+    if (payload && typeof payload === "object" && "blueprint" in payload) {
+      return payload.blueprint ?? null;
+    }
+    return payload;
   } catch (err) {
     console.warn("[API] getBlueprint error:", (err as any).message);
     return null;

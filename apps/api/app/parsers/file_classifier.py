@@ -160,10 +160,29 @@ _VENDOR_DIRS: frozenset[str] = frozenset({
 })
 
 
+_TEST_DIRS: frozenset[str] = frozenset({
+    "test", "tests", "__tests__", "spec", "specs", "testing",
+})
+
+_FIXTURE_DIRS: frozenset[str] = frozenset({
+    "fixture", "fixtures", "__fixtures__", "testdata", "mocks", "__mocks__",
+})
+
+_NON_CODE_TEST_ASSET_EXTS: frozenset[str] = (
+    DOC_EXTENSIONS | DATA_EXTENSIONS | ASSET_EXTENSIONS | TEMPLATE_EXTENSIONS | STYLE_EXTENSIONS | frozenset({".json", ".json5", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg"})
+)
+
+
 def is_test_file(path: Path) -> bool:
-    """Return True if this file appears to be a test."""
-    normalized = str(path).lower()
+    """Return True if this file appears to be an executable test source file."""
     filename = path.name.lower()
+    suffix = path.suffix.lower()
+    parts = {p.lower() for p in path.parts[:-1]}
+
+    # Exclude static fixture/mock assets even when located inside test/
+    if suffix in _NON_CODE_TEST_ASSET_EXTS or (parts & _FIXTURE_DIRS):
+        return False
+
     if filename.startswith("test_") or filename.endswith("_test.py"):
         return True
     if filename.endswith("_test.dart") or filename.endswith("_spec.dart"):
@@ -172,8 +191,11 @@ def is_test_file(path: Path) -> bool:
         return True
     if filename.endswith("_test.go") or filename.endswith("_test.rs"):
         return True
-    return any(m in normalized for m in ("/test/", "/tests/", "/spec/", "/specs/",
-                                          "\\test\\", "\\tests\\"))
+    if filename.endswith("test.java") or filename.endswith("tests.java"):
+        return True
+    if parts & _TEST_DIRS:
+        return suffix in CODE_EXTENSIONS
+    return False
 
 
 def is_vendor_file(path: Path, repo_root: Path | None = None) -> bool:

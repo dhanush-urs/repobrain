@@ -53,6 +53,14 @@ export type OverviewInsights = {
   architectureEvidence?: string[];
   circularDeps?: Array<{ cycle: string; length: number }>;
   godModules?: Array<{ file: string; inbound_deps: number; line_count: number; reason: string }>;
+  summary?: string | null;
+  purpose?: string | null;
+  dependencies?: {
+    direct?: string[];
+    optional?: string[];
+    dev?: string[];
+    testing_frameworks?: string[];
+  } | null;
 };
 
 export type FileRecord = {
@@ -167,6 +175,20 @@ export type AskRepoResponse = {
   generation_source?: "llm" | "deterministic_fallback" | "not_found" | null;
   /** The configured LLM provider (e.g. "ollama", "gemini", "nvidia") */
   provider?: string | null;
+  symbol_definitions?: Array<{
+    name: string;
+    qualified_name: string;
+    symbol_type: string;
+    file_path: string;
+    start_line: number;
+    end_line: number;
+    is_overload?: boolean;
+    is_copy?: boolean;
+    is_inherited?: boolean;
+    inherited_via?: string | null;
+    href?: string | null;
+  }>;
+  ambiguous_symbol?: boolean;
   // New: answer confidence and evidence breakdown
   answer_confidence?: "high" | "medium" | "low" | null;
   evidence_breakdown?: {

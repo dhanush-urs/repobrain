@@ -90,12 +90,16 @@ export function CodeBlockViewer({ content, highlightLines = [] }: Props) {
   const firstMatchRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (highlightLines.length > 0 && firstMatchRef.current) {
+    if (highlightLines.length > 0 && firstMatchRef.current && scrollContainerRef.current) {
       setTimeout(() => {
-        firstMatchRef.current?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
+        const container = scrollContainerRef.current;
+        const target = firstMatchRef.current;
+        if (!container || !target) return;
+        // Scroll ONLY inside the code container so sticky headers / outer viewport never jump
+        const cRect = container.getBoundingClientRect();
+        const tRect = target.getBoundingClientRect();
+        const offset = tRect.top - cRect.top - cRect.height / 2 + tRect.height / 2;
+        container.scrollBy({ top: offset, behavior: "smooth" });
       }, 100);
     }
   }, [highlightLines]);
@@ -103,7 +107,7 @@ export function CodeBlockViewer({ content, highlightLines = [] }: Props) {
   return (
     <div 
       ref={scrollContainerRef}
-      className="overflow-auto rounded-lg border border-border/40 bg-slate-950 font-mono text-[13px] leading-relaxed shadow-inner"
+      className="max-h-[72vh] overflow-auto rounded-lg border border-border/40 bg-slate-950 font-mono text-[13px] leading-relaxed shadow-inner"
     >
       <div className="min-w-fit w-full">
         {lines.map((line, index) => {

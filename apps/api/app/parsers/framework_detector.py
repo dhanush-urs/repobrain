@@ -52,6 +52,7 @@ _REAL_FRAMEWORKS: dict = {
     "tornado": "Tornado", "sanic": "Sanic", "aiohttp": "aiohttp",
     "starlette": "Starlette", "falcon": "Falcon", "bottle": "Bottle",
     "pyramid": "Pyramid", "cherrypy": "CherryPy",
+    "click": "Click", "typer": "Typer", "requests": "Requests", "httpx": "HTTPX",
     # JS/TS
     "react": "React", "next": "Next.js", "nextjs": "Next.js",
     "vue": "Vue.js", "nuxt": "Nuxt.js", "angular": "@angular/core",
@@ -176,6 +177,10 @@ def _extract_from_package_json(content: str) -> list:
         **data.get("peerDependencies", {}),
     }
     results = []
+    # Recognize the repository's own package name if it is a known framework/library
+    pkg_name = str(data.get("name", "")).strip().lower()
+    if pkg_name in _REAL_FRAMEWORKS:
+        results.append(_REAL_FRAMEWORKS[pkg_name])
     for pkg in deps:
         if _is_junk_token(pkg):
             continue
@@ -208,8 +213,32 @@ def _extract_from_requirements_txt(content: str) -> list:
 
 
 def _extract_from_pyproject_toml(content: str) -> list:
-    """Extract framework names from pyproject.toml dependencies section."""
+    """Extract framework names from pyproject.toml (Poetry + PEP 621 [project])."""
     results = []
+    try:
+        import tomllib
+        data = tomllib.loads(content)
+        proj = data.get("project") or {}
+        proj_name = str(proj.get("name", "")).strip().lower()
+        if proj_name in _REAL_FRAMEWORKS:
+            results.append(_REAL_FRAMEWORKS[proj_name])
+        for dep in proj.get("dependencies") or []:
+            if isinstance(dep, str):
+                pkg = re.split(r'[>=<!\[\s;]', dep.strip())[0].strip().lower()
+                if pkg and not _is_junk_token(pkg) and pkg in _REAL_FRAMEWORKS:
+                    results.append(_REAL_FRAMEWORKS[pkg])
+        poetry = (data.get("tool") or {}).get("poetry") or {}
+        p_name = str(poetry.get("name", "")).strip().lower()
+        if p_name in _REAL_FRAMEWORKS:
+            results.append(_REAL_FRAMEWORKS[p_name])
+        for pkg in (poetry.get("dependencies") or {}).keys():
+            pl = str(pkg).strip().lower()
+            if pl in _REAL_FRAMEWORKS:
+                results.append(_REAL_FRAMEWORKS[pl])
+        if results:
+            return results
+    except Exception:
+        pass
     in_deps = False
     for line in content.splitlines():
         stripped = line.strip()
@@ -289,6 +318,21 @@ def detect_frameworks(repo_root: Path, current_state: dict = None) -> tuple:
                 framework_hits.extend(_extract_from_requirements_txt(manifest_path.read_text(errors="ignore")))
             elif manifest_path.name in ("pyproject.toml", "Pipfile"):
                 framework_hits.extend(_extract_from_pyproject_toml(manifest_path.read_text(errors="ignore")))
+            elif manifest_path.name == "setup.cfg":
+                text = manifest_path.read_text(errors="ignore")
+                m = re.search(r'(?m)^name\s*=\s*([A-Za-z0-9_.\-]+)', text)
+                if m and m.group(1).lower() in _REAL_FRAMEWORKS:
+                    framework_hits.append(_REAL_FRAMEWORKS[m.group(1).lower()])
+            elif manifest_path.name == "setup.py":
+                text = manifest_path.read_text(errors="ignore")
+                m = re.search(r'\bname\s*=\s*["\']([A-Za-z0-9_.\-]+)["\']', text)
+                if m and m.group(1).lower() in _REAL_FRAMEWORKS:
+                    framework_hits.append(_REAL_FRAMEWORKS[m.group(1).lower()])
+            elif manifest_path.name == "__version__.py":
+                text = manifest_path.read_text(errors="ignore")
+                m = re.search(r'(?m)^__title__\s*=\s*["\']([A-Za-z0-9_.\-]+)["\']', text)
+                if m and m.group(1).lower() in _REAL_FRAMEWORKS:
+                    framework_hits.append(_REAL_FRAMEWORKS[m.group(1).lower()])
             elif manifest_path.name == "go.mod":
                 framework_hits.extend(_extract_from_go_mod(manifest_path.read_text(errors="ignore")))
             elif manifest_path.name == "Cargo.toml":
@@ -303,17 +347,25 @@ def detect_frameworks(repo_root: Path, current_state: dict = None) -> tuple:
     # Architecture detection from file signals
     arch_scores: dict = {
         "Backend Platform": 0.0,
+        "Web Framework": 0.0,
+        "HTTP Client Library": 0.0,
+        "CLI / Tooling": 0.0,
         "Frontend SPA": 0.0,
         "Kernel / System Software": 0.0,
         "Distributed System": 0.0,
-        "CLI / Tooling": 0.0,
     }
 
     if any(ext in extensions for ext in {".go", ".java", ".py", ".rb", ".php"}):
-        arch_scores["Backend Platform"] += 0.4
+        arch_scores["Backend Platform"] += 0.3
     if any(fw in tech_stack for fw in ["Flask", "Django", "FastAPI", "Express", "Spring Boot",
                                          "Ruby on Rails", "Laravel", "Gin", "Fiber", "NestJS"]):
-        arch_scores["Backend Platform"] += 0.6
+        arch_scores["Web Framework"] += 0.9
+
+    if any(fw in tech_stack for fw in ["Requests", "HTTPX"]):
+        arch_scores["HTTP Client Library"] += 0.9
+
+    if any(fw in tech_stack for fw in ["Typer", "Click"]):
+        arch_scores["CLI / Tooling"] += 0.9
 
     if any(ext in extensions for ext in {".tsx", ".jsx", ".vue", ".svelte", ".astro"}):
         arch_scores["Frontend SPA"] += 0.6
@@ -327,17 +379,13 @@ def detect_frameworks(repo_root: Path, current_state: dict = None) -> tuple:
     web_count = sum(1 for p in all_files if p.suffix.lower() in web_exts)
     if sys_count > web_count and sys_count > 0:
         arch_scores["Kernel / System Software"] += 0.6
-    if any(f in file_names for f in {"Makefile", "CMakeLists.txt", "Kconfig"}):
-        arch_scores["Kernel / System Software"] += 0.4
-
-    if any(f in file_names for f in {"Dockerfile", "docker-compose.yml", "docker-compose.yaml"}):
-        arch_scores["Distributed System"] += 0.5
+        if any(f in file_names for f in {"Makefile", "CMakeLists.txt", "Kconfig"}):
+            arch_scores["Kernel / System Software"] += 0.4
 
     if any(fw in tech_stack for fw in ["Celery", "Temporal", "Kafka"]):
-        arch_scores["Distributed System"] += 0.5
-
-    if any(fw in tech_stack for fw in ["Typer", "Click"]):
-        arch_scores["CLI / Tooling"] += 0.7
+        arch_scores["Distributed System"] += 0.6
+        if any(f in file_names for f in {"Dockerfile", "docker-compose.yml", "docker-compose.yaml"}):
+            arch_scores["Distributed System"] += 0.3
 
     best_candidate = max(arch_scores, key=arch_scores.get)
     max_conf = arch_scores[best_candidate]

@@ -15,6 +15,8 @@ from app.schemas.repository_brain import EvidenceStatus, EvidenceRef
 
 class PythonParser:
     language = "Python"
+    SUPPORTED_EXTENSIONS = (".py",)
+    backend = "python-ast"
 
     def supports(self, file_path: Path) -> bool:
         return file_path.suffix.lower() == ".py"
@@ -262,6 +264,31 @@ class PythonParser:
                         "summary": ast.get_docstring(node),
                     }
                 )
+                # Emit INHERITS edges for base classes (enables override/dynamic-dispatch resolution)
+                for base in node.bases:
+                    base_expr = ""
+                    if isinstance(base, ast.Name):
+                        base_expr = base.id
+                    elif isinstance(base, ast.Attribute):
+                        base_expr = ast.unparse(base) if hasattr(ast, "unparse") else base.attr
+                    if base_expr and base_expr not in ("object", "ABC", "Protocol", "Generic"):
+                        base_short = base_expr.rsplit(".", 1)[-1]
+                        base_ln = getattr(base, "lineno", getattr(node, "lineno", 0))
+                        dependencies.append(
+                            {
+                                "edge_type": "INHERITS",
+                                "source_symbol": qual_name,
+                                "source_ref": node.name,
+                                "target_symbol": base_short,
+                                "target_ref": base_short,
+                                "target_qualified": base_expr if "." in base_expr else None,
+                                "source_line": base_ln,
+                                "line_start": base_ln,
+                                "line_end": base_ln,
+                                "status": "STATIC_VERIFIED" if base_short in local_class_names else "STATIC_INFERRED",
+                                "basis": "AST_CLASS_BASE",
+                            }
+                        )
 
             elif isinstance(node, ast.Import):
                 for alias in node.names:
@@ -513,6 +540,14 @@ class PythonParser:
                     if obj in import_aliases:
                         status = "STATIC_VERIFIED"
                         target_qualified = f"{import_aliases[obj]}.{method}"
+                    elif obj == "self":
+                        enclosing_cls = get_enclosing_class(node)
+                        if enclosing_cls and method in class_methods.get(enclosing_cls, []):
+                            status = "STATIC_VERIFIED"
+                            target_qualified = f"{enclosing_cls}.{method}"
+                        else:
+                            status = "STATIC_INFERRED"
+                            target_qualified = None
                     elif obj and obj[0].isupper() and obj in local_class_names:
                         status = "STATIC_VERIFIED"
                         target_qualified = f"{obj}.{method}"
@@ -541,6 +576,32 @@ class PythonParser:
                         }
                     )
                     
+                elif (
+                    isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Call)
+                    and isinstance(node.func.value.func, ast.Name)
+                    and node.func.value.func.id == "super"
+                ):
+                    # super().method(...) call — resolved against parent class in SymbolGraphBuilder
+                    method = node.func.attr
+                    dependencies.append(
+                        {
+                            "edge_type": "CALLS",
+                            "source_symbol": source_symbol,
+                            "target_symbol": f"super().{method}",
+                            "target_qualified": None,
+                            "target_ref": method,
+                            "receiver": "super",
+                            "source_line": source_line,
+                            "source_column": source_column,
+                            "line_start": line_start,
+                            "line_end": line_end,
+                            "status": "STATIC_INFERRED",
+                            "basis": "AST_SUPER_CALL",
+                            "source_context": source_context,
+                        }
+                    )
+
                 elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Attribute):
                     # Module.Class.method() or obj.subobj.method()
                     # Track but mark as inferred

@@ -102,7 +102,7 @@ class JavaScriptTreeSitterParser:
             """Find enclosing class by walking up the tree."""
             parent = node.parent
             while parent:
-                if parent.type == "class_declaration":
+                if parent.type in ("class_declaration", "abstract_class_declaration"):
                     for child in parent.children:
                         if child.type in ("type_identifier", "identifier"):
                             return get_text(child)
@@ -126,9 +126,11 @@ class JavaScriptTreeSitterParser:
 
         def walk(node, rel_path: str = None):
             nonlocal current_class, current_function, dependencies, symbols, imported_names, import_aliases, local_function_names, local_class_names, local_symbols, export_names, class_fields, class_stack, function_stack, import_targets, pending_controller_path, pending_controller_path
+            _pushed_fn_depth = len(function_stack)
+            _prev_current_fn = current_function
                         
-            # Track class context
-            if node.type == "class_declaration":
+            # Track class context (including TypeScript abstract classes)
+            if node.type in ("class_declaration", "abstract_class_declaration"):
                 class_name = None
                 for child in node.children:
                     if child.type in ("type_identifier", "identifier"):
@@ -155,6 +157,121 @@ class JavaScriptTreeSitterParser:
                         "end_line": node.end_point[0] + 1,
                     })
                     export_names.add(class_name)
+
+                    # Extract extends / implements relationships (JS + TS AST shapes)
+                    for child in node.children:
+                        if child.type == "class_heritage":
+                            for hc in child.children:
+                                if hc.type in ("identifier", "type_identifier"):
+                                    base_name = get_text(hc)
+                                    if base_name and base_name != class_name:
+                                        dependencies.append({
+                                            "edge_type": "INHERITS",
+                                            "source_symbol": class_name,
+                                            "target_ref": base_name,
+                                            "status": "STATIC_VERIFIED" if base_name in local_class_names or base_name in imported_names else "STATIC_INFERRED",
+                                            "basis": "AST_INHERITANCE",
+                                            "source_line": node.start_point[0] + 1,
+                                            "line_start": node.start_point[0] + 1,
+                                            "graph_layer": "runtime",
+                                        })
+                                elif hc.type == "extends_clause":
+                                    for ec in hc.children:
+                                        if ec.type in ("identifier", "type_identifier"):
+                                            base_name = get_text(ec)
+                                            if base_name and base_name != class_name:
+                                                dependencies.append({
+                                                    "edge_type": "INHERITS",
+                                                    "source_symbol": class_name,
+                                                    "target_ref": base_name,
+                                                    "status": "STATIC_VERIFIED" if base_name in local_class_names or base_name in imported_names else "STATIC_INFERRED",
+                                                    "basis": "AST_INHERITANCE",
+                                                    "source_line": node.start_point[0] + 1,
+                                                    "line_start": node.start_point[0] + 1,
+                                                    "graph_layer": "runtime",
+                                                })
+                                elif hc.type == "implements_clause":
+                                    for ic in hc.children:
+                                        if ic.type in ("identifier", "type_identifier"):
+                                            iface_name = get_text(ic)
+                                            if iface_name:
+                                                dependencies.append({
+                                                    "edge_type": "IMPLEMENTS",
+                                                    "source_symbol": class_name,
+                                                    "target_ref": iface_name,
+                                                    "status": "STATIC_VERIFIED" if iface_name in local_class_names or iface_name in imported_names else "STATIC_INFERRED",
+                                                    "basis": "AST_IMPLEMENTS",
+                                                    "source_line": node.start_point[0] + 1,
+                                                    "line_start": node.start_point[0] + 1,
+                                                    "graph_layer": "runtime",
+                                                })
+                                        elif ic.type == "generic_type":
+                                            for gc in ic.children:
+                                                if gc.type == "type_identifier":
+                                                    iface_name = get_text(gc)
+                                                    dependencies.append({
+                                                        "edge_type": "IMPLEMENTS",
+                                                        "source_symbol": class_name,
+                                                        "target_ref": iface_name,
+                                                        "status": "STATIC_INFERRED",
+                                                        "basis": "AST_IMPLEMENTS",
+                                                        "source_line": node.start_point[0] + 1,
+                                                        "line_start": node.start_point[0] + 1,
+                                                        "graph_layer": "runtime",
+                                                    })
+                                                    break
+
+            # Track TypeScript interface declarations and extends_type_clause
+            if node.type == "interface_declaration":
+                iface_name = None
+                for child in node.children:
+                    if child.type in ("type_identifier", "identifier"):
+                        iface_name = get_text(child)
+                        break
+                if iface_name:
+                    local_class_names.add(iface_name)
+                    symbols.append({
+                        "name": iface_name,
+                        "qualified_name": iface_name,
+                        "symbol_type": "interface",
+                        "signature": f"interface {iface_name}",
+                        "start_line": node.start_point[0] + 1,
+                        "end_line": node.end_point[0] + 1,
+                    })
+                    for child in node.children:
+                        if child.type == "extends_type_clause":
+                            for ec in child.children:
+                                if ec.type in ("type_identifier", "identifier"):
+                                    parent_iface = get_text(ec)
+                                    dependencies.append({
+                                        "edge_type": "INHERITS",
+                                        "source_symbol": iface_name,
+                                        "target_ref": parent_iface,
+                                        "status": "STATIC_INFERRED",
+                                        "basis": "AST_INHERITANCE",
+                                        "source_line": node.start_point[0] + 1,
+                                        "line_start": node.start_point[0] + 1,
+                                        "graph_layer": "runtime",
+                                    })
+
+            # Track super.method() calls
+            if node.type == "call_expression":
+                fn_node = node.children[0] if node.children else None
+                if fn_node and fn_node.type == "member_expression":
+                    obj_node = fn_node.child_by_field_name("object")
+                    prop_node = fn_node.child_by_field_name("property")
+                    if obj_node and prop_node and obj_node.type == "super":
+                        dependencies.append({
+                            "edge_type": "CALLS",
+                            "source_symbol": current_function,
+                            "target_ref": get_text(prop_node),
+                            "receiver": "super",
+                            "status": "STATIC_INFERRED",
+                            "basis": "AST_SUPER_CALL",
+                            "source_line": node.start_point[0] + 1,
+                            "line_start": node.start_point[0] + 1,
+                            "graph_layer": "runtime",
+                        })
             
             # Track class fields (property definitions)
             if node.type in ("public_field_definition", "field_definition") and current_class:
@@ -385,6 +502,32 @@ class JavaScriptTreeSitterParser:
                         })
                         local_function_names.add(method_name)
             
+            # CommonJS property function/arrow assignments:
+            # e.g., app.handle = function handle(...) { ... }, exports.foo = () => ...
+            if node.type == "assignment_expression":
+                left = node.child_by_field_name("left")
+                right = node.child_by_field_name("right")
+                if left is not None and right is not None and right.type in ("function_expression", "arrow_function"):
+                    lhs_text = get_text(left).strip()
+                    if "." in lhs_text and len(lhs_text) <= 120:
+                        prop_name = lhs_text.rsplit(".", 1)[-1].strip()
+                        if prop_name and prop_name.isidentifier():
+                            sig_line = get_text(node).splitlines()[0][:200]
+                            sym_type = "arrow_function" if right.type == "arrow_function" else "method"
+                            symbols.append({
+                                "name": prop_name,
+                                "qualified_name": lhs_text,
+                                "symbol_type": sym_type,
+                                "signature": sig_line,
+                                "start_line": node.start_point[0] + 1,
+                                "end_line": node.end_point[0] + 1,
+                            })
+                            export_names.add(lhs_text)
+                            local_function_names.add(prop_name)
+                            local_symbols[prop_name] = lhs_text
+                            function_stack.append(current_function)
+                            current_function = lhs_text
+
             # Public field definitions (arrow function properties)
             elif node.type == "public_field_definition":
                 field_name = None
@@ -494,6 +637,27 @@ class JavaScriptTreeSitterParser:
                         target_name = get_text(callee)
                         target_symbol = target_name
                         target_ref = target_name
+
+                        # Emit AST_IMPORT edge for CommonJS require('...')
+                        if target_name == "require":
+                            arguments_node = node.child_by_field_name("arguments")
+                            if arguments_node:
+                                for arg in arguments_node.children:
+                                    if arg.type == "string":
+                                        mod_path = source_bytes[arg.start_byte:arg.end_byte].decode("utf-8", errors="ignore").strip("'\"")
+                                        if mod_path:
+                                            import_targets.append(mod_path)
+                                            dependencies.append({
+                                                "edge_type": "AST_IMPORT",
+                                                "source_ref": source_symbol,
+                                                "target_ref": mod_path,
+                                                "source_line": source_line,
+                                                "source_column": node.start_point[1],
+                                                "status": "STATIC_VERIFIED" if mod_path.startswith(".") else "STATIC_INFERRED",
+                                                "basis": "AST_REQUIRE_RESOLUTION",
+                                                "source_context": source_context,
+                                            })
+                                        break
                         
                         if target_name in imported_names or target_name in import_aliases:
                             status = "STATIC_VERIFIED"
@@ -891,6 +1055,9 @@ class JavaScriptTreeSitterParser:
             
             for child in node.children:
                 walk(child, rel_path)
+            if len(function_stack) > _pushed_fn_depth:
+                del function_stack[_pushed_fn_depth:]
+                current_function = _prev_current_fn
         
         # Single pass walk
         walk_rel_path = rel_path if rel_path else file_path.name

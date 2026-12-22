@@ -120,7 +120,9 @@ def _resolve_mime(path: str) -> tuple[str, str]:
 
 
 def _resolve_repo_file_path(repository, relative_path: str) -> str | None:
-    if not repository.local_path:
+    if not repository.local_path or not relative_path:
+        return None
+    if "\x00" in relative_path or os.path.isabs(relative_path) or relative_path.startswith("\\"):
         return None
     full_path = os.path.join(repository.local_path, relative_path)
     real_repo_dir = os.path.realpath(repository.local_path)

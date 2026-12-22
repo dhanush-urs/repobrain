@@ -104,10 +104,13 @@ export function FileFilters({ repoId, files }: Props) {
     if (pathParam && files.length > 0) {
       const targetFile = files.find(f => f.path === pathParam);
       if (targetFile) {
-        router.replace(`?file=${targetFile.id}`, { scroll: false });
+        const nextQuery = lineParam
+          ? `?file=${encodeURIComponent(targetFile.id)}&line=${encodeURIComponent(lineParam)}`
+          : `?file=${encodeURIComponent(targetFile.id)}`;
+        router.replace(nextQuery, { scroll: false });
       }
     }
-  }, [pathParam, files, router]);
+  }, [pathParam, lineParam, files, router]);
   const [sortMode, setSortMode] = useState<SortMode>("importance");
   const [visibleCount, setVisibleCount] = useState(100);
 

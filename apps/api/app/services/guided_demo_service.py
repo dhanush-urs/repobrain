@@ -407,23 +407,30 @@ class GuidedDemoService:
         # it does not change any scoring or archetype detection logic.
         if primary_arch in ("frontend_app", "generic_codebase"):
             scored = ctx.get("scored_files", [])
+            # Exclude tests, examples, docs, and fixtures so fixture HTML/UI never triggers full-stack
+            _EXCLUDED_SEGMENTS = ("test/", "tests/", "example/", "examples/", "docs/", "docs_src/", "fixture/", "fixtures/", "benchmark/", "benchmarks/")
+            prod_files = [
+                f for f in scored
+                if not any(seg in f["path"].lower() or f["path"].lower().startswith(seg) for seg in _EXCLUDED_SEGMENTS)
+            ]
             _BACKEND_SIGNALS = (
-                "fastapi", "flask", "django", "express", "spring", "rails",
+                "fastapi", "flask", "django", "express", "spring", "rails", "gin",
                 "route", "router", "api", "endpoint", "handler", "controller",
                 "service", "services", "usecase", "manager",
-                "wsgi", "asgi", "server.py", "main.py", "app.py",
+                "wsgi", "asgi", "server.py", "main.py", "app.py", "lib/application.js", "lib/router",
             )
             _FRONTEND_SIGNALS = (
-                "frontend", "component", "page", "pages", "ui", "web",
+                "frontend/", "components/", "src/components/", "src/pages/", "app/pages/",
                 ".tsx", ".jsx", ".vue", ".svelte",
             )
-            path_blob = " ".join(f["path"].lower() for f in scored[:60])
+            prod_paths = [f["path"].lower() for f in prod_files[:80]]
+            path_blob = " ".join(prod_paths)
             fw_blob = " ".join(f.lower() for f in frameworks)
             lang_blob = " ".join(l.lower() for l in langs)
 
             has_backend = (
                 any(sig in path_blob for sig in _BACKEND_SIGNALS)
-                or any(sig in fw_blob for sig in ("fastapi", "flask", "django", "express", "spring", "rails"))
+                or any(sig in fw_blob for sig in ("fastapi", "flask", "django", "express", "spring", "rails", "gin"))
                 or any(l in lang_blob for l in ("python", "java", "go", "ruby", "php", "rust"))
             )
             has_frontend = (
@@ -435,6 +442,14 @@ class GuidedDemoService:
                 purpose_label = "full-stack web application"
                 arch_style = _ARCH_STYLES.get("fullstack_web", arch_style)
                 arch_what = _ARCH_WHAT.get("fullstack_web", arch_what)
+            elif any(sig in fw_blob for sig in ("express", "flask", "fastapi", "django", "gin", "spring")) and not has_frontend:
+                purpose_label = "web framework / backend HTTP library"
+                arch_style = _ARCH_STYLES.get("backend_api", arch_style)
+                arch_what = "provides HTTP routing, middleware, and web application server primitives"
+            elif primary_arch == "frontend_app" and not has_frontend:
+                purpose_label = "reusable library / SDK"
+                arch_style = _ARCH_STYLES.get("library_sdk", arch_style)
+                arch_what = _ARCH_WHAT.get("library_sdk", arch_what)
 
         repo_name = repository.name or repository.repo_url.split("/")[-1]
         lang_str = " and ".join(langs[:2]) if langs else "multiple languages"
@@ -591,26 +606,27 @@ class GuidedDemoService:
             1 for row in file_rows_ctx
             if row[7]  # is_test column (index 7)
         )
+        from app.agents.test_agent import _is_test_file as _is_repo_test_file
+
+        detected_test_files = [
+            row[0] for row in file_rows_ctx
+            if (not row[5] and not row[6]) and (bool(row[7]) or _is_repo_test_file(str(row[0] or "")))
+        ]
+        test_file_count = len(detected_test_files)
         source_file_count = sum(
             1 for row in file_rows_ctx
-            if not row[5] and not row[6] and not row[7]  # not generated, not vendor, not test
+            if not row[5] and not row[6] and not row[7] and not _is_repo_test_file(str(row[0] or ""))
         )
         if test_file_count == 0:
             analysis_lines.append(
-                "Test Agent: No test coverage detected across the codebase."
+                "Test Agent: No test files detected using standard naming conventions. Code coverage is not measured (static analysis only)."
             )
         else:
             test_ratio_pct = int(test_file_count / max(test_file_count + source_file_count, 1) * 100)
-            if test_ratio_pct < 10:
-                analysis_lines.append(
-                    f"Test Agent: Test coverage is critically low ({test_ratio_pct}%) — "
-                    f"only {test_file_count} test file(s) found."
-                )
-            else:
-                analysis_lines.append(
-                    f"Test Agent: {test_file_count} test file(s) present "
-                    f"({test_ratio_pct}% coverage ratio)."
-                )
+            analysis_lines.append(
+                f"Test Agent: {test_file_count} test file(s) detected across {source_file_count} source file(s) "
+                f"({test_ratio_pct}% test-file ratio). Runtime code coverage: not measured (static analysis only)."
+            )
 
         # Build the analysis block (max 4 bullets, always present)
         analysis_bullets = "\n".join(f"• {line}" for line in analysis_lines[:4])
@@ -709,8 +725,8 @@ class GuidedDemoService:
             "utils":      ("Utilities",                "Shared helper functions and utilities.", "Reusable code used across multiple modules."),
             "lib":        ("Shared Library",           "Shared library code.", "Common utilities and abstractions."),
             "config":     ("Configuration",            "Application configuration and environment settings.", "Controls runtime behavior via environment variables."),
-            "tests":      ("Test Suite",               "Automated test coverage.", "Validates correctness of core functionality."),
-            "test":       ("Test Suite",               "Automated test coverage.", "Validates correctness of core functionality."),
+            "tests":      ("Test Suite",               "Automated test files detected (runtime coverage not measured).", "Validates correctness of core functionality."),
+            "test":       ("Test Suite",               "Automated test files detected (runtime coverage not measured).", "Validates correctness of core functionality."),
             "scripts":    ("Scripts / Tooling",        "Development and deployment utility scripts.", "Automates common development tasks."),
             "infra":      ("Infrastructure",           "Docker, CI/CD, and deployment configuration.", "Manages containerization and deployment."),
             "middleware":  ("Middleware",              "Request/response middleware pipeline.", "Intercepts requests for auth, logging, and transformation."),
@@ -1334,7 +1350,7 @@ class GuidedDemoService:
             points.append(f"Complex dependency structure — {hotspots[0]['path'].split('/')[-1]} alone is imported by {hotspots[0]['inbound_dependencies']} modules.")
 
         if has_tests:
-            points.append("Automated test coverage — the project includes tests, demonstrating engineering discipline.")
+            points.append("Automated test suite detected — the project includes test files (runtime code coverage not measured).")
 
         if len(frameworks) >= 2:
             points.append(f"Multi-framework integration — combines {', '.join(frameworks[:3])} into a cohesive system.")
@@ -1359,9 +1375,9 @@ class GuidedDemoService:
         repo_name = repository.name or repository.repo_url.split("/")[-1]
         frameworks = ctx["frameworks"]
 
-        from app.services.rag_service import RagService
+        from app.services.rag_service import RAGService
         from app.services.claim_verifier import ClaimVerifier
-        rag_service = RagService(self.db)
+        rag_service = RAGService(self.db)
         claim_verifier = ClaimVerifier(self.db)
         
         # We start with the deterministic questions which have safe defaults.
@@ -1372,13 +1388,21 @@ class GuidedDemoService:
         # We will only enhance a few critical questions with RAG to avoid massive latency,
         # or we enhance all of them but we do it safely.
         # For simplicity and accuracy, let's enhance them all using RAG sequentially.
+        # Enhance up to 2 high-value questions within a strict time budget so
+        # /guided-demo/generate always finishes promptly without timing out the UI.
+        import time as _time
+        _llm_deadline = _time.monotonic() + 25.0
+        _enhanced_count = 0
         enhanced_questions = []
         for q in viva_questions:
-            # We don't want to RAG 'What problem does X solve?' or 'What is your actual contribution',
-            # because those are project-level metadata or generic defense questions.
-            if q["category"] in ["purpose", "defense", "non_trivial", "hotspot"]:
+            if (
+                q["category"] in ["purpose", "defense", "non_trivial", "hotspot"]
+                or _enhanced_count >= 2
+                or _time.monotonic() >= _llm_deadline
+            ):
                 enhanced_questions.append(q)
                 continue
+            _enhanced_count += 1
                 
             try:
                 # 1. Question-Specific Retrieval (RAG)

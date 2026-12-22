@@ -207,6 +207,10 @@ class EvidencePackBuilder:
             "ast_annotation": EvidenceSourceType.AST_ANNOTATION,
             "ast_interface_declaration": EvidenceSourceType.AST_INTERFACE_DECLARATION,
             "api_detection": EvidenceSourceType.API_DETECTION,
+            "api_endpoint_scan": EvidenceSourceType.API_DETECTION,
+            "directory_summary": EvidenceSourceType.OVERVIEW_INSIGHTS,
+            "fuzzy_file": EvidenceSourceType.STRUCTURE,
+            "fuzzy_symbol": EvidenceSourceType.STRUCTURE,
             "flow_trace": EvidenceSourceType.FLOW_TRACE,
             "flow_tracer": EvidenceSourceType.FLOW_TRACER,
             "impact_analysis": EvidenceSourceType.IMPACT_ANALYSIS,
@@ -239,6 +243,9 @@ class EvidencePackBuilder:
             "blueprint_repository_overview": EvidenceSourceType.OVERVIEW_INSIGHTS,
             "blueprint_architecture": EvidenceSourceType.ARCHITECTURE_DETECTOR,
             "blueprint_technology": EvidenceSourceType.OVERVIEW_INSIGHTS,
+            "blueprint_tech_stack": EvidenceSourceType.OVERVIEW_INSIGHTS,
+            "blueprint_domains": EvidenceSourceType.OVERVIEW_INSIGHTS,
+            "blueprint_confidence": EvidenceSourceType.OVERVIEW_INSIGHTS,
             "blueprint_apis": EvidenceSourceType.OVERVIEW_INSIGHTS,
             "blueprint_database": EvidenceSourceType.OVERVIEW_INSIGHTS,
             "blueprint_security": EvidenceSourceType.OVERVIEW_INSIGHTS,
@@ -268,7 +275,7 @@ class EvidencePackBuilder:
             line_end=evidence.line_end,
             symbol=evidence.symbol,
             basis=f"{evidence.retrieval_method} (provenance: {evidence.provenance_status}, confidence: {evidence.confidence:.2f})",
-            details=evidence.content[:500] if evidence.content else None
+            details=evidence.content[:1000] if evidence.content else None
         )
     
     def _format_evidence_line(
@@ -303,9 +310,9 @@ class EvidencePackBuilder:
         # Build symbol
         symbol = f" ({evidence.symbol})" if evidence.symbol else ""
         
-        # Truncate content
-        content = evidence.content[:300] if evidence.content else ""
-        if len(evidence.content or "") > 300:
+        # Truncate content generously for long-context local LLM
+        content = evidence.content[:1000] if evidence.content else ""
+        if len(evidence.content or "") > 1000:
             content += "..."
         
         return (

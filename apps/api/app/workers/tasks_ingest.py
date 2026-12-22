@@ -746,6 +746,11 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
                 repository.ready_at = utc_now()
                 if job:
                     job.status = "completed"
+                try:
+                    from app.api.v1.blueprint import invalidate_blueprint
+                    invalidate_blueprint(db, repository_id)
+                except Exception:
+                    logger.debug("[finalize] blueprint invalidation skipped for repo=%s", repository_id)
                 logger.info("[finalize] pipeline ready for repo=%s", repository_id)
             else:
                 _log("error", repository_id, "finalize_failed", "Repository not ready - missing required artifacts", elapsed_ms=(time.monotonic() - t0) * 1000)

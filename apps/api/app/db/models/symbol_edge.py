@@ -57,7 +57,7 @@ class SymbolEdge(Base):
     __table_args__ = (
         Index("ix_symbol_edge_repo_src", "repository_id", "source_symbol_id"),
         Index("ix_symbol_edge_repo_tgt", "repository_id", "target_symbol_id"),
-        Index("ix_symbol_edge_type_repo", "edge_type", "repository_id"),
+        Index("ix_symbol_edges_type_repo", "edge_type", "repository_id"),
         Index("ix_symbol_edge_status", "status", "repository_id"),
         Index("ix_symbol_edge_verified", "verified", "repository_id", postgresql_where="verified = true"),
         Index("ix_symbol_edge_repo_src_tgt_type", "repository_id", "source_symbol_id", "target_symbol_id", "edge_type", unique=True),

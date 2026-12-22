@@ -215,6 +215,19 @@ class DeterministicClaimValidator:
         supporting_evidence = []
         evidence_citations = []
         
+        # Check for exact/file-level evidence fallback if LLM omitted explicit citations
+        if not cited_evidence and text:
+            tl = text.lower()
+            for ref in evidence_pack.pack.evidence_refs:
+                if ref.file and ref.file != "unknown":
+                    fname = ref.file.split("/")[-1].lower()
+                    if ref.file.lower() in tl or (len(fname) >= 5 and fname in tl):
+                        cited_evidence.append({"file": ref.file})
+            if not cited_evidence:
+                for ref in evidence_pack.pack.evidence_refs[:10]:
+                    if ref.file and ref.file in self.file_to_evidence:
+                        cited_evidence.append({"file": ref.file})
+
         for ev_citation in cited_evidence:
             ev_file = ev_citation.get("file", "") if isinstance(ev_citation, dict) else str(ev_citation)
             
@@ -310,13 +323,13 @@ class DeterministicClaimValidator:
             r"\bdepends?\s+on\b",
             r"\buses?\b",
             r"\bgoes?\s+to\b",
-            r"\xe2\x86\x92",
+            r"→",
         ]:
             for match in re.finditer(pattern, text, re.IGNORECASE):
                 before = text[:match.start()].strip()
                 words_before = before.split()
-                # Only check up to 3 words before the verb
-                for source in reversed(words_before[:3]):
+                # Check up to 3 words immediately preceding the verb
+                for source in reversed(words_before[-3:]):
                     if source.lower() in claim_words:
                         continue
                     if (any(c.isupper() for c in source) or "." in source) and source.lower() not in claim_words:

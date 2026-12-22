@@ -777,10 +777,10 @@ def get_edge_types_for_filter(filter_name: str) -> list[str]:
     """
     mapping = {
         "all": [],  # no filter
-        "flow": ["call"],
-        "imports": ["import", "from_import", "require", "export"],
-        "symbols": ["symbol", "uses_symbol"],
-        "api": ["api", "route_to_service"],
+        "flow": ["call", "CALLS", "CONSTRUCTS"],
+        "imports": ["import", "from_import", "require", "export", "AST_IMPORT", "IMPORTS"],
+        "symbols": ["symbol", "uses_symbol", "READS", "WRITES", "ACCESSES"],
+        "api": ["api", "route_to_service", "HANDLES"],
     }
     
     return mapping.get(filter_name.lower(), [])

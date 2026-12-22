@@ -203,6 +203,7 @@ class ImpactSimulator:
             "high_impact": [],
             "medium_impact": [],
             "low_impact": [],
+            "possible_runtime_impact": [],
             "execution_impact": {
                 "paths_affected": 0,
                 "critical_flows": [],
@@ -306,6 +307,9 @@ class ImpactSimulator:
 
         exec_index = self._build_execution_index(repo_id)
         nodes = self._annotate_execution(raw_nodes, exec_index)
+        possible_runtime_impact = self._collect_possible_runtime_impact(
+            repo_id, seed_file_ids, seed_symbol_names, target_value
+        )
 
         blast_radius = {
             "direct_dependents": sum(1 for n in nodes if n["depth"] == 1),
@@ -314,6 +318,7 @@ class ImpactSimulator:
             "affected_symbols": len({n["function"] for n in nodes if n.get("function")}),
             "affected_endpoints": sum(1 for n in nodes if n["edge_type"] in ("api", "route_to_service")),
             "affected_tests": sum(1 for n in nodes if n["is_test"]),
+            "possible_runtime_symbols": len(possible_runtime_impact),
         }
 
         # Confidence scoring
@@ -355,7 +360,7 @@ class ImpactSimulator:
         logger.info(f"[IMPACT] HIGH: {len(high)}  MEDIUM: {len(medium)}  LOW: {len(low)}")
 
         total_paths = len({pid for n in nodes for pid in n.get("path_ids", [])})
-        critical_flows = self._critical_flow_names(nodes, self._get_exec_map())
+        critical_flows = self._critical_flow_names(nodes, exec_index)
         impact_summary = self._build_impact_summary(
             target_value, nodes, high, medium, total_paths, critical_flows
         )
@@ -364,7 +369,7 @@ class ImpactSimulator:
         likely_breakages = self._likely_breakages(high, medium, target_value, critical_flows)
         next_steps = self._next_steps(high, medium, low, target_value, critical_flows)
 
-        hotspots = self._detect_hotspots_from_nodes(nodes, self._get_exec_map())
+        hotspots = self._detect_hotspots_from_nodes(nodes, exec_index)
         alerts = self._build_alerts(nodes, hotspots, target_value, critical_flows)
         recommended_changes = self._build_recommendations(hotspots, target_value)
 
@@ -390,6 +395,7 @@ class ImpactSimulator:
             "high_impact": high,
             "medium_impact": medium,
             "low_impact": low,
+            "possible_runtime_impact": possible_runtime_impact,
             "execution_impact": {
                 "paths_affected": total_paths,
                 "critical_flows": critical_flows,
@@ -417,6 +423,100 @@ class ImpactSimulator:
                 "total_edges": total_edges,
             },
         }
+
+    def _collect_possible_runtime_impact(
+        self,
+        repo_id: str,
+        seed_file_ids: list[str],
+        seed_symbol_names: list[str],
+        target_value: str,
+    ) -> list[dict]:
+        """Collect unconfirmed dynamic-dispatch, override, and structural interface edges."""
+        from app.db.models.symbol_edge import SymbolEdge
+
+        results: list[dict] = []
+        try:
+            q = select(Symbol).where(Symbol.repository_id == repo_id)
+            target_syms: list[Symbol] = []
+            if "." in target_value and not target_value.endswith((".py", ".js", ".ts", ".tsx", ".go", ".java")):
+                target_syms = list(
+                    self.db.scalars(
+                        q.where(
+                            (Symbol.qualified_name == target_value)
+                            | (Symbol.qualified_name.endswith(f".{target_value}"))
+                        )
+                    ).all()
+                )
+            if not target_syms and seed_symbol_names:
+                target_syms = list(
+                    self.db.scalars(
+                        q.where(Symbol.name.in_(seed_symbol_names))
+                    ).all()
+                )
+            if not target_syms and seed_file_ids:
+                target_syms = list(
+                    self.db.scalars(
+                        q.where(Symbol.file_id.in_(seed_file_ids))
+                    ).all()
+                )
+            if not target_syms:
+                return []
+
+            target_ids = [s.id for s in target_syms]
+            edges = list(
+                self.db.scalars(
+                    select(SymbolEdge).where(
+                        SymbolEdge.repository_id == repo_id,
+                        SymbolEdge.target_symbol_id.in_(target_ids),
+                        (
+                            (SymbolEdge.status.in_(["DYNAMIC_POSSIBLE", "STATIC_INFERRED"]))
+                            | (SymbolEdge.edge_type.in_(["INHERITS", "IMPLEMENTS", "OVERRIDES"]))
+                        ),
+                    )
+                ).all()
+            )
+            seen: set[tuple[str, str, str]] = set()
+            for edge in edges:
+                src = self.db.get(Symbol, edge.source_symbol_id)
+                tgt = self.db.get(Symbol, edge.target_symbol_id)
+                if not src or not tgt:
+                    continue
+                src_file = self.db.get(File, src.file_id) if src.file_id else None
+                src_label = src.qualified_name or src.name
+                tgt_label = tgt.qualified_name or tgt.name
+                key = (src_label, tgt_label, edge.edge_type)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if edge.status == "DYNAMIC_POSSIBLE":
+                    reason = (
+                        f"Possible runtime dispatch: {src_label} may invoke override "
+                        f"{tgt_label} via inheritance/polymorphism (unconfirmed statically)"
+                    )
+                elif edge.edge_type == "IMPLEMENTS":
+                    reason = (
+                        f"Structurally/explicitly implements {tgt_label} "
+                        f"({edge.basis or edge.status})"
+                    )
+                elif edge.edge_type == "INHERITS":
+                    reason = f"Inherits/embeds {tgt_label} ({edge.basis or edge.status})"
+                else:
+                    reason = f"{edge.edge_type} relationship to {tgt_label} ({edge.basis or edge.status})"
+                results.append({
+                    "file": src_file.path if src_file else "",
+                    "function": src_label,
+                    "target_symbol": tgt_label,
+                    "line": edge.source_line or src.start_line,
+                    "edge_type": edge.edge_type,
+                    "status": edge.status,
+                    "basis": edge.basis,
+                    "verified": bool(edge.verified),
+                    "reason": reason,
+                    "risk_score": round(float(edge.confidence or 0.5) * 5.0, 2),
+                })
+        except Exception as exc:
+            logger.debug(f"[IMPACT] Could not collect possible runtime impact: {exc}")
+        return results[:50]
 
     def _resolve_target(
         self,
@@ -1157,7 +1257,7 @@ class ImpactSimulator:
             if fan_in >= 2:
                 reason_parts.append(f"{fan_in} dependents")
             if not has_test:
-                reason_parts.append("no test coverage")
+                reason_parts.append("no matching test file detected (coverage not measured)")
             if whatif_boost:
                 reason_parts.append("affected by what-if simulation")
             reason = "; ".join(reason_parts) if reason_parts else h.get("reason", "")

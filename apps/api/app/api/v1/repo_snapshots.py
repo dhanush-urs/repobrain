@@ -28,7 +28,6 @@ def list_repo_snapshots(
                 "repository_id": item.repository_id,
                 "branch_name": item.branch_name,
                 "commit_sha": item.commit_sha,
-                "local_path": item.local_path,
                 "created_at": item.created_at,
             }
             for item in items

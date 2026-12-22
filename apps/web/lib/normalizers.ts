@@ -69,10 +69,11 @@ export function normalizeAskRepoResponse(data: any): AskRepoResponse {
     question: data?.question || "",
     answer: data?.answer || "No answer provided.",
     claims: Array.isArray(data?.claims) ? data.claims : [],
-    citations: (Array.isArray(data?.citations) ? data.citations : []).map((item: any) => ({
-      ...item,
-      matched_lines: item.matched_lines || [],
-    })),
+    citations: (Array.isArray(data?.citations) ? data.citations : []).map((item: any) =>
+      typeof item === "string"
+        ? { file: item, path: item, matched_lines: [] }
+        : { ...item, matched_lines: item?.matched_lines || [] }
+    ),
     mode: data?.mode || "general",
     llm_model: data?.llm_model || null,
     confidence: data?.confidence ?? null,
@@ -95,6 +96,14 @@ export function normalizeAskRepoResponse(data: any): AskRepoResponse {
     debug: data?.debug ?? null,
     generation_source: data?.generation_source ?? null,
     provider: data?.provider ?? null,
+    symbol_definitions: Array.isArray(data?.symbol_definitions)
+      ? data.symbol_definitions.map((sd: any) => ({
+          ...sd,
+          file: sd?.file || sd?.file_path || "",
+          file_path: sd?.file_path || sd?.file || "",
+        }))
+      : [],
+    ambiguous_symbol: Boolean(data?.ambiguous_symbol),
   };
 }
 

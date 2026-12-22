@@ -77,7 +77,7 @@ def get_repo_knowledge_graph(
     filter: Optional[str] = Query(default=None, pattern="^(all|flow|imports|symbols|api)$", description="UI filter: all, flow, imports, symbols, api"),
     changed: Optional[str] = Query(default=None, description="Comma-separated changed file paths for impact mode"),
     max_nodes: int = Query(default=80, ge=1, le=300),
-    edge_types: str = Query(default="import,from_import,call,require,export"),
+    edge_types: str = Query(default="import,from_import,call,require,export,AST_IMPORT,CALLS,CONSTRUCTS,HANDLES"),
     db: Session = Depends(get_db),
 ):
     """
@@ -109,11 +109,13 @@ def get_repo_knowledge_graph(
     # Compile-time edge types (import/dependency relationships)
     _COMPILE_TYPES = frozenset({
         "import", "from_import", "require", "export",
+        "AST_IMPORT", "IMPORTS", "EXPORTS", "EXTENDS", "IMPLEMENTS", "INHERITS",
         "html_loads_script", "html_loads_style",
     })
     # Runtime edge types (call/event/semantic relationships)
     _RUNTIME_TYPES = frozenset({
-        "call", "event_trigger", "event_handler",
+        "call", "CALLS", "CONSTRUCTS", "HANDLES", "THROWS", "CATCHES", "RETURNS",
+        "event_trigger", "event_handler",
         "route_to_service", "service_to_model", "uses_symbol",
         "inferred_api", "gui_navigation", "gui_action", "gui_db_access",
         "component_tree", "router_page", "service_returns_to_route",

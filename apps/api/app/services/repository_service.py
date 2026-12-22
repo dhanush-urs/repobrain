@@ -106,7 +106,7 @@ class RepositoryService:
                     full_name=repo_data["full_name"],
                     repo_url=repo_data["repo_url"],
                     default_branch=repo_data["branch"],
-                    local_path=payload.local_path,
+                    local_path=None,
                     status=repo_data["status"],
                 )
                 self.db.add(db_repo)
@@ -119,7 +119,6 @@ class RepositoryService:
                     name=db_repo.name,
                     owner=owner,
                     default_branch=db_repo.default_branch,
-                    local_path=db_repo.local_path,
                     status=db_repo.status,
                     indexing_mode=db_repo.indexing_mode,
                     primary_language=db_repo.primary_language,

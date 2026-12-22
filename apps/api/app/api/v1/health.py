@@ -42,8 +42,8 @@ def readiness_check():
             result = connection.execute(text("SELECT 1"))
             result.fetchone()
         db_ok = True
-    except Exception as exc:
-        db_error = str(exc)
+    except Exception:
+        db_error = "Database unavailable"
 
     # Redis check with timeout
     try:
@@ -55,8 +55,8 @@ def readiness_check():
         )
         redis_ok = redis_client.ping()
         redis_client.close()
-    except Exception as exc:
-        redis_error = str(exc)
+    except Exception:
+        redis_error = "Redis unavailable"
 
     # Neo4j check with timeout
     try:
@@ -70,8 +70,8 @@ def readiness_check():
             session.run("RETURN 1").single()
         neo4j_ok = True
         driver.close()
-    except Exception as exc:
-        neo4j_error = str(exc)
+    except Exception:
+        neo4j_error = "Neo4j unavailable"
 
     all_ok = db_ok and redis_ok and neo4j_ok
 
@@ -136,8 +136,8 @@ def migrations_health_check():
             
             script = ScriptDirectory.from_config(alembic_cfg)
             head_rev = script.get_current_head()
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+    except Exception:
+        return {"status": "error", "message": "Migration check unavailable"}
 
     return {
         "status": "ok" if current_rev == head_rev else "outdated",
@@ -150,19 +150,15 @@ def migrations_health_check():
 def parsers_health_check():
     try:
         from app.parsers.parser_registry import parser_registry
-        parsers_info = []
-        for parser in parser_registry._parsers:
-            parsers_info.append({
-                "language": getattr(parser, "language", type(parser).__name__),
-                "status": "installed"
-            })
+        parsers_info = parser_registry.describe()
+        all_ok = len(parsers_info) > 0 and all(p.get("status") == "installed" for p in parsers_info)
         return {
-            "status": "ok",
+            "status": "ok" if all_ok else "degraded",
             "parsers": parsers_info,
-            "count": len(parsers_info)
+            "count": len(parsers_info),
         }
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+    except Exception:
+        return {"status": "error", "message": "Parser registry check unavailable"}
 
 @router.get("/workers")
 def workers_health_check():
@@ -177,8 +173,8 @@ def workers_health_check():
             "active_tasks": active,
             "queued_tasks": queued
         }
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+    except Exception:
+        return {"status": "error", "message": "Worker inspection unavailable"}
 
 
 @router.get("/runtime")
@@ -230,7 +226,7 @@ def runtime_health_check():
 
     return {
         "status": "ok" if not issues else "degraded",
-        "source_path": source_path,
+        "module": Path(source_path).name if source_path else None,
         "file_hash": file_hash,
         "required_methods_present": sorted(present),
         "required_methods_missing": sorted(missing),
@@ -258,6 +254,6 @@ def flush_stale_queue():
             "status": "flushed",
             "message": "All queued tasks purged. Restart workers to apply new code.",
         }
-    except Exception as exc:
-        return {"status": "error", "error": str(exc)}
+    except Exception:
+        return {"status": "error", "error": "Queue flush unavailable"}
 

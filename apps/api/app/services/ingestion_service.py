@@ -27,6 +27,7 @@ LANGUAGES_WITH_PARSERS: frozenset[str] = frozenset({
     "typescript",
     "javascript",
     "java",
+    "go",
 })
 
 # ---------------------------------------------------------------------------
@@ -61,13 +62,13 @@ _CONFIG_HINTS: dict[str, list[str]] = {
     "manage.py":              ["django"],
     "wsgi.py":                ["django", "flask"],  # narrowed by content
     "asgi.py":                ["fastapi", "django"],
-    # Java/JVM
-    "pom.xml":                ["spring"],
-    "build.gradle":           ["spring"],
-    "build.gradle.kts":       ["spring"],
-    "application.properties": ["spring"],
-    "application.yml":        ["spring"],
-    "application.yaml":       ["spring"],
+    # Java/JVM — only emit Spring when manifests explicitly depend on org.springframework
+    "pom.xml":                [],
+    "build.gradle":           [],
+    "build.gradle.kts":       [],
+    "application.properties": [],
+    "application.yml":        [],
+    "application.yaml":       [],
     # Go
     "go.mod":                 ["go modules"],
     # Rust
@@ -218,9 +219,18 @@ def _ingest_framework_hints(path: Path, text: str | None) -> str | None:
                 hints.append(hint)
 
     elif text and basename in ("pom.xml", "build.gradle", "build.gradle.kts"):
-        if "springframework" in (text or "").lower():
+        import re as _re
+        cleaned_manifest = _re.sub(r"<!--.*?-->", " ", text, flags=_re.DOTALL)
+        cleaned_manifest = _re.sub(r"//[^\n]*", " ", cleaned_manifest)
+        lower_m = cleaned_manifest.lower()
+        if "org.springframework.boot" in lower_m or "spring-boot-starter" in lower_m:
             hints = ["spring boot"]
-        # else keep generic "spring"
+        elif "org.springframework" in lower_m:
+            hints = ["spring"]
+        elif "io.quarkus" in lower_m:
+            hints = ["quarkus"]
+        elif "io.micronaut" in lower_m:
+            hints = ["micronaut"]
 
     if not hints:
         return None
@@ -658,8 +668,14 @@ class IngestionService:
                     checksum = None
 
                 existing_file = existing_files.get(relative_path_str)
-                if existing_file and existing_file.checksum == checksum and checksum is not None:
-                    # File hasn't changed, skip re-ingestion
+                if (
+                    existing_file
+                    and existing_file.checksum == checksum
+                    and checksum is not None
+                    and existing_file.parse_status != "content_extracted"
+                    and not (existing_file.parse_status or "").startswith("failed")
+                ):
+                    # File hasn't changed and is already processed, skip re-ingestion
                     total_files += 1
                     continue
 

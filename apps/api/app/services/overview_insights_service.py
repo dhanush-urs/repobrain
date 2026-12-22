@@ -279,7 +279,8 @@ class OverviewInsightsService:
             import json as _json
             try:
                 _cached = _json.loads(repo.summary)
-                if isinstance(_cached, dict) and _cached.get("_classification_version") == 12:
+        # Invalidate cached classification when version changes
+                if isinstance(_cached, dict) and _cached.get("_classification_version") == 16:
                     classification = _cached
             except Exception:
                 pass
@@ -288,7 +289,7 @@ class OverviewInsightsService:
             from app.services.repo_classifier_v2 import NewRepoClassifier
             try:
                 classification = NewRepoClassifier(self.db).classify(repository_id)
-                classification["_classification_version"] = 12
+                classification["_classification_version"] = 16
                 import json as _json
                 repo.summary = _json.dumps(classification)
                 # Save primary framework to detected_frameworks for future use
@@ -335,13 +336,18 @@ class OverviewInsightsService:
         for cat, items in stack.items():
             stack[cat] = sorted(items, key=lambda x: x["name"])
 
-        # Use architecture_mode from _build_stack (already computed)
-        arch_mode = architecture_mode
+        # Use architecture_mode from classifier (fallback to _build_stack only if missing)
+        if not arch_mode or arch_mode == "unknown":
+            arch_mode = architecture_mode
+
+        # Derive concise, source-grounded summary & structured manifest dependencies
+        readme_summary = self._extract_readme_summary(repository_id)
+        dependency_breakdown = self._extract_dependency_breakdown(repository_id)
 
         # Build final response
         return {
             "totalFiles": total_files,
-            "totalRepositoryFiles": total_files + excluded_files_count,
+            "totalRepositoryFiles": total_files + (len(excluded_rows) if excluded_rows else 0),
             "analyzedSourceFiles": analyzed_files,
             "excludedFiles": excluded_files_count,
             "failedFiles": failed_files,
@@ -349,6 +355,9 @@ class OverviewInsightsService:
             "symbolCount": symbol_count,
             "edgeCount": edge_count,
             "languages": languages,
+            "summary": readme_summary,
+            "purpose": readme_summary,
+            "dependencies": dependency_breakdown,
             "repoType": classification.get("repo_type"),
             "repoTypeConfidence": classification.get("repo_type_confidence"),
             "architecturePattern": classification.get("architecture_pattern"),
@@ -361,6 +370,439 @@ class OverviewInsightsService:
             "analysisComplete": analysis_complete,
             "analysisConfidence": analysis_confidence,
             "completeness": self._derive_completeness(total_files, analyzed_files, symbol_count),
+        }
+
+    def _extract_readme_summary(self, repo_id: str) -> str:
+        """Build a concise, source-grounded repository summary from README, manifests, and core symbols."""
+        import json as _json
+        import re as _re
+        import xml.etree.ElementTree as ET
+
+        parts: list[str] = []
+
+        # 1. Root README prose (cleaned of HTML comments/tags, badges, and reference links)
+        try:
+            rm = self.db.execute(
+                select(File.path, File.content)
+                .where(File.repository_id == repo_id, File.path.ilike("readme%"))
+                .limit(20)
+            ).all()
+            root_rms = [row for row in rm if "/" not in (row[0] or "") and row[1]]
+            def _readme_rank(row):
+                p = (row[0] or "").lower()
+                if p == "readme.md":
+                    return (0, p)
+                if p in ("readme.rst", "readme.txt", "readme"):
+                    return (1, p)
+                # Penalize localized README variants like README_ZH.md / README.zh-CN.md
+                if _re.match(r"^readme[._-][a-z]{2}(?:[_-][a-z]{2,4})?(?:\.(md|rst|txt))?$", p):
+                    return (3, p)
+                return (2, p)
+            root_rms.sort(key=_readme_rank)
+            if root_rms and root_rms[0][1]:
+                text = root_rms[0][1]
+                text = _re.sub(r"<!--.*?-->", " ", text, flags=_re.DOTALL)
+                text = _re.sub(r"<[^>]+>", " ", text)
+                lines = []
+                for raw_line in text.splitlines():
+                    line = raw_line.strip()
+                    if not line or line.startswith(("#", "!", "[![", "---", "===", "```", ">", "* ", "- ", "const ", "let ", "var ", "import ", "from ", "def ", "class ", "func ", "package ")):
+                        continue
+                    if line.startswith("[") and "](" in line and len(line) < 40:
+                        continue
+                    if "code of conduct" in line.lower() or "contributing to " in line.lower():
+                        continue
+                    cleaned = _re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", line)
+                    cleaned = _re.sub(r"\[([^\]]+)\]\[[^\]]*\]", r"\1", cleaned)
+                    cleaned = cleaned.replace("**", "").replace("__", "").strip()
+                    cleaned = _re.sub(r"\s+", " ", cleaned).strip()
+                    if len(cleaned) >= 25:
+                        lines.append(cleaned)
+                    if len(" ".join(lines)) >= 260:
+                        break
+                joined = " ".join(lines).strip()
+                if len(joined) > 300:
+                    cut = joined[:300].rfind(". ")
+                    joined = joined[:cut + 1] if cut >= 100 else joined[:300].rsplit(" ", 1)[0]
+                readme_prose = joined.strip()
+                if readme_prose:
+                    parts.append(readme_prose)
+        except Exception:
+            pass
+
+        # 2. Manifest description & key classifiers (only when present in root manifests)
+        manifest_desc = ""
+        try:
+            mrows = self.db.execute(
+                select(File.path, File.content).where(
+                    File.repository_id == repo_id,
+                    File.path.in_(["pyproject.toml", "package.json", "pom.xml"]),
+                )
+            ).all()
+            for mpath, mcontent in mrows:
+                if not mcontent:
+                    continue
+                if mpath == "pyproject.toml":
+                    import tomllib
+                    data = tomllib.loads(mcontent)
+                    proj = data.get("project") or {}
+                    d = str(proj.get("description") or "").strip()
+                    if d:
+                        manifest_desc = d
+                    topics = []
+                    for c in (proj.get("classifiers") or []):
+                        cs = str(c)
+                        if cs.startswith("Topic ::"):
+                            leaf = cs.split("::")[-1].strip()
+                            if leaf and leaf not in topics and len(leaf) <= 32:
+                                topics.append(leaf)
+                    if topics and not manifest_desc:
+                        manifest_desc = "Topics: " + ", ".join(topics[:4]) + "."
+                    elif topics:
+                        manifest_desc = f"{manifest_desc.rstrip('.')} (topics: {', '.join(topics[:4])})."
+                    break
+                elif mpath == "package.json":
+                    data = _json.loads(mcontent)
+                    d = str(data.get("description") or "").strip()
+                    if d:
+                        manifest_desc = d
+                        break
+                elif mpath == "pom.xml":
+                    root = ET.fromstring(mcontent)
+                    ns = {"m": "http://maven.apache.org/POM/4.0.0"} if root.tag.startswith("{") else {}
+                    d = (root.findtext("m:description" if ns else "description", "", ns) or "").strip()
+                    if d:
+                        manifest_desc = _re.sub(r"\s+", " ", d)
+                        break
+        except Exception:
+            pass
+
+        if manifest_desc and manifest_desc.lower()[:40] not in " ".join(parts).lower():
+            parts.append(manifest_desc[:200])
+
+        # 3. Core indexed source symbols/capabilities (excluding tests, docs, examples, vendor)
+        try:
+            _skip_dirs = {"test", "tests", "__tests__", "doc", "docs", "docs_src", "example", "examples", "fixture", "fixtures", "bench", "benchmarks"}
+            sym_rows = self.db.execute(
+                select(Symbol.name, Symbol.symbol_type, File.path)
+                .join(File, File.id == Symbol.file_id)
+                .where(
+                    Symbol.repository_id == repo_id,
+                    File.is_test.is_(False),
+                    File.is_vendor.is_(False),
+                    File.is_generated.is_(False),
+                    Symbol.symbol_type.in_(["class", "interface", "struct", "method", "function"]),
+                )
+                .limit(600)
+            ).all()
+            core_classes: list[str] = []
+            seen_c: set[str] = set()
+            signal_tokens: set[str] = set()
+            _capability_vocab = (
+                ("route", "routing"),
+                ("request", "request handling"),
+                ("response", "response generation"),
+                ("requestcontext", "request context"),
+                ("appcontext", "application context"),
+                ("context", "context management"),
+                ("middleware", "middleware"),
+                ("cli", "CLI commands"),
+                ("command", "command execution"),
+                ("session", "sessions"),
+                ("blueprint", "modular blueprints"),
+                ("schema", "schema validation"),
+                ("parse", "parsing"),
+                ("serialize", "serialization"),
+                ("adapter", "adapters"),
+            )
+            for sname, stype, fpath in sym_rows:
+                if not sname or not fpath or sname.startswith("_"):
+                    continue
+                fparts = {p.lower() for p in fpath.replace("\\", "/").split("/")[:-1]}
+                if fparts & _skip_dirs:
+                    continue
+                sl = sname.lower()
+                for tok, label in _capability_vocab:
+                    if tok in sl:
+                        signal_tokens.add(label)
+                if stype in ("class", "interface", "struct") and sname not in seen_c and len(core_classes) < 8:
+                    # Prefer concise public types in shallow source paths
+                    if "/" in fpath and len(sname) <= 28:
+                        seen_c.add(sname)
+                        core_classes.append(sname)
+            if not core_classes:
+                for sname, stype, fpath in sym_rows:
+                    if not sname or not fpath or sname.startswith("_"):
+                        continue
+                    fparts = {p.lower() for p in fpath.replace("\\", "/").split("/")[:-1]}
+                    if fparts & _skip_dirs:
+                        continue
+                    if stype in ("class", "interface", "struct") and sname not in seen_c and len(core_classes) < 6:
+                        seen_c.add(sname)
+                        core_classes.append(sname)
+
+            # Collapse generic "context management" when more specific request/application context exist
+            if "request context" in signal_tokens or "application context" in signal_tokens:
+                signal_tokens.discard("context management")
+            ordered_caps = [label for _, label in _capability_vocab if label in signal_tokens][:6]
+            if core_classes or ordered_caps:
+                evidence_bits = []
+                if ordered_caps:
+                    evidence_bits.append("Source symbols cover " + ", ".join(ordered_caps))
+                if core_classes:
+                    evidence_bits.append("core types include " + ", ".join(core_classes[:6]))
+                parts.append("; ".join(evidence_bits) + ".")
+        except Exception:
+            pass
+
+        return " ".join(parts)[:700].strip()
+
+    def _extract_dependency_breakdown(self, repository_id: str) -> dict:
+        """Parse direct (runtime), optional, dev, build, and testing dependencies strictly from root manifests.
+        Uses safe static parsing only (never executes setup.py or build scripts).
+        """
+        import ast as _ast
+        import configparser as _configparser
+        import json as _json
+        import re as _re
+        import xml.etree.ElementTree as ET
+
+        direct: list[str] = []
+        optional: list[str] = []
+        dev: list[str] = []
+        build: list[str] = []
+        testing: list[str] = []
+        _TEST_PKGS = {
+            "pytest", "pytest-cov", "pytest-mock", "pytest-asyncio", "unittest", "hypothesis", "tox",
+            "mocha", "jest", "vitest", "cypress", "playwright", "supertest", "chai", "karma",
+            "junit", "junit-jupiter", "junit-jupiter-api", "testng", "mockito", "assertj", "truth",
+            "testify", "ginkgo", "gomock",
+        }
+        _BUILD_PKGS = {"setuptools", "wheel", "hatchling", "flit-core", "poetry-core", "cython", "webpack", "esbuild", "rollup", "vite", "tsc", "typescript"}
+
+        def _classify_pkg(raw_name: str, bucket_default: str = "direct") -> None:
+            pkg = _re.split(r"[>=<!;\[\s]", str(raw_name).strip())[0].strip()
+            if not pkg:
+                return
+            pl = pkg.lower()
+            if pl in _TEST_PKGS or "junit" in pl or "testify" in pl or pl.startswith("pytest"):
+                testing.append(pkg)
+            elif bucket_default == "build" or pl in _BUILD_PKGS:
+                build.append(pkg)
+            elif bucket_default == "dev":
+                dev.append(pkg)
+            elif bucket_default == "optional":
+                optional.append(pkg)
+            else:
+                direct.append(pkg)
+
+        def _ast_str_list(node) -> list[str]:
+            out = []
+            if isinstance(node, (_ast.List, _ast.Tuple, _ast.Set)):
+                for el in node.elts:
+                    if isinstance(el, _ast.Constant) and isinstance(el.value, str):
+                        out.append(el.value)
+            return out
+
+        try:
+            rows = self.db.execute(
+                select(File.path, File.content).where(
+                    File.repository_id == repository_id,
+                    File.path.in_([
+                        "package.json", "pyproject.toml", "setup.py", "setup.cfg",
+                        "requirements.txt", "go.mod", "pom.xml",
+                        "build.gradle", "build.gradle.kts",
+                    ]),
+                )
+            ).all()
+            for path, content in rows:
+                if not content:
+                    continue
+                if path == "package.json":
+                    try:
+                        data = _json.loads(content)
+                        for k in (data.get("dependencies") or {}).keys():
+                            _classify_pkg(k, "direct")
+                        for k in (data.get("optionalDependencies") or {}).keys():
+                            _classify_pkg(k, "optional")
+                        for k in (data.get("peerDependencies") or {}).keys():
+                            _classify_pkg(k, "optional")
+                        for k in (data.get("devDependencies") or {}).keys():
+                            _classify_pkg(k, "dev")
+                    except Exception:
+                        pass
+                elif path == "pyproject.toml":
+                    try:
+                        import tomllib
+                        data = tomllib.loads(content)
+                        bs = data.get("build-system") or {}
+                        for dep in (bs.get("requires") or []):
+                            _classify_pkg(dep, "build")
+                        proj = data.get("project") or {}
+                        for dep in (proj.get("dependencies") or []):
+                            _classify_pkg(dep, "direct")
+                        opt_groups = proj.get("optional-dependencies") or {}
+                        for grp, items in opt_groups.items():
+                            g_low = str(grp).lower()
+                            bkt = "dev" if g_low in ("dev", "test", "tests", "testing", "lint", "typing", "docs") else "optional"
+                            for dep in (items or []):
+                                _classify_pkg(dep, bkt)
+                    except Exception:
+                        pass
+                elif path == "setup.py":
+                    # SAFE static AST extraction — NEVER executes setup.py!
+                    try:
+                        tree = _ast.parse(content)
+                        # Capture simple top-level list/dict variable bindings used in setup(...)
+                        env_lists: dict[str, list[str]] = {}
+                        env_dicts: dict[str, dict[str, list[str]]] = {}
+                        for stmt in tree.body:
+                            if isinstance(stmt, _ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], _ast.Name):
+                                vname = stmt.targets[0].id
+                                if isinstance(stmt.value, (_ast.List, _ast.Tuple, _ast.Set)):
+                                    env_lists[vname] = _ast_str_list(stmt.value)
+                                elif isinstance(stmt.value, _ast.Dict):
+                                    dmap: dict[str, list[str]] = {}
+                                    for k_node, v_node in zip(stmt.value.keys, stmt.value.values):
+                                        if isinstance(k_node, _ast.Constant) and isinstance(k_node.value, str):
+                                            dmap[k_node.value] = _ast_str_list(v_node)
+                                    env_dicts[vname] = dmap
+                        for node in _ast.walk(tree):
+                            if isinstance(node, _ast.Call):
+                                fn_name = node.func.id if isinstance(node.func, _ast.Name) else (node.func.attr if isinstance(node.func, _ast.Attribute) else "")
+                                if fn_name != "setup":
+                                    continue
+                                for kw in node.keywords:
+                                    if kw.arg == "install_requires":
+                                        items = _ast_str_list(kw.value) or (env_lists.get(kw.value.id, []) if isinstance(kw.value, _ast.Name) else [])
+                                        for d in items:
+                                            _classify_pkg(d, "direct")
+                                    elif kw.arg == "setup_requires":
+                                        items = _ast_str_list(kw.value) or (env_lists.get(kw.value.id, []) if isinstance(kw.value, _ast.Name) else [])
+                                        for d in items:
+                                            _classify_pkg(d, "build")
+                                    elif kw.arg == "tests_require":
+                                        items = _ast_str_list(kw.value) or (env_lists.get(kw.value.id, []) if isinstance(kw.value, _ast.Name) else [])
+                                        for d in items:
+                                            _classify_pkg(d, "dev")
+                                    elif kw.arg == "extras_require":
+                                        dmap = {}
+                                        if isinstance(kw.value, _ast.Dict):
+                                            for kn, vn in zip(kw.value.keys, kw.value.values):
+                                                if isinstance(kn, _ast.Constant) and isinstance(kn.value, str):
+                                                    dmap[kn.value] = _ast_str_list(vn)
+                                        elif isinstance(kw.value, _ast.Name):
+                                            dmap = env_dicts.get(kw.value.id, {})
+                                        for grp, items in dmap.items():
+                                            g_low = str(grp).lower()
+                                            bkt = "dev" if g_low in ("dev", "test", "tests", "testing", "lint") else "optional"
+                                            for d in items:
+                                                _classify_pkg(d, bkt)
+                    except Exception:
+                        pass
+                elif path == "setup.cfg":
+                    try:
+                        cp = _configparser.ConfigParser()
+                        cp.read_string(content)
+                        if cp.has_option("options", "install_requires"):
+                            for line in cp.get("options", "install_requires").splitlines():
+                                if line.strip() and not line.strip().startswith("#"):
+                                    _classify_pkg(line, "direct")
+                        if cp.has_option("options", "setup_requires"):
+                            for line in cp.get("options", "setup_requires").splitlines():
+                                if line.strip() and not line.strip().startswith("#"):
+                                    _classify_pkg(line, "build")
+                        if cp.has_section("options.extras_require"):
+                            for grp, val in cp.items("options.extras_require"):
+                                bkt = "dev" if grp.lower() in ("dev", "test", "tests", "testing", "lint") else "optional"
+                                for line in val.splitlines():
+                                    if line.strip() and not line.strip().startswith("#"):
+                                        _classify_pkg(line, bkt)
+                    except Exception:
+                        pass
+                elif path == "requirements.txt":
+                    for line in content.splitlines():
+                        raw = line.strip()
+                        if not raw or raw.startswith("#"):
+                            continue
+                        _classify_pkg(raw, "direct")
+                elif path == "go.mod":
+                    in_req = False
+                    for line in content.splitlines():
+                        s = line.strip()
+                        if s.startswith("require ("):
+                            in_req = True
+                            continue
+                        if in_req and s == ")":
+                            in_req = False
+                            continue
+                        if in_req or s.startswith("require "):
+                            parts = s.replace("require ", "").split()
+                            if parts:
+                                pkg = parts[0]
+                                if "testify" in pkg.lower():
+                                    testing.append(pkg)
+                                elif "// indirect" in s:
+                                    optional.append(pkg)
+                                else:
+                                    direct.append(pkg)
+                elif path in ("build.gradle", "build.gradle.kts"):
+                    # Static comment-stripped Gradle dependency parsing
+                    cleaned = _re.sub(r"/\*.*?\*/", " ", content, flags=_re.DOTALL)
+                    cleaned = _re.sub(r"//[^\n]*", " ", cleaned)
+                    for cfg, coord in _re.findall(
+                        r"\b(implementation|api|compileOnly|runtimeOnly|testImplementation|testRuntimeOnly|annotationProcessor)\s*\(?\s*['\"]([^'\":]+:[^'\"]+)['\"]",
+                        cleaned,
+                    ):
+                        parts = coord.split(":")
+                        short_coord = ":".join(parts[:2])
+                        if cfg in ("testImplementation", "testRuntimeOnly"):
+                            _classify_pkg(short_coord, "dev")
+                        elif cfg in ("compileOnly", "annotationProcessor"):
+                            _classify_pkg(short_coord, "build")
+                        else:
+                            _classify_pkg(short_coord, "direct")
+                elif path == "pom.xml":
+                    try:
+                        root = ET.fromstring(content)
+                        ns = {"m": "http://maven.apache.org/POM/4.0.0"} if root.tag.startswith("{") else {}
+                        dep_xpath = ".//m:dependencies/m:dependency" if ns else ".//dependencies/dependency"
+                        for dep in root.findall(dep_xpath, ns):
+                            gid = (dep.findtext("m:groupId" if ns else "groupId", "", ns) or "").strip()
+                            aid = (dep.findtext("m:artifactId" if ns else "artifactId", "", ns) or "").strip()
+                            scope = (dep.findtext("m:scope" if ns else "scope", "", ns) or "").strip().lower()
+                            opt = (dep.findtext("m:optional" if ns else "optional", "", ns) or "").strip().lower() == "true"
+                            if not aid:
+                                continue
+                            coord = f"{gid}:{aid}" if gid else aid
+                            if aid.lower() in _TEST_PKGS or "junit" in gid.lower():
+                                testing.append(coord)
+                            elif scope == "test":
+                                dev.append(coord)
+                            elif opt or scope == "provided":
+                                optional.append(coord)
+                            else:
+                                direct.append(coord)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+        def _uniq(xs: list[str]) -> list[str]:
+            seen = set()
+            out = []
+            for x in xs:
+                if x not in seen:
+                    seen.add(x)
+                    out.append(x)
+            return out[:40]
+
+        return {
+            "direct": _uniq(direct),
+            "optional": _uniq(optional),
+            "dev": _uniq(dev),
+            "build": _uniq(build),
+            "testing_frameworks": _uniq(testing),
         }
 
     def _empty_response(self) -> dict:

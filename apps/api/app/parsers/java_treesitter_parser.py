@@ -147,6 +147,50 @@ class JavaTreeSitterParser(TreeSitterParser):
                         "start_line": node.start_point[0] + 1,
                         "end_line": node.end_point[0] + 1,
                     })
+
+                    def _type_ident_name(tn):
+                        if tn.type == "type_identifier":
+                            return tn.text.decode("utf-8")
+                        if tn.type == "generic_type":
+                            for gc in tn.children:
+                                if gc.type == "type_identifier":
+                                    return gc.text.decode("utf-8")
+                        if tn.type == "scoped_type_identifier":
+                            return tn.text.decode("utf-8").split(".")[-1]
+                        return None
+
+                    for child in node.children:
+                        if child.type == "superclass":
+                            for sc in child.children:
+                                base_name = _type_ident_name(sc)
+                                if base_name and base_name != "Object":
+                                    dependencies.append({
+                                        "edge_type": "INHERITS",
+                                        "source_symbol": type_name,
+                                        "target_ref": base_name,
+                                        "status": "STATIC_VERIFIED" if base_name in local_class_names or base_name in imported_names else "STATIC_INFERRED",
+                                        "basis": "AST_INHERITANCE",
+                                        "source_line": node.start_point[0] + 1,
+                                        "line_start": node.start_point[0] + 1,
+                                        "graph_layer": "runtime",
+                                    })
+                        elif child.type in ("super_interfaces", "extends_interfaces"):
+                            edge_t = "IMPLEMENTS" if child.type == "super_interfaces" else "INHERITS"
+                            for sc in child.children:
+                                if sc.type == "type_list":
+                                    for ti in sc.children:
+                                        t_name = _type_ident_name(ti)
+                                        if t_name:
+                                            dependencies.append({
+                                                "edge_type": edge_t,
+                                                "source_symbol": type_name,
+                                                "target_ref": t_name,
+                                                "status": "STATIC_VERIFIED" if t_name in local_class_names or t_name in imported_names else "STATIC_INFERRED",
+                                                "basis": "AST_IMPLEMENTS" if edge_t == "IMPLEMENTS" else "AST_INHERITANCE",
+                                                "source_line": node.start_point[0] + 1,
+                                                "line_start": node.start_point[0] + 1,
+                                                "graph_layer": "runtime",
+                                            })
             
             # Track method context
             if node.type == "method_declaration":

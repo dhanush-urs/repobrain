@@ -46,6 +46,6 @@ def generate_guided_demo(repo_id: str, db: Session = Depends(get_db)):
         svc = GuidedDemoService(db)
         result = svc.generate(repo)
         return result
-    except Exception as e:
+    except Exception:
         logger.exception("Guided demo generation failed for repo %s", repo_id)
-        raise HTTPException(status_code=500, detail=f"Generation failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Guided demo generation failed. Please try again.")

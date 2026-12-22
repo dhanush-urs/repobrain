@@ -1531,8 +1531,8 @@ class ContextAssistant:
 
         if not has_test:
             suggestions.append(
-                f"{_WARN} No test coverage detected for this file — "
-                f"changes are unverified"
+                f"{_WARN} No matching test file detected for this file — "
+                f"runtime code coverage not measured"
             )
 
         route_count = fi.get("api_route_count", 0)

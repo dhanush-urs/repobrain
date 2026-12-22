@@ -56,7 +56,7 @@ def _chunk_python_ast(lines: list[str], path: str) -> list[dict]:
         )
 
         # Build a rich header for context
-        header = f"# File: {path}\n"
+        header = f"# File: {path}\n# Lines: {start + 1}-{end}\n"
         if isinstance(node, ast.ClassDef):
             header += f"# Class: {node.name}\n"
         else:
@@ -143,7 +143,7 @@ def _chunk_js_regex(lines: list[str], path: str) -> list[dict]:
             if not content or len(content) < 15:
                 continue
 
-            header = f"// File: {path}\n// {chunk_type.replace('_', ' ').title()}: {name}\n"
+            header = f"// File: {path}\n// Lines: {start_line}-{end_line}\n// {chunk_type.replace('_', ' ').title()}: {name}\n"
             chunks.append({
                 "chunk_type": chunk_type,
                 "symbol_name": name,
@@ -223,7 +223,7 @@ class Chunker:
         self.max_lines = max_lines
         self.overlap = overlap
 
-    def chunk_file(self, file_path: Path) -> list[dict]:
+    def chunk_file(self, file_path: Path, display_path: str | None = None) -> list[dict]:
         try:
             text = file_path.read_text(encoding="utf-8", errors="ignore")
         except Exception:
@@ -233,7 +233,8 @@ class Chunker:
         if not lines:
             return []
 
-        path_str = str(file_path)
+        from app.utils.path_utils import sanitize_repo_path
+        path_str = sanitize_repo_path(display_path or file_path.name)
         ext = file_path.suffix.lower()
         chunks: list[dict] = []
 

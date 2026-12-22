@@ -9,7 +9,7 @@ import {
   Lock, Package, Search, Terminal, Server, FileCode,
   Info, TrendingUp, Database,
 } from "lucide-react";
-import { getAgents, runAgents } from "@/lib/api";
+import { getAgents, runAgents, cancelAgents, retryAgents } from "@/lib/api";
 import { RawDataViewer } from "@/components/common/RawDataViewer";
 import type { AgentAnalysisResult } from "@/lib/types";
 
@@ -99,6 +99,7 @@ const AGENT_V2_CONFIG: Record<string, { name: string; icon: React.ReactNode; des
   security:     { name: "Security Scanner",         icon: <Lock size={14} />,      description: "Hardcoded secrets, SQL injection, CORS, JWT" },
   performance:  { name: "Performance Analyzer",     icon: <Zap size={14} />,       description: "N+1 queries, blocking I/O, unbounded queries" },
   quality:      { name: "Quality Analyzer",         icon: <BarChart3 size={14} />, description: "Untested files, complexity, dead code" },
+  objective:    { name: "Objective & Anchors",      icon: <Search size={14} />,    description: "User-defined analysis objective with code evidence" },
 };
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -563,6 +564,9 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
   const [data, setData] = useState<AgentAnalysisResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
+  const [objective, setObjective] = useState("");
+  const [anchorsText, setAnchorsText] = useState("");
+  const [actionError, setActionError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"v2" | "legacy">("v2");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollStartTime = useRef<number | null>(null);
@@ -611,16 +615,75 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
     };
   }, [fetchData]);
 
-  const handleRun = async () => {
+  const handleRun = async (force = false) => {
+    setActionError(null);
     setRunning(true);
     setLoading(true);
     pollStartTime.current = Date.now();
+    const anchors = anchorsText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
     try {
-      await runAgents(repoId);
+      const resp = await runAgents(repoId, {
+        objective: objective.trim() || undefined,
+        anchors,
+        force,
+        include_llm: true,
+      });
+      if (resp.status === "failed") {
+        setActionError(resp.message || "Failed to start analysis.");
+        setRunning(false);
+        return;
+      }
       await fetchData();
-      pollRef.current = setInterval(fetchData, 4000);
+      if (pollRef.current) clearInterval(pollRef.current);
+      pollRef.current = setInterval(fetchData, 3000);
     } catch (e) {
       console.error("runAgents failed", e);
+      setActionError("Could not start analysis. Please retry.");
+      setRunning(false);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    setActionError(null);
+    try {
+      await cancelAgents(repoId);
+      if (pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+      setRunning(false);
+      await fetchData();
+    } catch {
+      setActionError("Could not cancel analysis.");
+    }
+  };
+
+  const handleRetry = async () => {
+    setActionError(null);
+    setRunning(true);
+    setLoading(true);
+    pollStartTime.current = Date.now();
+    const anchors = anchorsText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      await retryAgents(repoId, {
+        objective: objective.trim() || undefined,
+        anchors: anchors.length ? anchors : undefined,
+        force: true,
+        include_llm: true,
+      });
+      await fetchData();
+      if (pollRef.current) clearInterval(pollRef.current);
+      pollRef.current = setInterval(fetchData, 3000);
+    } catch {
+      setActionError("Could not retry analysis.");
       setRunning(false);
     } finally {
       setLoading(false);
@@ -630,10 +693,13 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
   const v2Results: Record<string, V2AgentResult> = (data as any)?.agents_v2 || {};
   const analysisStatus: AnalysisStatus = (data as any)?.analysis_status || {};
   const criticResult = (data as any)?.critic;
-  const isCompleted = data?.status === "completed";
-  const isPartial = data?.status === "partial";
-  const isFailed = data?.status === "failed";
-  const hasResults = isCompleted || isPartial || (isFailed && Object.keys(v2Results).length > 0);
+  const statusStr = String(data?.status || "idle");
+  const isCompleted = statusStr === "completed";
+  const isPartial = statusStr === "partial";
+  const isFailed = statusStr === "failed";
+  const isCancelled = statusStr === "cancelled";
+  const isTimedOut = statusStr === "timed_out";
+  const hasResults = isCompleted || isPartial || ((isFailed || isTimedOut || isCancelled) && Object.keys(v2Results).length > 0);
   const progress = (data as any)?.progress;
 
   const totalFindings = Object.values(v2Results).reduce(
@@ -661,10 +727,29 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
         </div>
         <div className="flex items-center gap-2">
           {running && (
-            <span className="flex items-center gap-1.5 text-[11px] text-blue-400 animate-pulse">
-              <Loader2 size={12} className="animate-spin" />
-              Analyzing…
-            </span>
+            <>
+              <span className="flex items-center gap-1.5 text-[11px] text-blue-400 animate-pulse">
+                <Loader2 size={12} className="animate-spin" />
+                Analyzing…
+              </span>
+              <button
+                onClick={handleCancel}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-red-300 transition-colors"
+              >
+                <XCircle size={12} />
+                Cancel
+              </button>
+            </>
+          )}
+          {(isPartial || isFailed || isTimedOut || isCancelled) && !running && (
+            <button
+              onClick={handleRetry}
+              disabled={loading}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 transition-colors"
+            >
+              <RefreshCw size={12} />
+              Retry
+            </button>
           )}
           <button
             onClick={fetchData}
@@ -674,7 +759,7 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
             <RefreshCw size={14} />
           </button>
           <button
-            onClick={handleRun}
+            onClick={() => handleRun(true)}
             disabled={running || loading}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 hover:bg-violet-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
@@ -683,6 +768,29 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
           </button>
         </div>
       </div>
+
+      {/* User-defined Objective & Anchor Controls */}
+      <div className="border-b border-white/5 px-4 py-2.5 flex flex-col sm:flex-row gap-2 bg-white/[0.01]">
+        <input
+          type="text"
+          value={objective}
+          onChange={(e) => setObjective(e.target.value)}
+          placeholder="Optional analysis objective (e.g. Inspect dispatch flow for BaseCommand.main)"
+          className="flex-1 bg-black/30 border border-white/10 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 outline-none focus:border-violet-500/50"
+        />
+        <input
+          type="text"
+          value={anchorsText}
+          onChange={(e) => setAnchorsText(e.target.value)}
+          placeholder="Optional anchor symbols/files (comma-separated)"
+          className="sm:w-72 bg-black/30 border border-white/10 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 outline-none focus:border-violet-500/50"
+        />
+      </div>
+      {actionError && (
+        <div className="px-4 py-2 text-xs text-red-400 bg-red-500/5 border-b border-red-500/20">
+          {actionError}
+        </div>
+      )}
 
       {/* Summary bar */}
       {hasResults && totalFindings > 0 && (
@@ -710,11 +818,11 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
               Run the Agent System V2 to get evidence-backed findings from 8 specialized agents.
             </p>
             <button
-              onClick={handleRun}
+              onClick={() => handleRun(true)}
               className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-violet-600 hover:bg-violet-500 transition-colors"
             >
               <Play size={14} />
-              Run Analysis
+              {isCancelled || isTimedOut || isFailed ? "Retry Analysis" : "Run Analysis"}
             </button>
           </div>
         )}
@@ -743,7 +851,23 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
               <div className="border border-orange-500/30 rounded-xl p-3 bg-orange-500/10 text-xs text-orange-400 flex items-start gap-2 mb-3">
                 <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
                 <span>
-                  Analysis completed partially. Some agents timed out or failed. Check individual agent results for details.
+                  Analysis completed partially. Some agents timed out or failed — incomplete runs are never marked complete. Click Retry to re-run.
+                </span>
+              </div>
+            )}
+            {isTimedOut && (
+              <div className="border border-amber-500/30 rounded-xl p-3 bg-amber-500/10 text-xs text-amber-300 flex items-start gap-2 mb-3">
+                <Clock size={14} className="mt-0.5 flex-shrink-0" />
+                <span>
+                  {(data as any)?.error || "Analysis timed out or was interrupted. Click Retry to run again."}
+                </span>
+              </div>
+            )}
+            {isCancelled && (
+              <div className="border border-slate-500/30 rounded-xl p-3 bg-slate-500/10 text-xs text-slate-300 flex items-start gap-2 mb-3">
+                <XCircle size={14} className="mt-0.5 flex-shrink-0" />
+                <span>
+                  Analysis was cancelled before completion. Click Retry or Run Analysis to start a new run.
                 </span>
               </div>
             )}
@@ -751,7 +875,7 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
               <div className="border border-red-500/30 rounded-xl p-3 bg-red-500/10 text-xs text-red-400 flex items-start gap-2 mb-3">
                 <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
                 <span>
-                  Analysis failed entirely. See logs for details.
+                  Analysis failed. Click Retry to run again.
                 </span>
               </div>
             )}

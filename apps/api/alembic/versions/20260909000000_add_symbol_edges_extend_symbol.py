@@ -57,9 +57,7 @@ def upgrade() -> None:
     
     # Create indexes with proper handling for SQLite (which doesn't support IF NOT EXISTS for indexes in all versions)
     # Use a helper function to create indexes safely
-    from alembic.op import op
     from sqlalchemy import inspect
-    from alembic.runtime.migration import MigrationContext
     
     def create_index_if_not_exists(index_name, table_name, columns, unique=False, where=None):
         """Create index if it doesn't already exist."""
@@ -75,7 +73,7 @@ def upgrade() -> None:
     
     create_index_if_not_exists('ix_symbol_edge_repo_src', 'symbol_edges', ['repository_id', 'source_symbol_id'])
     create_index_if_not_exists('ix_symbol_edge_repo_tgt', 'symbol_edges', ['repository_id', 'target_symbol_id'])
-    create_index_if_not_exists('ix_symbol_edge_type_repo', 'symbol_edges', ['edge_type', 'repository_id'])
+    create_index_if_not_exists('ix_symbol_edges_type_repo', 'symbol_edges', ['edge_type', 'repository_id'])
     create_index_if_not_exists('ix_symbol_edge_status', 'symbol_edges', ['status', 'repository_id'])
     create_index_if_not_exists('ix_symbol_edge_verified', 'symbol_edges', ['verified', 'repository_id'], where='verified = true')
     create_index_if_not_exists('ix_symbol_edge_repo_src_tgt_type', 'symbol_edges', ['repository_id', 'source_symbol_id', 'target_symbol_id', 'edge_type'], unique=True)
@@ -89,7 +87,7 @@ def downgrade() -> None:
     op.drop_index('ix_symbol_edge_repo_src_tgt_type', table_name='symbol_edges')
     op.execute("DROP INDEX IF EXISTS ix_symbol_edge_verified")
     op.execute("DROP INDEX IF EXISTS ix_symbol_edge_status")
-    op.execute("DROP INDEX IF EXISTS ix_symbol_edge_type_repo")
+    op.execute("DROP INDEX IF EXISTS ix_symbol_edges_type_repo")
     op.execute("DROP INDEX IF EXISTS ix_symbol_edge_repo_tgt")
     op.execute("DROP INDEX IF EXISTS ix_symbol_edge_repo_src")
     op.drop_table('symbol_edges')

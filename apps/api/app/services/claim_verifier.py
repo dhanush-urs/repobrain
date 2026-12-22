@@ -5,14 +5,14 @@ import re
 from typing import Optional
 from sqlalchemy.orm import Session
 from app.llm.providers import get_chat_provider
-from app.services.rag_service import RagService, QueryClassifier
+from app.services.rag_service import RAGService, QueryClassifier
 
 logger = logging.getLogger(__name__)
 
 class ClaimVerifier:
     def __init__(self, db: Session):
         self.db = db
-        self.rag_service = RagService(db)
+        self.rag_service = RAGService(db)
         self.provider = get_chat_provider()
 
     def retrieve_evidence_for_question(self, repository_id: str, question: str) -> str:

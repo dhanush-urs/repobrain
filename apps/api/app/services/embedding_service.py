@@ -129,7 +129,7 @@ class EmbeddingService:
                 return 0, []
                 
             try:
-                chunks = self.chunker.chunk_file(file_path)
+                chunks = self.chunker.chunk_file(file_path, display_path=file_record.path)
                 if not chunks:
                     return 0, []
                     
@@ -377,17 +377,40 @@ class EmbeddingService:
         if len(query) >= 2:
             exact_stmt = select(File).where(
                 File.repository_id == repository_id,
-                File.content.ilike(f"%{query}%")
+                File.content.ilike(f"%{query}%"),
+                File.is_test.is_(False),
             )
             if file_id:
                 exact_stmt = exact_stmt.where(File.id == file_id)
-            exact_files = list(self.db.scalars(exact_stmt.limit(10)).all())
+            exact_files = list(self.db.scalars(exact_stmt.limit(200)).all())
+            if not exact_files:
+                fallback_stmt = select(File).where(
+                    File.repository_id == repository_id,
+                    File.content.ilike(f"%{query}%"),
+                )
+                if file_id:
+                    fallback_stmt = fallback_stmt.where(File.id == file_id)
+                exact_files = list(self.db.scalars(fallback_stmt.limit(50)).all())
+
+            # Prioritize non-test/non-doc source files and definition lines
+            def _file_priority(f: File) -> tuple:
+                pl = (f.path or "").lower()
+                is_noise_bucket = (
+                    bool(f.is_test)
+                    or pl.startswith(("tests/", "test/", "docs/", "docs_src/", "examples/", "example/"))
+                    or any(seg in pl for seg in ("/tests/", "/test/", "/docs/", "/docs_src/", "/examples/"))
+                    or pl.endswith((".md", ".rst", ".txt"))
+                )
+                return (1 if is_noise_bucket else 0, len(pl))
+
+            exact_files.sort(key=_file_priority)
             
             import re
             # Token pattern: match the query surrounded by non-word boundaries or starts/ends of lines
             token_pattern = re.compile(rf"(^|[^a-zA-Z0-9_]){re.escape(query)}([^a-zA-Z0-9_]|$)", re.IGNORECASE)
+            def_pattern = re.compile(rf"\b(def|async\s+def|class|function|func)\b[^\n]*\b{re.escape(query)}\b|\.{re.escape(query)}\s*=\s*function", re.IGNORECASE)
 
-            for f in exact_files:
+            for f in exact_files[:20]:
                 if _is_noisy(f.path): continue
                 
                 content = f.content or ""
@@ -400,6 +423,18 @@ class EmbeddingService:
                 # Case-sensitivity boost
                 if query in content:
                     score += 0.05
+                # Source-code definition boost over tests/docs
+                pl = (f.path or "").lower()
+                is_non_src = (
+                    bool(f.is_test)
+                    or pl.startswith(("tests/", "test/", "docs/", "docs_src/", "examples/", "example/"))
+                    or any(seg in pl for seg in ("/tests/", "/test/", "/docs/", "/docs_src/", "/examples/"))
+                    or pl.endswith((".md", ".rst", ".txt"))
+                )
+                if not is_non_src:
+                    score += 0.08
+                if def_pattern.search(content):
+                    score += 0.12
 
                 exact_results.append({
                     "chunk_id": f"token:{f.id}:{start}" if is_token else f"substring:{f.id}:{start}",
@@ -445,7 +480,13 @@ class EmbeddingService:
                 ).all())
                 for f in path_files:
                     if _is_noisy(f.path): continue
-                    path_score = 0.98 if f.path.lower().endswith(query_path.lower()) else 0.9
+                    fl = f.path.lower()
+                    if fl == query_path:
+                        path_score = 1.35
+                    elif fl.endswith("/" + query_path) or fl.endswith(query_path):
+                        path_score = 1.25
+                    else:
+                        path_score = 0.95
                     path_rows.append({
                         "chunk_id": f"path:{f.id}",
                         "file_id": f.id,
@@ -505,7 +546,29 @@ class EmbeddingService:
                 continue
             final_results.append(r)
 
-        # --- 8. Cross-encoder reranking (always applied) ---
+        # --- 8. Cross-encoder reranking (preserve exact/path priority over semantic noise) ---
+        # If the user queried a single exact-looking identifier token (e.g. RB_NO_MATCH_9F72)
+        # and there were 0 exact/path matches, suppress low-similarity semantic neighbors so
+        # nonexistent tokens cleanly return an empty result set.
+        stripped_q = query.strip()
+        is_exact_identifier_token = bool(
+            stripped_q and " " not in stripped_q and ("_" in stripped_q or any(c.isdigit() for c in stripped_q))
+        )
+        if is_exact_identifier_token and not exact_results and not path_rows:
+            final_results = [r for r in final_results if r.get("score", 0.0) >= 0.65]
+
+        # Only rerank semantic candidates; exact & path matches stay strictly ranked first
+        strong_exact_or_path = [r for r in final_results if r.get("match_type") in ("exact", "path")]
+        semantic_only = [r for r in final_results if r.get("match_type") not in ("exact", "path")]
+        if strong_exact_or_path:
+            strong_exact_or_path.sort(key=lambda x: -x.get("score", 0.0))
+            if semantic_only and len(strong_exact_or_path) < top_k:
+                try:
+                    semantic_only = self.rerank(query, semantic_only, top_k=top_k - len(strong_exact_or_path))
+                except Exception:
+                    semantic_only = semantic_only[: top_k - len(strong_exact_or_path)]
+            return (strong_exact_or_path + semantic_only)[:top_k]
+
         try:
             final_results = self.rerank(query, final_results, top_k=top_k)
         except Exception:

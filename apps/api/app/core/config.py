@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     OLLAMA_MODEL: str = "gemma3:4b"
     OLLAMA_TIMEOUT: float = 600.0  # Generation timeout
     OLLAMA_CONNECT_TIMEOUT: float = 5.0 # Fast connect timeout
+    OLLAMA_NUM_CTX: int = 16384  # Native /api/chat context window (gemma3:4b supports up to 131072)
+    OLLAMA_NUM_PREDICT: int = 2048  # Max generated tokens per response
 
     # Evidence Gate Configuration
     EVIDENCE_GATE_HIGH_THRESHOLD: float = 0.70

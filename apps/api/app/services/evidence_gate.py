@@ -114,10 +114,12 @@ class EvidenceRelevanceScorer:
             "ast_sequelize_model", "ast_sequelize_column", "ast_sequelize_connection",
             "ast_mongoose_schema", "ast_mongoose_model", "ast_mongoose_connection",
             "ast_repository_class",
-            "api_detection", "flow_trace", "flow_tracer", "impact_analysis",
+            "api_detection", "api_endpoint_scan", "flow_trace", "flow_tracer", "impact_analysis",
             "architecture_detector", "repo_classifier", "overview_insights",
             "archetype_service", "entrypoint_service", "symbol_graph", "graph_service",
-            "impact_reverse_index"
+            "impact_reverse_index", "directory_summary", "blueprint_apis",
+            "blueprint_tech_stack", "blueprint_repository_overview", "blueprint_architecture",
+            "blueprint_domains"
         }
         
         # INFERRED sources - graph relationships with verified nodes
@@ -127,13 +129,13 @@ class EvidenceRelevanceScorer:
         
         # WEAK sources - naming/path only
         weak_methods = {
-            "exact_file", "exact_symbol", "lexical", "metadata", "manifest_file",
+            "exact_file", "exact_symbol", "fuzzy_file", "fuzzy_symbol", "lexical", "metadata", "manifest_file",
             "metadata_chunk", "stack_classification", "file_kind_config", 
             "file_kind_docs", "config", "test", "import", "docker_file", "readme",
             "vector", "blueprint_repository_overview", "blueprint_architecture",
             "blueprint_technology", "blueprint_apis", "blueprint_database",
             "blueprint_security", "blueprint_deployment", "blueprint_dependencies",
-            "blueprint_readme"
+            "blueprint_readme", "blueprint_confidence"
         }
         
         if retrieval in verified_methods:
@@ -210,26 +212,23 @@ class EvidenceRelevanceScorer:
     def _structural_match(self, evidence: Evidence, intents: List[Intent]) -> float:
         """Check if evidence type matches query intent structurally."""
         structural_indicators = {
-            Intent.API: ["api_detection", "ast", "api"],
-            Intent.FLOW: ["graph_caller", "graph_callee", "graph", "call", "flow_trace", "flow_tracer"],
-            Intent.DEPENDENCY: ["graph_caller", "graph_callee", "graph", "call"],
-            Intent.SYMBOL: ["exact_symbol", "lexical", "symbol"],
-            Intent.LOCATION: ["exact_file", "exact_symbol", "lexical", "path"],
-            Intent.ARCHITECTURE: ["metadata", "manifest_file", "stack_classification"],
-            Intent.DATABASE: ["metadata", "manifest_file", "db"],
-            Intent.FRAMEWORK: ["metadata", "manifest_file", "stack_classification"],
-            Intent.REPOSITORY_OVERVIEW: ["metadata", "manifest_file", "metadata_chunk", "stack_classification"],
+            Intent.API: ["api_detection", "api_endpoint_scan", "blueprint_apis", "ast", "api"],
+            Intent.FLOW: ["graph_caller", "graph_callee", "graph", "call", "flow_trace", "flow_tracer", "api_endpoint_scan"],
+            Intent.DEPENDENCY: ["graph_caller", "graph_callee", "graph", "call", "manifest_file", "directory_summary"],
+            Intent.SYMBOL: ["exact_symbol", "fuzzy_symbol", "lexical", "symbol"],
+            Intent.LOCATION: ["exact_file", "fuzzy_file", "exact_symbol", "lexical", "path"],
+            Intent.ARCHITECTURE: ["metadata", "manifest_file", "stack_classification", "directory_summary", "blueprint_architecture", "blueprint_repository_overview"],
+            Intent.DATABASE: ["metadata", "manifest_file", "db", "overview_insights", "file_kind_config", "vector"],
+            Intent.FRAMEWORK: ["metadata", "manifest_file", "stack_classification", "overview_insights", "directory_summary", "blueprint_tech_stack"],
+            Intent.REPOSITORY_OVERVIEW: ["metadata", "manifest_file", "metadata_chunk", "stack_classification", "directory_summary", "blueprint_repository_overview", "blueprint_tech_stack", "blueprint_architecture"],
             Intent.CONFIG: ["metadata", "manifest_file", "file_kind_config"],
             Intent.SECURITY: ["metadata", "ast", "security"],
-            Intent.TESTING: ["metadata"],
-            Intent.DEPLOYMENT: ["metadata"],
-            Intent.TECHNOLOGY: ["overview_insights", "manifest_file", "stack_classification", "archetype_service"],
-            Intent.DATABASE: ["metadata", "manifest_file", "db", "overview_insights"],
-            Intent.FRAMEWORK: ["metadata", "manifest_file", "stack_classification", "overview_insights"],
-            Intent.DOMAIN: ["repo_classifier", "overview_insights"],
+            Intent.TESTING: ["metadata", "directory_summary"],
+            Intent.DEPLOYMENT: ["metadata", "file_kind_config"],
+            Intent.TECHNOLOGY: ["overview_insights", "manifest_file", "stack_classification", "archetype_service", "directory_summary", "blueprint_tech_stack"],
+            Intent.DOMAIN: ["repo_classifier", "overview_insights", "blueprint_domains"],
             Intent.CONFIGURATION: ["metadata", "manifest_file", "file_kind_config", "overview_insights"],
-            Intent.DEPENDENCY: ["graph", "overview_insights"],
-            Intent.README: ["readme", "metadata", "manifest_file"],
+            Intent.README: ["readme", "metadata", "manifest_file", "file_kind_docs"],
         }
 
         max_match = 0.0
@@ -256,26 +255,23 @@ class EvidenceRelevanceScorer:
     def _intent_match(self, evidence: Evidence, intents: List[Intent]) -> float:
         """How well does this evidence source match the query intent?"""
         intent_source_map = {
-            Intent.API: ["api_detection", "ast"],
-            Intent.FLOW: ["graph", "flow_trace", "flow_tracer"],
-            Intent.DEPENDENCY: ["graph"],
-            Intent.SYMBOL: ["exact_symbol", "lexical"],
-            Intent.LOCATION: ["exact_file", "exact_symbol", "lexical", "path"],
-            Intent.ARCHITECTURE: ["metadata", "manifest_file", "stack_classification"],
-            Intent.DATABASE: ["metadata", "manifest_file"],
-            Intent.FRAMEWORK: ["metadata", "manifest_file", "stack_classification"],
-            Intent.REPOSITORY_OVERVIEW: ["metadata", "manifest_file", "metadata_chunk", "stack_classification"],
+            Intent.API: ["api_detection", "api_endpoint_scan", "blueprint_apis", "ast"],
+            Intent.FLOW: ["graph", "flow_trace", "flow_tracer", "api_endpoint_scan"],
+            Intent.DEPENDENCY: ["graph", "manifest_file", "directory_summary"],
+            Intent.SYMBOL: ["exact_symbol", "fuzzy_symbol", "lexical"],
+            Intent.LOCATION: ["exact_file", "fuzzy_file", "exact_symbol", "lexical", "path"],
+            Intent.ARCHITECTURE: ["metadata", "manifest_file", "stack_classification", "directory_summary", "blueprint_architecture", "blueprint_repository_overview"],
+            Intent.DATABASE: ["metadata", "manifest_file", "db", "overview_insights", "file_kind_config"],
+            Intent.FRAMEWORK: ["metadata", "manifest_file", "stack_classification", "overview_insights", "directory_summary", "blueprint_tech_stack"],
+            Intent.REPOSITORY_OVERVIEW: ["metadata", "manifest_file", "metadata_chunk", "stack_classification", "directory_summary", "blueprint_repository_overview", "blueprint_tech_stack", "blueprint_architecture"],
             Intent.CONFIG: ["metadata", "manifest_file", "file_kind_config"],
             Intent.SECURITY: ["metadata", "ast"],
-            Intent.TESTING: ["metadata"],
-            Intent.DEPLOYMENT: ["metadata"],
-            Intent.TECHNOLOGY: ["overview_insights", "manifest_file", "stack_classification", "archetype_service"],
-            Intent.DATABASE: ["metadata", "manifest_file", "db", "overview_insights"],
-            Intent.FRAMEWORK: ["metadata", "manifest_file", "stack_classification", "overview_insights"],
-            Intent.DOMAIN: ["repo_classifier", "overview_insights"],
+            Intent.TESTING: ["metadata", "directory_summary"],
+            Intent.DEPLOYMENT: ["metadata", "file_kind_config"],
+            Intent.TECHNOLOGY: ["overview_insights", "manifest_file", "stack_classification", "archetype_service", "directory_summary", "blueprint_tech_stack"],
+            Intent.DOMAIN: ["repo_classifier", "overview_insights", "blueprint_domains"],
             Intent.CONFIGURATION: ["metadata", "manifest_file", "file_kind_config", "overview_insights"],
-            Intent.DEPENDENCY: ["graph", "overview_insights"],
-            Intent.README: ["readme", "metadata", "manifest_file"],
+            Intent.README: ["readme", "metadata", "manifest_file", "file_kind_docs"],
         }
 
         max_match = 0.0
@@ -335,105 +331,117 @@ class EvidenceSufficiencyGate:
             )
 
         # Intent-specific requirements
+        relevant = high_rel + med_rel
         for intent in intents:
             if is_structural_intent(intent):
                 if not high_rel:
-                    return GateResult(
-                        pass_gate=False,
-                        reason="NO_HIGH_RELEVANCE_STRUCTURAL_EVIDENCE",
-                        category="structural",
-                        high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                    # Allow medium+ verified structural evidence (e.g. api_endpoint_scan, blueprint_*, manifest_file)
+                    has_verified_med = any(
+                        e.evidence.provenance_status == "VERIFIED" or e.evidence.retrieval_method in {
+                            "api_endpoint_scan", "api_detection", "blueprint_apis", "blueprint_tech_stack",
+                            "blueprint_repository_overview", "blueprint_architecture", "manifest_file",
+                            "stack_classification", "directory_summary", "exact_file", "exact_symbol",
+                        }
+                        for e in med_rel
                     )
+                    if not has_verified_med:
+                        return GateResult(
+                            pass_gate=False,
+                            reason="NO_HIGH_RELEVANCE_STRUCTURAL_EVIDENCE",
+                            category="structural",
+                            high_relevance_count=len(high_rel),
+                            total_relevant=len(relevant)
+                        )
+                pool_for_check = high_rel if high_rel else relevant
 
-                if requires_api_evidence(intent) and not any(self._has_api_annotation(e) for e in high_rel):
+                if requires_api_evidence(intent) and not any(self._has_api_annotation(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_API_EVIDENCE",
                         category="api",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
-                if requires_flow_evidence(intent) and not any(self._has_flow_evidence(e) for e in high_rel):
+                if requires_flow_evidence(intent) and not any(self._has_flow_evidence(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_FLOW_EVIDENCE",
                         category="flow",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
-                if requires_repo_metadata(intent) and not any(self._has_repo_metadata(e) for e in high_rel):
+                if requires_repo_metadata(intent) and not any(self._has_repo_metadata(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_REPO_METADATA",
                         category="overview",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
-                if requires_technology_evidence(intent) and not any(self._has_technology_evidence(e) for e in high_rel):
+                if requires_technology_evidence(intent) and not any(self._has_technology_evidence(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_TECHNOLOGY_EVIDENCE",
                         category="technology",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
-                if requires_database_evidence(intent) and not any(self._has_database_evidence(e) for e in high_rel):
+                if requires_database_evidence(intent) and not any(self._has_database_evidence(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_DATABASE_EVIDENCE",
                         category="database",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
-                if requires_architecture_evidence(intent) and not any(self._has_architecture_evidence(e) for e in high_rel):
+                if requires_architecture_evidence(intent) and not any(self._has_architecture_evidence(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_ARCHITECTURE_EVIDENCE",
                         category="architecture",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
-                if requires_domain_evidence(intent) and not any(self._has_domain_evidence(e) for e in high_rel):
+                if requires_domain_evidence(intent) and not any(self._has_domain_evidence(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_DOMAIN_EVIDENCE",
                         category="domain",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
-                if requires_dependency_evidence(intent) and not any(self._has_dependency_evidence(e) for e in high_rel):
+                if requires_dependency_evidence(intent) and not any(self._has_dependency_evidence(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_DEPENDENCY_EVIDENCE",
                         category="dependency",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
-                if requires_configuration_evidence(intent) and not any(self._has_configuration_evidence(e) for e in high_rel):
+                if requires_configuration_evidence(intent) and not any(self._has_configuration_evidence(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_CONFIGURATION_EVIDENCE",
                         category="configuration",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
-                if requires_readme_evidence(intent) and not any(self._has_readme_evidence(e) for e in high_rel):
+                if requires_readme_evidence(intent) and not any(self._has_readme_evidence(e) for e in pool_for_check):
                     return GateResult(
                         pass_gate=False,
                         reason="NO_README_EVIDENCE",
                         category="readme",
                         high_relevance_count=len(high_rel),
-                        total_relevant=len(high_rel) + len(med_rel)
+                        total_relevant=len(relevant)
                     )
 
         # SEMANTIC intent requires at least 2 medium+ relevance sources
@@ -494,10 +502,9 @@ class EvidenceSufficiencyGate:
 
     def _has_api_annotation(self, scored: ScoredEvidence) -> bool:
         e = scored.evidence
-        return (e.retrieval_method in ["api_detection", "ast"] or 
-                "api" in e.content.lower() or 
-                "endpoint" in e.content.lower() or
-                "route" in e.content.lower())
+        cl = e.content.lower()
+        return (e.retrieval_method in ["api_detection", "api_endpoint_scan", "blueprint_apis", "ast"] or
+                "api" in cl or "endpoint" in cl or "route" in cl or "fetch(" in cl or "axios" in cl)
 
     def _has_call_graph(self, scored: ScoredEvidence) -> bool:
         e = scored.evidence
@@ -508,7 +515,7 @@ class EvidenceSufficiencyGate:
 
     def _has_flow_evidence(self, scored: ScoredEvidence) -> bool:
         e = scored.evidence
-        return (e.retrieval_method in ["graph", "graph_caller", "graph_callee", "flow_trace", "flow_tracer"] or
+        return (e.retrieval_method in ["graph", "graph_caller", "graph_callee", "flow_trace", "flow_tracer", "api_endpoint_scan"] or
                 "call" in e.content.lower() or
                 "calls" in e.content.lower() or
                 "caller" in e.content.lower() or
@@ -518,31 +525,29 @@ class EvidenceSufficiencyGate:
 
     def _has_repo_metadata(self, scored: ScoredEvidence) -> bool:
         e = scored.evidence
-        return e.retrieval_method in ["metadata", "manifest_file", "metadata_chunk", "file_kind_docs", "file_kind_config"]
+        return e.retrieval_method in [
+            "metadata", "manifest_file", "metadata_chunk", "file_kind_docs",
+            "file_kind_config", "directory_summary", "blueprint_repository_overview",
+            "blueprint_tech_stack", "blueprint_architecture"
+        ]
 
     def _has_technology_evidence(self, scored: ScoredEvidence) -> bool:
         e = scored.evidence
-        return (e.retrieval_method in ["overview_insights", "manifest_file", "stack_classification", "archetype_service"] or
-                "technology" in e.content.lower() or
-                "framework" in e.content.lower() or
-                "language" in e.content.lower())
+        cl = e.content.lower()
+        return (e.retrieval_method in ["overview_insights", "manifest_file", "stack_classification", "archetype_service", "directory_summary", "blueprint_tech_stack"] or
+                any(k in cl for k in ["technology", "framework", "language", "python", "typescript", "javascript", "java", "react", "fastapi", "vite", "tailwind"]))
 
     def _has_database_evidence(self, scored: ScoredEvidence) -> bool:
         e = scored.evidence
-        return (e.retrieval_method in ["metadata", "manifest_file", "db", "overview_insights"] or
-                "database" in e.content.lower() or
-                "postgres" in e.content.lower() or
-                "mysql" in e.content.lower() or
-                "sqlite" in e.content.lower() or
-                "mongodb" in e.content.lower() or
-                "redis" in e.content.lower())
+        cl = e.content.lower()
+        return (e.retrieval_method in ["metadata", "manifest_file", "db", "overview_insights", "file_kind_config"] or
+                any(k in cl for k in ["database", "postgres", "mysql", "sqlite", "mongodb", "redis", "jdbc", "sqlalchemy", "psycopg", "alembic", "asyncpg", "prisma", "typeorm", "hibernate", "jpa"]))
 
     def _has_architecture_evidence(self, scored: ScoredEvidence) -> bool:
         e = scored.evidence
-        return (e.retrieval_method in ["metadata", "manifest_file", "stack_classification", "repo_classifier"] or
-                "architecture" in e.content.lower() or
-                "layered" in e.content.lower() or
-                "microservices" in e.content.lower())
+        cl = e.content.lower()
+        return (e.retrieval_method in ["metadata", "manifest_file", "stack_classification", "repo_classifier", "directory_summary", "blueprint_architecture", "blueprint_repository_overview"] or
+                any(k in cl for k in ["architecture", "layered", "microservices", "fullstack", "backend", "frontend"]))
 
     def _has_domain_evidence(self, scored: ScoredEvidence) -> bool:
         e = scored.evidence

@@ -1,12 +1,47 @@
 import json
 import logging
 import re
+import threading
+import time
 from typing import Any
 
 from app.llm.providers import get_chat_provider
 from app.agents.v2.evidence import Finding, Evidence
+from app.utils.path_utils import sanitize_repo_path, sanitize_user_text
 
 logger = logging.getLogger(__name__)
+
+# Serialize local LLM calls so concurrent agents do not pile up against single-worker Ollama
+_LLM_SEMAPHORE = threading.Semaphore(1)
+_CTX_LOCK = threading.Lock()
+_RUN_CONTEXTS: dict[str, dict[str, Any]] = {}
+
+
+def set_run_context(
+    repo_id: str,
+    *,
+    deadline: float | None = None,
+    cancel_event: threading.Event | None = None,
+    include_llm: bool = True,
+) -> None:
+    with _CTX_LOCK:
+        _RUN_CONTEXTS[repo_id] = {
+            "deadline": deadline,
+            "cancel_event": cancel_event,
+            "include_llm": include_llm,
+        }
+
+
+def clear_run_context(repo_id: str) -> None:
+    with _CTX_LOCK:
+        _RUN_CONTEXTS.pop(repo_id, None)
+
+
+def _get_run_context(repo_id: str | None) -> dict[str, Any]:
+    if not repo_id:
+        return {}
+    with _CTX_LOCK:
+        return dict(_RUN_CONTEXTS.get(repo_id, {}))
 
 
 def _clean_and_parse_json(response_text: str) -> Any:
@@ -52,8 +87,21 @@ def ask_llm_for_findings(
     to fallback_findings to guarantee resilient, actionable outputs.
     """
     provider = get_chat_provider()
+    ctx = _get_run_context(repo_id)
+    if ctx.get("include_llm") is False:
+        logger.info(f"[{agent_name}] LLM disabled for this run. Using {len(fallback_findings or [])} deterministic findings.")
+        return fallback_findings or []
+    cancel_event: threading.Event | None = ctx.get("cancel_event")
+    if cancel_event and cancel_event.is_set():
+        logger.info(f"[{agent_name}] Cancelled before LLM call.")
+        return fallback_findings or []
     if not provider:
         logger.info(f"[{agent_name}] No LLM provider available. Using {len(fallback_findings or [])} fallback findings.")
+        return fallback_findings or []
+
+    deadline: float | None = ctx.get("deadline")
+    if deadline is not None and (deadline - time.monotonic()) < 10.0:
+        logger.info(f"[{agent_name}] Remaining budget too low for LLM. Using deterministic findings.")
         return fallback_findings or []
 
     # Instruct the LLM to output a precise JSON schema matching the Finding object
@@ -84,13 +132,26 @@ Each finding must conform exactly to this structure:
 IMPORTANT: Do not return anything outside of the JSON object. Do not wrap in markdown blocks like ```json.
 """
 
+    wait_budget = 6.0
+    if deadline is not None:
+        wait_budget = max(0.0, min(wait_budget, deadline - time.monotonic() - 10.0))
+    acquired = _LLM_SEMAPHORE.acquire(timeout=wait_budget)
+    if not acquired:
+        logger.info(f"[{agent_name}] LLM slot busy (avoiding queue timeout). Using deterministic findings.")
+        return fallback_findings or []
+
     try:
-        logger.info(f"[{agent_name}] Calling LLM for analysis...")
+        if cancel_event and cancel_event.is_set():
+            return fallback_findings or []
+        call_timeout = 25.0
+        if deadline is not None:
+            call_timeout = min(call_timeout, max(5.0, deadline - time.monotonic() - 2.0))
+        logger.info(f"[{agent_name}] Calling LLM for analysis (timeout={call_timeout:.1f}s)...")
         response_text = provider.answer(
             system_prompt=full_system_prompt,
-            user_prompt=data_context,
+            user_prompt=data_context[:14000],
             json_mode=True,
-            timeout=120.0,
+            timeout=call_timeout,
         )
 
         data = _clean_and_parse_json(response_text)
@@ -115,23 +176,23 @@ IMPORTANT: Do not return anything outside of the JSON object. Do not wrap in mar
                     continue
                 evidence_objs.append(
                     Evidence(
-                        file=e.get("file", ""),
-                        start_line=e.get("start_line", 1),
-                        end_line=e.get("end_line", 1),
+                        file=sanitize_repo_path(str(e.get("file", "")), repo_id=repo_id),
+                        start_line=int(e.get("start_line") or 1),
+                        end_line=int(e.get("end_line") or 1),
                         symbol=e.get("symbol"),
-                        source_excerpt=e.get("source_excerpt", ""),
-                        reason=e.get("reason", ""),
+                        source_excerpt=sanitize_user_text(str(e.get("source_excerpt", "")), repo_id=repo_id),
+                        reason=sanitize_user_text(str(e.get("reason", "")), repo_id=repo_id),
                     )
                 )
 
             findings.append(
                 Finding(
                     agent=agent_name,
-                    finding=f.get("finding", "Unknown Issue"),
+                    finding=sanitize_user_text(str(f.get("finding", "Unknown Issue")), repo_id=repo_id),
                     severity=f.get("severity", "low"),
                     evidence=evidence_objs,
-                    impact=f.get("impact", ""),
-                    recommendation=f.get("recommendation", ""),
+                    impact=sanitize_user_text(str(f.get("impact", "")), repo_id=repo_id),
+                    recommendation=sanitize_user_text(str(f.get("recommendation", "")), repo_id=repo_id),
                     tags=f.get("tags", []),
                 )
             )
@@ -143,6 +204,8 @@ IMPORTANT: Do not return anything outside of the JSON object. Do not wrap in mar
     except Exception as e:
         logger.warning(f"[{agent_name}] LLM synthesis failed ({e}). Falling back to deterministic findings.")
         return fallback_findings or []
+    finally:
+        _LLM_SEMAPHORE.release()
 
 
 def ask_llm_for_json(
@@ -162,13 +225,18 @@ def ask_llm_for_json(
 
     full_system_prompt = f"{system_prompt}\n\nYou must return your output as a valid JSON object. Do not wrap it in markdown blocks."
 
+    acquired = _LLM_SEMAPHORE.acquire(timeout=6.0)
+    if not acquired:
+        logger.info(f"[{agent_name}] LLM slot busy. Returning fallback dict.")
+        return fallback or {}
+
     try:
         logger.info(f"[{agent_name}] Calling LLM for JSON analysis...")
         response_text = provider.answer(
             system_prompt=full_system_prompt,
-            user_prompt=data_context,
+            user_prompt=data_context[:14000],
             json_mode=True,
-            timeout=120.0,
+            timeout=25.0,
         )
 
         data = _clean_and_parse_json(response_text)
@@ -178,4 +246,6 @@ def ask_llm_for_json(
     except Exception as e:
         logger.warning(f"[{agent_name}] LLM JSON synthesis failed ({e}). Using fallback dict.")
         return fallback or {}
+    finally:
+        _LLM_SEMAPHORE.release()
 

@@ -942,6 +942,22 @@ class GraphService:
         t0_resolve = time.monotonic()
         MAX_RESOLVE_DURATION = 20.0
 
+        # Detect Go module prefix from go.mod if present (e.g., github.com/gin-gonic/gin -> local package paths)
+        go_module_prefix = ""
+        for f in files:
+            if f.path.lower() == "go.mod" and f.content:
+                m_go = re.search(r"(?m)^\s*module\s+(\S+)", f.content)
+                if m_go:
+                    go_module_prefix = m_go.group(1).strip()
+                    break
+
+        go_pkg_entry: dict[str, str] = {}
+        if go_module_prefix:
+            for f in files:
+                if f.path.endswith(".go") and not f.path.endswith("_test.go"):
+                    d = f.path.rsplit("/", 1)[0] if "/" in f.path else ""
+                    go_pkg_entry.setdefault(d, f.id)
+
         for edge in edges:
             if (time.monotonic() - t0_resolve) > MAX_RESOLVE_DURATION:
                 logger.warning(f"resolve_repository_dependencies: Timeout at Pass 1 for repo {repository_id}")
@@ -949,8 +965,14 @@ class GraphService:
             if edge.edge_type not in ("import", "from_import", "require", "AST_IMPORT"):
                 continue
             source_path = file_id_to_path.get(edge.source_file_id or "", "")
-            target_id = _resolve_import_ref(
-                edge.target_ref or "",
+            tr = edge.target_ref or ""
+            target_id = None
+            if go_module_prefix and (tr == go_module_prefix or tr.startswith(go_module_prefix + "/")):
+                sub_pkg = tr[len(go_module_prefix):].lstrip("/")
+                target_id = go_pkg_entry.get(sub_pkg)
+            if not target_id:
+                target_id = _resolve_import_ref(
+                    tr,
                 edge.source_ref,
                 path_index,
                 source_file_path=source_path,
@@ -1257,6 +1279,15 @@ class GraphService:
         
         routes = []
         
+        # Exclude test, example, tutorial, and documentation paths so libraries/frameworks
+        # do not present example/test routes as deployed application endpoints.
+        _NON_APP_ROUTE_SEGMENTS = ("/tests/", "/test/", "/__tests__/", "/examples/", "/example/", "/docs/", "/docs_src/", "/benchmarks/")
+
+        def _is_non_app_path(p: str) -> bool:
+            pl = f"/{(p or '').lower().lstrip('/')}"
+            base = pl.rsplit("/", 1)[-1]
+            return any(seg in pl for seg in _NON_APP_ROUTE_SEGMENTS) or base.startswith("test_") or base.endswith(".test.js")
+
         # First, try to find routes from DependencyEdge (route decorators)
         dep_edges = self.db.scalars(
             select(DependencyEdge).where(
@@ -1268,11 +1299,12 @@ class GraphService:
         
         for edge in dep_edges:
             source_file = self.db.get(File, edge.source_file_id)
-            if source_file:
+            if source_file and not _is_non_app_path(source_file.path):
                 routes.append({
-                    "method": edge.source_ref or "GET",
+                    "method": edge.http_method or edge.source_ref or "GET",
                     "path": edge.target_ref or "/",
-                    "handler": edge.source_ref,
+                    "handler": edge.source_symbol or edge.source_ref,
+                    "file": source_file.path,
                     "file_path": source_file.path,
                 })
         
@@ -1287,7 +1319,17 @@ class GraphService:
         
         for edge in handles_edges:
             source_file = self.db.get(File, edge.source_file_id)
-            if source_file and edge.target_ref:
+            if source_file and edge.target_ref and not _is_non_app_path(source_file.path):
+                # Parse HTTP method + route path from source_symbol (e.g., "GET /users")
+                ss = (edge.source_symbol or "").strip()
+                parts = ss.split(" ", 1)
+                if len(parts) == 2 and parts[0].upper() in {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "WS", "WEBSOCKET", "USE"}:
+                    method, route_path = parts[0].upper(), parts[1]
+                    if method == "USE":
+                        continue  # Express middleware registration is not an endpoint
+                else:
+                    method = (edge.http_method or "GET").upper()
+                    route_path = edge.target_ref or "/"
                 # Get the handler symbol details
                 handler_symbol_id = None
                 handler_name = edge.target_ref
@@ -1297,6 +1339,7 @@ class GraphService:
                         select(Symbol).where(
                             Symbol.repository_id == repository_id,
                             Symbol.name == edge.target_ref,
+                            Symbol.file_id == source_file.id,
                         )
                     ).all()
                     if handler_symbols:
@@ -1305,9 +1348,10 @@ class GraphService:
                         handler_line = handler_symbols[0].start_line
                 
                 routes.append({
-                    "method": edge.source_ref or "GET",
-                    "path": edge.target_ref or "/",
+                    "method": method,
+                    "path": route_path,
                     "handler": handler_name,
+                    "file": source_file.path,
                     "file_path": source_file.path,
                     "handler_symbol_id": handler_symbol_id,
                     "handler_line": handler_line,
@@ -1326,11 +1370,15 @@ class GraphService:
             source_symbol = self.db.get(Symbol, edge.source_symbol_id)
             target_symbol = self.db.get(Symbol, edge.target_symbol_id)
             source_file = self.db.get(File, edge.source_file_id)
-            if source_symbol and target_symbol and source_file:
+            if source_symbol and target_symbol and source_file and not _is_non_app_path(source_file.path):
+                method = source_symbol.name.split()[0].upper() if " " in source_symbol.name else "GET"
+                if method == "USE":
+                    continue
                 routes.append({
-                    "method": source_symbol.name.split()[0] if " " in source_symbol.name else "GET",
+                    "method": method,
                     "path": source_symbol.name.split(" ", 1)[1] if " " in source_symbol.name else "/",
                     "handler": target_symbol.name,
+                    "file": source_file.path,
                     "file_path": source_file.path,
                 })
         

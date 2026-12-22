@@ -246,85 +246,73 @@ class OllamaChatProvider(ChatProvider):
 
     def __init__(self):
         settings = get_settings()
-        self._base_url = (settings.OLLAMA_BASE_URL or "http://host.docker.internal:11434").rstrip("/") + "/v1"
+        self._native_url = (settings.OLLAMA_BASE_URL or "http://host.docker.internal:11434").rstrip("/")
+        self._base_url = self._native_url + "/v1"
         self._model_name = settings.OLLAMA_MODEL or "gemma3:4b"
         self._timeout = settings.OLLAMA_TIMEOUT or 600.0
         self._connect_timeout = getattr(settings, "OLLAMA_CONNECT_TIMEOUT", 5.0)
-
-        try:
-            from openai import OpenAI
-        except ImportError:
-            raise ImportError("The 'openai' package is required for OllamaChatProvider.")
-
-        import httpx
-        timeout = httpx.Timeout(self._timeout, connect=self._connect_timeout)
-
-        self._client = OpenAI(
-            base_url=self._base_url,
-            api_key="ollama",  # not strictly required, but some clients complain if empty
-            timeout=timeout,
-            max_retries=1, # Fail fast, we handle retries
-        )
+        self._num_ctx = int(getattr(settings, "OLLAMA_NUM_CTX", 16384) or 16384)
+        self._num_predict = int(getattr(settings, "OLLAMA_NUM_PREDICT", 2048) or 2048)
 
     def answer(self, system_prompt: str, user_prompt: str, json_mode: bool = False, timeout: float | None = None) -> str:
         import uuid
         import httpx
-        from openai import APITimeoutError, APIConnectionError
-        
+
         request_id = str(uuid.uuid4())[:8]
         req_timeout = timeout if timeout is not None else self._timeout
-        
-        print(f"[LLM_REQUEST_START] provider=ollama model={self._model_name} request_id={request_id} timeout={req_timeout}s")
-        
+
+        print(f"[LLM_REQUEST_START] provider=ollama model={self._model_name} request_id={request_id} timeout={req_timeout}s num_ctx={self._num_ctx}")
+
         start = time.time()
-        
+
         # Enforce concurrency limit = 1. Fast fail if queue is full.
-        # Since answer() is sync, we use a simple thread-safe lock with a shorter timeout
         import threading
         if not hasattr(self.__class__, "_sync_lock"):
             self.__class__._sync_lock = threading.Lock()
-            
+
         acquired = self.__class__._sync_lock.acquire(timeout=90.0)
         if not acquired:
             print(f"[LLM_BUSY] provider=ollama model={self._model_name} request_id={request_id} duration={(time.time()-start):.2f}s timeout=90.0s reason=concurrency_lock")
             raise Exception("LLM_BUSY: Ollama is busy processing another request.")
-            
+
         try:
-            kwargs = {
+            payload: dict = {
                 "model": self._model_name,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                "temperature": 0.1,
-                "max_tokens": 4096,
+                "stream": False,
+                "options": {
+                    "num_ctx": self._num_ctx,
+                    "num_predict": self._num_predict,
+                    "temperature": 0.1,
+                },
             }
             if json_mode:
-                kwargs["response_format"] = {"type": "json_object"}
+                payload["format"] = "json"
 
             max_attempts = 2
             for attempt in range(1, max_attempts + 1):
-                attempt_start = time.time()
                 try:
-                    response = self._client.chat.completions.create(
+                    resp = httpx.post(
+                        f"{self._native_url}/api/chat",
+                        json=payload,
                         timeout=httpx.Timeout(req_timeout, connect=self._connect_timeout),
-                        **kwargs
                     )
-                    
+                    resp.raise_for_status()
+                    data = resp.json()
+                    content = ((data.get("message") or {}).get("content") or "").strip()
                     elapsed = time.time() - start
-                    content = (response.choices[0].message.content or "").strip()
-                    print(f"[LLM_REQUEST_END] provider=ollama model={self._model_name} request_id={request_id} duration={elapsed:.2f}s status=success tokens={len(content.split())}")
+                    print(f"[LLM_REQUEST_END] provider=ollama model={self._model_name} request_id={request_id} duration={elapsed:.2f}s status=success tokens={len(content.split())} prompt_eval={data.get('prompt_eval_count')}")
                     return content
                 except Exception as e:
-                    attempt_elapsed = time.time() - attempt_start
-                    is_timeout = isinstance(e, APITimeoutError) or "timeout" in str(e).lower()
-                    is_connect_error = isinstance(e, APIConnectionError) or "connect" in str(e).lower()
-                    
+                    is_timeout = isinstance(e, httpx.TimeoutException) or "timeout" in str(e).lower()
+                    is_connect_error = isinstance(e, httpx.ConnectError) or "connect" in str(e).lower()
+
                     if is_connect_error:
                         print(f"[LLM_UNAVAILABLE] provider=ollama request_id={request_id} error={type(e).__name__} msg={str(e)}")
-                        # Invalidate health cache immediately
                         _ollama_health_cache["ts"] = 0
-                        # Don't raise immediately, let it retry!
 
                     if attempt < max_attempts:
                         backoff = 2 ** attempt
@@ -339,7 +327,7 @@ class OllamaChatProvider(ChatProvider):
                             print(f"[LLM_UNAVAILABLE] provider=ollama model={self._model_name} request_id={request_id} duration={elapsed:.2f}s status=error error={type(e).__name__}")
                             raise Exception("LLM_UNAVAILABLE: Failed to connect to Ollama.")
                         else:
-                            print(f"[LLM_REQUEST_END] provider=ollama model={self._model_name} request_id={request_id} duration={elapsed:.2f}s status=error error={type(e).__name__}")
+                            print(f"[LLM_REQUEST_END] provider=ollama model={self._model_name} request_id={request_id} duration={elapsed:.2f}s status=error error={type(e).__name__} msg={str(e)}")
                             raise e
         finally:
             self.__class__._sync_lock.release()

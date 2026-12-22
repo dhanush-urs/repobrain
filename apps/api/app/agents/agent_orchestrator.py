@@ -10,11 +10,22 @@ Refine phase runs sequentially (fast, no DB access needed).
 """
 from __future__ import annotations
 
+import json
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from app.agents.v2.llm_helper import clear_run_context, set_run_context
+from app.db.models.file import File
+from app.db.models.symbol import Symbol
+from app.db.models.symbol_edge import SymbolEdge
+from app.utils.path_utils import sanitize_repo_path, sanitize_user_text
 
 from app.agents.architecture_agent import ArchitectureAgent
 from app.agents.coordinator_agent import CoordinatorAgent
@@ -283,18 +294,258 @@ class AgentOrchestrator:
         self.db = db
         self.coordinator = CoordinatorAgent()
 
-    def run(self, repo_id: str) -> dict:
-        """
-        Run full two-pass multi-agent analysis.
+    def _analyze_objective(
+        self,
+        repo_id: str,
+        objective: str | None,
+        anchors: list[str] | None,
+    ) -> dict | None:
+        """Deterministically resolve user-defined objective/anchor symbols and files with verified code evidence."""
+        clean_obj = (objective or "").strip()
+        clean_anchors = [a.strip() for a in (anchors or []) if a and a.strip()]
+        if not clean_obj and not clean_anchors:
+            return None
 
-        Pass 1: Independent parallel execution.
-        Pass 2: Collaborative refinement using shared context.
-        Coordinator: Synthesizes refined outputs.
+        # Extract candidate symbol/file tokens from objective if no explicit anchors provided
+        terms = list(clean_anchors)
+        if not terms and clean_obj:
+            for m in re.findall(r"`([^`]{2,100})`", clean_obj):
+                if m not in terms:
+                    terms.append(m)
+            for m in re.findall(r"\b[A-Za-z_][A-Za-z0-9_./-]*\.[A-Za-z0-9_]+\b", clean_obj):
+                if m not in terms:
+                    terms.append(m)
+        terms = terms[:12]
+
+        db = SessionLocal()
+        findings: list[dict] = []
+        matched_items: list[dict] = []
+        try:
+            for term in terms:
+                # 1. File match
+                f_obj = db.scalars(
+                    select(File).where(
+                        File.repository_id == repo_id,
+                        (File.path == term) | (File.path.ilike(f"%{term}%")),
+                    ).limit(2)
+                ).first()
+
+                # 2. Symbol match
+                syms = list(
+                    db.scalars(
+                        select(Symbol).where(
+                            Symbol.repository_id == repo_id,
+                            (Symbol.qualified_name == term)
+                            | (Symbol.name == term)
+                            | (Symbol.qualified_name.endswith(f".{term}")),
+                        ).limit(3)
+                    ).all()
+                )
+                if syms:
+                    for sym in syms[:2]:
+                        sf = db.get(File, sym.file_id) if sym.file_id else None
+                        rel_path = sanitize_repo_path(sf.path if sf else "", repo_id=repo_id)
+                        lines = (sf.content or "").splitlines() if (sf and sf.content) else []
+                        s_line = max(1, sym.start_line or 1)
+                        e_line = min(len(lines) or s_line, max(s_line, min(sym.end_line or s_line, s_line + 15)))
+                        snippet = "\n".join(lines[s_line - 1 : e_line])[:500] if lines else ""
+                        in_edges = list(
+                            db.scalars(
+                                select(SymbolEdge).where(
+                                    SymbolEdge.repository_id == repo_id,
+                                    SymbolEdge.target_symbol_id == sym.id,
+                                ).limit(6)
+                            ).all()
+                        )
+                        out_edges = list(
+                            db.scalars(
+                                select(SymbolEdge).where(
+                                    SymbolEdge.repository_id == repo_id,
+                                    SymbolEdge.source_symbol_id == sym.id,
+                                ).limit(6)
+                            ).all()
+                        )
+                        edge_notes = []
+                        for e in in_edges:
+                            src_s = db.get(Symbol, e.source_symbol_id)
+                            if src_s:
+                                edge_notes.append(f"in:{e.edge_type}({e.status}) <- {src_s.qualified_name or src_s.name}")
+                        for e in out_edges:
+                            tgt_s = db.get(Symbol, e.target_symbol_id)
+                            if tgt_s:
+                                edge_notes.append(f"out:{e.edge_type}({e.status}) -> {tgt_s.qualified_name or tgt_s.name}")
+                        matched_items.append({
+                            "term": term,
+                            "kind": "symbol",
+                            "name": sym.qualified_name or sym.name,
+                            "file": rel_path,
+                            "start_line": s_line,
+                            "end_line": sym.end_line or s_line,
+                            "relations": edge_notes,
+                        })
+                        findings.append({
+                            "id": f"obj-{sym.id[:8]}",
+                            "agent": "objective",
+                            "finding": f"Anchor symbol `{sym.qualified_name or sym.name}` located in {rel_path}:{s_line}",
+                            "severity": "info",
+                            "confidence": 95,
+                            "source_label": "FACT",
+                            "verified": "verified",
+                            "verification_note": "Directly resolved from indexed symbol graph.",
+                            "impact": (
+                                "Observed relationships: " + "; ".join(edge_notes)
+                                if edge_notes
+                                else "No indexed incoming/outgoing symbol relationships found."
+                            ),
+                            "recommendation": "Inspect static vs possible-runtime edges before modifying this anchor.",
+                            "tags": ["objective", "anchor", sym.symbol_type or "symbol"],
+                            "evidence": [{
+                                "file": rel_path,
+                                "start_line": s_line,
+                                "end_line": e_line,
+                                "symbol": sym.qualified_name or sym.name,
+                                "snippet": snippet,
+                                "reason": f"Matches user-requested anchor '{term}'.",
+                            }],
+                        })
+                elif f_obj:
+                    rel_path = sanitize_repo_path(f_obj.path, repo_id=repo_id)
+                    lines = (f_obj.content or "").splitlines()
+                    snippet = "\n".join(lines[:15])[:500]
+                    matched_items.append({
+                        "term": term,
+                        "kind": "file",
+                        "name": rel_path,
+                        "file": rel_path,
+                        "start_line": 1,
+                        "end_line": min(len(lines), 15) if lines else 1,
+                    })
+                    findings.append({
+                        "id": f"obj-file-{f_obj.id[:8]}",
+                        "agent": "objective",
+                        "finding": f"Anchor file `{rel_path}` resolved ({len(lines)} lines)",
+                        "severity": "info",
+                        "confidence": 95,
+                        "source_label": "FACT",
+                        "verified": "verified",
+                        "verification_note": "Directly resolved from indexed repository files.",
+                        "impact": f"Relevant to objective: {clean_obj[:200]}",
+                        "recommendation": "Review symbols and dependency links inside this file.",
+                        "tags": ["objective", "file"],
+                        "evidence": [{
+                            "file": rel_path,
+                            "start_line": 1,
+                            "end_line": min(len(lines), 15) if lines else 1,
+                            "snippet": snippet,
+                            "reason": f"Matches user-requested file anchor '{term}'.",
+                        }],
+                    })
+
+            if not findings:
+                return {
+                    "status": "completed",
+                    "agent": "objective",
+                    "objective": clean_obj,
+                    "anchors": clean_anchors,
+                    "matched": [],
+                    "findings": [],
+                    "findings_count": 0,
+                    "severity_counts": {},
+                    "note": (
+                        "No exact symbol or file matches were found for the requested objective anchors. "
+                        "Try passing exact file paths or symbol names."
+                    ),
+                }
+
+            return {
+                "status": "completed",
+                "agent": "objective",
+                "objective": clean_obj,
+                "anchors": clean_anchors,
+                "matched": matched_items,
+                "findings": findings,
+                "findings_count": len(findings),
+                "severity_counts": {"info": len(findings)},
+            }
+        except Exception as exc:
+            logger.warning(f"[Orchestrator] Objective analysis failed: {exc}")
+            return {
+                "status": "error",
+                "agent": "objective",
+                "objective": clean_obj,
+                "anchors": clean_anchors,
+                "findings": [],
+                "findings_count": 0,
+                "error": sanitize_user_text(str(exc), repo_id=repo_id),
+            }
+        finally:
+            db.close()
+
+    def _sanitize_evidence_and_text(self, repo_id: str, obj: object) -> object:
+        if isinstance(obj, str):
+            return sanitize_user_text(obj, repo_id=repo_id)
+        if isinstance(obj, list):
+            return [self._sanitize_evidence_and_text(repo_id, x) for x in obj]
+        if isinstance(obj, dict):
+            out = {}
+            for k, v in obj.items():
+                if k == "file" and isinstance(v, str):
+                    out[k] = sanitize_repo_path(v, repo_id=repo_id)
+                else:
+                    out[k] = self._sanitize_evidence_and_text(repo_id, v)
+            return out
+        return obj
+
+    def run(
+        self,
+        repo_id: str,
+        *,
+        objective: str | None = None,
+        anchors: list[str] | None = None,
+        cancel_event: threading.Event | None = None,
+        run_id: str | None = None,
+        include_llm: bool = True,
+        total_timeout: float = 150.0,
+    ) -> dict:
+        """
+        Run full two-pass multi-agent analysis with scheduling, progress reporting,
+        cancellation, timeout recovery, and optional user-defined objectives/anchors.
         """
         started_at = datetime.now(timezone.utc)
+        deadline = time.monotonic() + total_timeout
+        set_run_context(repo_id, deadline=deadline, cancel_event=cancel_event, include_llm=include_llm)
+        try:
+            return self._run_impl(
+                repo_id=repo_id,
+                started_at=started_at,
+                deadline=deadline,
+                objective=objective,
+                anchors=anchors,
+                cancel_event=cancel_event,
+                run_id=run_id,
+                include_llm=include_llm,
+                total_timeout=total_timeout,
+            )
+        finally:
+            clear_run_context(repo_id)
+
+    def _run_impl(
+        self,
+        repo_id: str,
+        started_at: datetime,
+        deadline: float,
+        objective: str | None,
+        anchors: list[str] | None,
+        cancel_event: threading.Event | None,
+        run_id: str | None,
+        include_llm: bool,
+        total_timeout: float,
+    ) -> dict:
+        def _is_cancelled() -> bool:
+            return bool(cancel_event and cancel_event.is_set())
 
         # ── PASS 1: Independent parallel execution ────────────────────────────
-        logger.info(f"[Orchestrator] Pass 1 starting for repo {repo_id}")
+        logger.info(f"[Orchestrator] Pass 1 starting for repo {repo_id} (run_id={run_id})")
         base_results: dict[str, dict] = {}
 
         agent_classes = {
@@ -307,7 +558,18 @@ class AgentOrchestrator:
             "onboarding":    OnboardingAgent,
         }
 
-        from concurrent.futures import wait
+        if _is_cancelled():
+            return {
+                "repo_id": repo_id,
+                "run_id": run_id,
+                "status": "cancelled",
+                "objective": objective,
+                "anchors": anchors or [],
+                "agents": {},
+                "agents_v2": {},
+                "coordinator": {"summary": "Analysis cancelled before Pass 1.", "insights": [], "recommendations": [], "health_score": None, "health_label": None},
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+            }
 
         # Limit concurrency to 3 to prevent overwhelming CPU/Memory (which starves Ollama/Event Loop)
         v1_executor = ThreadPoolExecutor(max_workers=3)
@@ -317,7 +579,7 @@ class AgentOrchestrator:
                 for name, cls in agent_classes.items()
             }
             
-            done, not_done = wait(futures.keys(), timeout=_AGENT_TIMEOUT + 5)
+            done, not_done = wait(futures.keys(), timeout=min(_AGENT_TIMEOUT + 5, max(5.0, deadline - time.monotonic())))
             
             for future in done:
                 name = futures[future]
@@ -327,7 +589,7 @@ class AgentOrchestrator:
                     logger.error(f"Agent '{name}' pass 1 raised: {e}")
                     base_results[name] = {
                         "status": "error",
-                        "error": str(e),
+                        "error": sanitize_user_text(str(e), repo_id=repo_id),
                         "summary": f"{name} analysis failed.",
                     }
             
@@ -340,7 +602,6 @@ class AgentOrchestrator:
                     "summary": f"{name} analysis timed out.",
                 }
         finally:
-            # wait=False prevents main thread from hanging if agent threads are stuck
             v1_executor.shutdown(wait=False, cancel_futures=True)
 
         # Fill any missing results (just in case)
@@ -439,13 +700,10 @@ class AgentOrchestrator:
         }
 
         v2_results: dict[str, dict] = {}
-        import json
-        import time
         from app.db.models.agent_result import AgentResult
 
-        v2_results: dict[str, dict] = {}
         v2_executor = ThreadPoolExecutor(max_workers=4)
-        
+        cancelled_mid_run = False
         try:
             v2_futures = {
                 v2_executor.submit(_run_agent_isolated, name, cls, repo_id): name
@@ -456,19 +714,22 @@ class AgentOrchestrator:
             completed_v2 = 0
             failed_v2 = 0
             running_agents = list(v2_agent_classes.keys())
-            start_time = time.time()
             
             def _update_progress():
                 try:
                     record = self.db.query(AgentResult).filter(AgentResult.repository_id == repo_id).first()
                     if record and record.status == "running":
                         record.result_json = json.dumps({
+                            "run_id": run_id,
+                            "objective": objective,
+                            "anchors": anchors or [],
+                            "started_at": started_at.isoformat(),
                             "progress": {
                                 "total_agents": total_v2,
                                 "completed_agents": completed_v2,
                                 "failed_agents": failed_v2,
-                                "running_agents": running_agents
-                            }
+                                "running_agents": running_agents,
+                            },
                         })
                         self.db.commit()
                 except Exception as e:
@@ -479,23 +740,30 @@ class AgentOrchestrator:
 
             pending = set(v2_futures.keys())
             while pending:
-                elapsed = time.time() - start_time
-                if elapsed > 300:
+                if _is_cancelled():
+                    cancelled_mid_run = True
+                    break
+                if time.monotonic() >= deadline:
                     break
                 
                 done, pending = wait(pending, timeout=1.0)
                 
                 for future in done:
                     name = v2_futures[future]
-                    running_agents.remove(name)
+                    if name in running_agents:
+                        running_agents.remove(name)
                     try:
-                        v2_results[name] = future.result()
-                        completed_v2 += 1
+                        res = future.result()
+                        v2_results[name] = res
+                        if res.get("status") in ("error", "timeout", "cancelled"):
+                            failed_v2 += 1
+                        else:
+                            completed_v2 += 1
                     except Exception as e:
                         logger.error(f"V2 agent '{name}' raised: {e}")
                         v2_results[name] = {
                             "status": "error",
-                            "error": str(e),
+                            "error": sanitize_user_text(str(e), repo_id=repo_id),
                             "findings": [],
                             "agent": name,
                         }
@@ -504,16 +772,24 @@ class AgentOrchestrator:
                 if done:
                     _update_progress()
             
-            # Handle any remaining futures as timeouts
+            # Handle any remaining futures honestly
             for future in pending:
                 name = v2_futures[future]
-                logger.warning(f"V2 agent '{name}' timed out")
-                v2_results[name] = {
-                    "status": "timeout",
-                    "error": "Agent timed out after 300s",
-                    "findings": [],
-                    "agent": name,
-                }
+                if cancelled_mid_run:
+                    v2_results[name] = {
+                        "status": "cancelled",
+                        "error": "Cancelled by user.",
+                        "findings": [],
+                        "agent": name,
+                    }
+                else:
+                    logger.warning(f"V2 agent '{name}' timed out after {int(total_timeout)}s budget")
+                    v2_results[name] = {
+                        "status": "timeout",
+                        "error": f"Agent timed out after {int(total_timeout)}s budget",
+                        "findings": [],
+                        "agent": name,
+                    }
                 failed_v2 += 1
                 if name in running_agents:
                     running_agents.remove(name)
@@ -527,6 +803,11 @@ class AgentOrchestrator:
         for name in v2_agent_classes:
             if name not in v2_results:
                 v2_results[name] = {"status": "error", "findings": [], "agent": name}
+
+        # Run deterministic user-defined objective/anchor analyzer if requested
+        objective_analysis = self._analyze_objective(repo_id, objective, anchors)
+        if objective_analysis is not None:
+            v2_results["objective"] = objective_analysis
 
         v2_pass_ms = int((datetime.now(timezone.utc) - v2_pass_start).total_seconds() * 1000)
         logger.info(f"[Orchestrator] V2 Pass complete in {v2_pass_ms}ms for repo {repo_id}")
@@ -633,13 +914,36 @@ class AgentOrchestrator:
             "llm_model":            coordinator_result.get("llm_model"),
         }
 
-        # ── Build unified response ────────────────────────────────────────────
+        # ── Build honest overall status (never mark incomplete/timed-out as completed) ─
+        v1_statuses = [r.get("status") for r in base_results.values()]
+        v2_statuses = [r.get("status") for r in v2_results.values()]
+        v2_ok = sum(1 for s in v2_statuses if s not in ("error", "timeout", "cancelled", "failed"))
+        v2_timeout = sum(1 for s in v2_statuses if s == "timeout")
+        has_any_issue = any(s in ("error", "timeout", "cancelled", "failed") for s in (v1_statuses + v2_statuses))
+
+        if cancelled_mid_run:
+            overall_status = "cancelled"
+        elif v2_ok == 0 and v2_timeout > 0:
+            overall_status = "timed_out"
+        elif v2_ok == 0:
+            overall_status = "failed"
+        elif has_any_issue:
+            overall_status = "partial"
+        else:
+            overall_status = "completed"
+
+        # ── Build unified response (sanitized against internal paths/DSNs) ────
         completed_at = datetime.now(timezone.utc)
         total_ms = int((completed_at - started_at).total_seconds() * 1000)
 
-        return {
+        payload = {
             "repo_id": repo_id,
-            "status": "completed",
+            "run_id": run_id,
+            "status": overall_status,
+            "objective": objective,
+            "anchors": anchors or [],
+            "objective_analysis": objective_analysis,
+            "started_at": started_at.isoformat(),
             # ── Legacy fields (backward-compatible) ──────────────────────────
             "agents": base_results,
             "refined_agents": refined_results,
@@ -660,3 +964,4 @@ class AgentOrchestrator:
                 "critic_ms": critic_ms,
             },
         }
+        return self._sanitize_evidence_and_text(repo_id, payload)

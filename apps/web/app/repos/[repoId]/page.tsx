@@ -4,6 +4,7 @@ import { Github, GitBranch } from "lucide-react";
 import { notFound } from "next/navigation";
 import type { SystemSignal } from "@/components/repo/SystemSignals";
 import { RepoStatusBadge } from "@/components/repo/RepoStatusBadge";
+import { RepoActions } from "@/components/repo/RepoActions";
 
 type Props = {
   params: Promise<{ repoId: string }>;
@@ -78,6 +79,9 @@ export default async function RepoOverviewPage({ params }: Props) {
           initialInsights={null}
           initialSignals={initialSignals}
         />
+
+        {/* Repository management & safe deletion */}
+        <RepoActions repoId={repoId} initialStatus={repo.status} />
       </div>
     </div>
   );

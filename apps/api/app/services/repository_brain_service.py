@@ -54,6 +54,9 @@ from app.schemas.repository_brain import (
     ArchitectureItem,
     SystemTypeItem,
     DomainItem,
+    FlowPath,
+    FlowEdgeEvidence,
+    FlowBoundary,
     SymbolEvidence,
     FlowEvidence as FlowEvidenceSchema,
     ImpactEvidence as ImpactEvidenceSchema,
@@ -326,20 +329,24 @@ class RepositoryBrainService:
                 # Tier 1: Direct structural evidence from overview insights (source code analysis)
                 # Check if there's structural evidence from AST/flow trace
                 evidence_basis = item.get("evidence", ["Detected in stack"])[0]
-                if "ast" in evidence_basis.lower() or "structural" in evidence_basis.lower() or "decorator" in evidence_basis.lower() or "route" in evidence_basis.lower():
+                _TEST_FW_NAMES = {
+                    "pytest", "unittest", "nose", "jest", "vitest", "mocha", "chai",
+                    "cypress", "playwright", "supertest", "junit", "testng", "mockito",
+                    "assertj", "testify", "ginkgo", "gomock", "xunit", "nunit", "mstest",
+                }
+                if item["name"].lower() in _TEST_FW_NAMES or category.lower() in ("testing", "test", "testing framework", "testing frameworks"):
+                    framework_category = "testing_framework"
+                    evidence_tier = 3
+                elif "ast" in evidence_basis.lower() or "structural" in evidence_basis.lower() or "decorator" in evidence_basis.lower() or "route" in evidence_basis.lower():
                     framework_category = "application_framework"
                     evidence_tier = 1
                 elif category in ("Backend", "Frontend"):
-                    # Category-based classification for known frameworks
                     if item["name"].lower() in {"fastapi", "flask", "django", "express", "spring", "spring boot", "gin", "chi", "echo", "actix-web", "axum"}:
                         framework_category = "application_framework"
                         evidence_tier = 1
                     else:
                         framework_category = "framework_support"
                         evidence_tier = 2
-                elif category in ("Testing", "Test"):
-                    framework_category = "testing_framework"
-                    evidence_tier = 3
                 else:
                     framework_category = "framework_support"
                     evidence_tier = 2
@@ -443,26 +450,7 @@ class RepositoryBrainService:
         except Exception as e:
             logger.warning(f"API evidence extraction failed: {e}")
 
-        # Add framework detection from stack
-        try:
-            insights = self.overview_service.get_overview_insights(repository_id)
-            stack = insights.get("stack", {})
-            for category, items in stack.items():
-                for item in items:
-                    if category == "Backend" or category == "Frontend":
-                        tech.add_framework(
-                            name=item["name"],
-                            status=EvidenceStatus(item.get("status", "INFERRED")),
-                            evidence=[EvidenceRef(
-                                source_type="overview_insights",
-                                file="stack_detection",
-                                basis=f"Framework detected in {category}: {item.get('evidence', ['Detected in stack'])[0]}"
-                            )],
-                            version=None
-                        )
-        except Exception:
-            pass
-
+        # NOTE: framework detection belongs in _build_technology_evidence, not here.
         return api_evidence if api_evidence.total_endpoints > 0 else None
 
     # ===== Architecture =====
@@ -654,10 +642,11 @@ class RepositoryBrainService:
                     if symbols:
                         entry_symbol = symbols[0]
                         # Trace flow from entry point
+                        from app.schemas.flow import FlowTarget, FlowTargetType
                         flow_result = trace_flow(
                             self.db,
                             repository_id,
-                            target={"type": "symbol", "identifier": entry_symbol.name},
+                            target=FlowTarget(type=FlowTargetType.SYMBOL, identifier=entry_symbol.name),
                             max_depth=min(max_depth, 5),
                             include_inferred=True
                         )
@@ -669,8 +658,8 @@ class RepositoryBrainService:
                                     edges=[FlowEdgeEvidence(
                                         source_symbol=e.source_symbol,
                                         target_symbol=e.target_symbol,
-                                        relationship=e.relationship.value,
-                                        status=e.status.value,
+                                        relationship=e.relationship.value if hasattr(e.relationship, "value") else str(e.relationship),
+                                        status=e.status.value if hasattr(e.status, "value") else str(e.status),
                                         basis=e.basis,
                                         source_file=e.source_file,
                                         source_line=e.source_line,
@@ -684,11 +673,21 @@ class RepositoryBrainService:
 
                             # Add boundaries
                             for boundary in flow_result.boundaries:
+                                if isinstance(boundary, dict):
+                                    b_type = boundary.get("type", "unknown")
+                                    b_sym_id = boundary.get("symbol_id", "")
+                                    b_sym = boundary.get("symbol", "")
+                                    b_reason = boundary.get("reason", "")
+                                else:
+                                    b_type = boundary.type.value if hasattr(boundary.type, "value") else str(boundary.type)
+                                    b_sym_id = boundary.symbol_id
+                                    b_sym = boundary.symbol
+                                    b_reason = boundary.reason
                                 flow.boundaries.append(FlowBoundary(
-                                    type=boundary.type.value,
-                                    symbol_id=boundary.symbol_id,
-                                    symbol=boundary.symbol,
-                                    reason=boundary.reason
+                                    type=b_type,
+                                    symbol_id=b_sym_id,
+                                    symbol=b_sym,
+                                    reason=b_reason,
                                 ))
 
             flow.total_symbols = max(flow.total_symbols, 1)
@@ -834,13 +833,21 @@ class RepositoryBrainService:
         db_evidence = DatabaseEvidence()
 
         try:
-            # Check for database config files and connections
+            # Check ONLY non-test, non-example, non-doc production manifests & imports
+            import re as _re
+            _NON_PROD = {
+                "test", "tests", "__tests__", "spec", "specs", "example", "examples",
+                "doc", "docs", "docs_src", "fixture", "fixtures", "testdata", "bench", "benchmarks", "demo", "demos",
+            }
             config_files = self.db.execute(
-                select(File.path, File.content).where(
+                select(File.path, File.content, File.file_kind, File.is_test).where(
                     File.repository_id == repository_id,
-                    File.file_kind.in_(["config", "source"]),
+                    File.file_kind.in_(["build", "config", "source"]),
+                    File.is_test.is_(False),
+                    File.is_vendor.is_(False),
+                    File.is_generated.is_(False),
                     File.content.isnot(None),
-                ).limit(100)
+                ).limit(400)
             ).all()
 
             db_types_found = set()
@@ -848,58 +855,62 @@ class RepositoryBrainService:
             tables_found = set()
             models_found = set()
             migrations_found = set()
+            evidence_refs = {}
 
-            for path, content in config_files:
-                if not content:
+            _DB_IMPORT_PATTERNS = {
+                "PostgreSQL": _re.compile(r"(?:^|\n)\s*(?:import|from)\s+(?:psycopg|psycopg2|asyncpg|pg)\b|\"pg\"|'pg'|\"psycopg|\"github\.com/lib/pq\"|\"github\.com/jackc/pgx", _re.MULTILINE),
+                "MySQL": _re.compile(r"(?:^|\n)\s*(?:import|from)\s+(?:pymysql|mysqlclient|MySQLdb|mysql2)\b|\"mysql2?\"|'mysql2?'|\"github\.com/go-sql-driver/mysql\"", _re.MULTILINE),
+                "SQLite": _re.compile(r"(?:^|\n)\s*(?:import|from)\s+(?:sqlite3|aiosqlite|better-sqlite3)\b|\"better-sqlite3\"|'better-sqlite3'", _re.MULTILINE),
+                "MongoDB": _re.compile(r"(?:^|\n)\s*(?:import|from)\s+(?:pymongo|motor|mongoose|mongodb)\b|\"(?:mongoose|mongodb)\"|'(?:mongoose|mongodb)'", _re.MULTILINE),
+                "Redis": _re.compile(r"(?:^|\n)\s*(?:import|from)\s+(?:redis|aioredis|ioredis)\b|\"(?:redis|ioredis)\"|'(?:redis|ioredis)'|\"github\.com/redis/go-redis", _re.MULTILINE),
+            }
+            _ORM_IMPORT_PATTERNS = {
+                "SQLAlchemy": _re.compile(r"(?:^|\n)\s*(?:import|from)\s+sqlalchemy\b", _re.MULTILINE),
+                "Prisma": _re.compile(r"(?:^|\n)\s*(?:import|from)\s+.*@prisma/client|datasource\s+db\s*\{", _re.MULTILINE),
+                "Mongoose": _re.compile(r"(?:^|\n)\s*(?:import|from|const\s+\w+\s*=\s*require\()\s*['\"]mongoose['\"]", _re.MULTILINE),
+                "TypeORM": _re.compile(r"(?:^|\n)\s*(?:import|from)\s+.*['\"]typeorm['\"]", _re.MULTILINE),
+                "Drizzle": _re.compile(r"(?:^|\n)\s*(?:import|from)\s+.*['\"]drizzle-orm", _re.MULTILINE),
+            }
+
+            for path, content, fkind, is_test in config_files:
+                if not content or is_test:
                     continue
-                content_lower = content.lower()
+                parts = {p.lower() for p in (path or "").replace("\\", "/").split("/")[:-1]}
+                if parts & _NON_PROD:
+                    continue
+                # Skip migration/manifest prose files unless code imports or alembic/prisma schema
+                if fkind == "source":
+                    for db_name, pat in _DB_IMPORT_PATTERNS.items():
+                        if pat.search(content):
+                            db_types_found.add(db_name)
+                            evidence_refs.setdefault(db_name, path)
+                    for orm_name, pat in _ORM_IMPORT_PATTERNS.items():
+                        if pat.search(content):
+                            orms_found.add(orm_name)
+                            if orm_name == "SQLAlchemy":
+                                table_matches = _re.findall(r'__tablename__\s*=\s*["\']([^"\']+)["\']', content)
+                                tables_found.update(table_matches)
+                                if table_matches:
+                                    model_matches = _re.findall(r'class\s+([A-Z][a-zA-Z0-9_]*)\s*\(', content)
+                                    models_found.update(model_matches)
+                if "migrations/" in (path or "").lower() or "alembic/versions/" in (path or "").lower():
+                    migrations_found.add(path)
 
-                # Detect databases
-                if "postgresql" in content_lower or "postgres" in content_lower or "psycopg" in content_lower:
-                    db_types_found.add("PostgreSQL")
-                if "mysql" in content_lower or "pymysql" in content_lower:
-                    db_types_found.add("MySQL")
-                if "sqlite" in content_lower:
-                    db_types_found.add("SQLite")
-                if "mongodb" in content_lower or "mongoose" in content_lower:
-                    db_types_found.add("MongoDB")
-                if "redis" in content_lower:
-                    db_types_found.add("Redis")
-
-                # Detect ORMs
-                if "sqlalchemy" in content_lower:
-                    orms_found.add("SQLAlchemy")
-                if "prisma" in content_lower:
-                    orms_found.add("Prisma")
-                if "mongoose" in content_lower:
-                    orms_found.add("Mongoose")
-                if "typeorm" in content_lower:
-                    orms_found.add("TypeORM")
-                if "drizzle" in content_lower:
-                    orms_found.add("Drizzle")
-
-                # Extract tables/models from SQLAlchemy models
-                if "sqlalchemy" in content_lower or "alchemy" in content_lower:
-                    import re
-                    table_matches = re.findall(r'__tablename__\s*=\s*["\']([^"\']+)["\']', content)
-                    tables_found.update(table_matches)
-                    model_matches = re.findall(r'class\s+([A-Z][a-zA-Z0-9_]*)\s*\(', content)
-                    models_found.update(model_matches)
-
-            for db_type in db_types_found:
+            for db_type in sorted(db_types_found):
+                ev_file = evidence_refs.get(db_type, "production_imports")
                 db_evidence.add_database(
                     name=db_type,
                     type_=db_type,
                     orm=", ".join(sorted(orms_found)) if orms_found else None,
-                    tables=list(tables_found),
-                    models=list(models_found),
-                    migrations=list(migrations_found),
+                    tables=sorted(tables_found),
+                    models=sorted(models_found),
+                    migrations=sorted(migrations_found),
                     connection_config=[],
-                    status=EvidenceStatus.INFERRED if orms_found else EvidenceStatus.UNKNOWN,
+                    status=EvidenceStatus.VERIFIED if orms_found else EvidenceStatus.INFERRED,
                     evidence=[EvidenceRef(
-                        source_type="config_analysis",
-                        file="config_files",
-                        basis=f"Database type inferred from config/imports: {db_type}"
+                        source_type="ast_import",
+                        file=ev_file,
+                        basis=f"Direct production import detected in {ev_file}"
                     )]
                 )
 

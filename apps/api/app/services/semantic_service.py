@@ -13,6 +13,7 @@ from app.db.models.repository import Repository
 from app.parsers.javascript_parser import JavaScriptParser
 from app.parsers.python_parser import PythonParser
 from app.parsers.java_parser import JavaParser
+from app.parsers.go_parser import GoParser
 from app.utils.path_utils import normalize_repo_snapshot_path
 from app.services.graph_service import GraphService
 from app.llm.providers import get_chat_provider
@@ -27,6 +28,7 @@ class SemanticService:
             PythonParser(),
             JavaScriptParser(),
             JavaParser(),
+            GoParser(),
         ]
         self.graph_service = GraphService(db)
 
@@ -52,6 +54,9 @@ class SemanticService:
 
         if language == "Java":
             return self.parsers[2]
+
+        if language == "Go":
+            return self.parsers[3]
 
         return None
 
@@ -112,12 +117,14 @@ class SemanticService:
                 from app.parsers.python_parser import PythonParser
                 from app.parsers.javascript_parser import JavaScriptParser
                 from app.parsers.java_parser import JavaParser
+                from app.parsers.go_parser import GoParser
                 
                 parser_map = {
                     "Python": PythonParser(),
                     "JavaScript": JavaScriptParser(),
                     "TypeScript": JavaScriptParser(),
                     "Java": JavaParser(),
+                    "Go": GoParser(),
                 }
                 parser = parser_map.get(file_record.language)
                 
@@ -143,6 +150,7 @@ class SemanticService:
                         repository_id=repository.id,
                         file_id=file_record.id,
                         name=symbol_data["name"][:255],  # ensure safe length
+                        qualified_name=str(symbol_data.get("qualified_name"))[:500] if symbol_data.get("qualified_name") else None,
                         symbol_type=symbol_data["symbol_type"],
                         signature=str(symbol_data.get("signature"))[:1000] if symbol_data.get("signature") else None,
                         start_line=symbol_data.get("start_line", 0),
@@ -346,7 +354,7 @@ class SemanticService:
         is_huge_repo = getattr(repository, 'repo_tier', '') == 'huge'
         
         # Filter out files that are not parseable
-        valid_files = [f for f in files_to_parse if f.file_kind in {"source", "test", "config", "build", "script"} and f.parse_status in ["content_extracted", "failed"]]
+        valid_files = [f for f in files_to_parse if f.file_kind in {"source", "test", "config", "build", "script"} and (f.parse_status == "content_extracted" or (f.parse_status or "").startswith("failed"))]
 
         parsed_files = 0
         failed_files = 0
@@ -366,7 +374,7 @@ class SemanticService:
 
         def _parse_single_file(file_record: File) -> dict:
             try:
-                if file_record.parse_status not in ["content_extracted", "failed"] or file_record.file_kind not in {"source", "test", "config", "build", "script"}:
+                if (file_record.parse_status != "content_extracted" and not (file_record.parse_status or "").startswith("failed")) or file_record.file_kind not in {"source", "test", "config", "build", "script"}:
                     return {"status": "skipped", "reason": "not_parseable"}
 
                 file_path = repo_root / file_record.path
@@ -384,12 +392,14 @@ class SemanticService:
                 from app.parsers.python_parser import PythonParser
                 from app.parsers.javascript_parser import JavaScriptParser
                 from app.parsers.java_parser import JavaParser
+                from app.parsers.go_parser import GoParser
                 
                 parser_map = {
                     "Python": PythonParser(),
                     "JavaScript": JavaScriptParser(),
                     "TypeScript": JavaScriptParser(),
                     "Java": JavaParser(),
+                    "Go": GoParser(),
                 }
                 parser = parser_map.get(file_record.language)
                 
@@ -448,6 +458,7 @@ class SemanticService:
                                     repository_id=repository.id,
                                     file_id=file_record.id,
                                     name=symbol_data["name"][:255],
+                                    qualified_name=str(symbol_data.get("qualified_name"))[:500] if symbol_data.get("qualified_name") else None,
                                     symbol_type=symbol_data["symbol_type"],
                                     signature=str(symbol_data.get("signature"))[:1000] if symbol_data.get("signature") else None,
                                     start_line=symbol_data.get("start_line", 0),
@@ -462,43 +473,42 @@ class SemanticService:
                                 source_line = dep_data.get("source_line")
                                 line_start = dep_data.get("line_start") or dep_data.get("source_line")
                                 line_end = dep_data.get("line_end") or (dep_data.get("source_line", 0) + 1)
-                            
-                            # Convert status to verified flag
-                            dep_status = dep_data.get("status")
-                            is_verified = dep_data.get("verified", False) or (dep_status == "STATIC_VERIFIED")
-                            
-                            all_edges.append(
-                                DependencyEdge(
-                                    repository_id=repository.id,
-                                    source_file_id=file_record.id,
-                                    target_file_id=None,
-                                    edge_type=dep_data["edge_type"],
-                                    source_ref=str(dep_data.get("source_ref"))[:255] if dep_data.get("source_ref") else None,
-                                    target_ref=str(dep_data.get("target_ref"))[:255] if dep_data.get("target_ref") else None,
-                                    target_qualified=str(dep_data.get("target_qualified"))[:255] if dep_data.get("target_qualified") else None,
-                                    source_symbol=str(dep_data.get("source_symbol"))[:255] if dep_data.get("source_symbol") else None,
-                                    target_symbol=str(dep_data.get("target_symbol"))[:255] if dep_data.get("target_symbol") else None,
-                                    receiver=str(dep_data.get("receiver"))[:255] if dep_data.get("receiver") else None,
-                                    line_start=line_start,
-                                    line_end=line_end,
-                                    source_line=dep_data.get("source_line"),
-                                    source_column=dep_data.get("source_column"),
-                                    status=dep_data.get("status"),
-                                    basis=dep_data.get("basis"),
-                                    verified=is_verified,
-                                    confidence=dep_data.get("confidence"),
-                                    source_context=str(dep_data.get("source_context"))[:2000] if dep_data.get("source_context") else None,
-target_context=str(dep_data.get("target_context"))[:2000] if dep_data.get("target_context") else None,
+
+                                # Convert status to verified flag
+                                dep_status = dep_data.get("status")
+                                is_verified = dep_data.get("verified", False) or (dep_status == "STATIC_VERIFIED")
+
+                                all_edges.append(
+                                    DependencyEdge(
+                                        repository_id=repository.id,
+                                        source_file_id=file_record.id,
+                                        target_file_id=None,
+                                        edge_type=dep_data["edge_type"],
+                                        source_ref=str(dep_data.get("source_ref"))[:255] if dep_data.get("source_ref") else None,
+                                        target_ref=str(dep_data.get("target_ref"))[:255] if dep_data.get("target_ref") else None,
+                                        target_qualified=str(dep_data.get("target_qualified"))[:255] if dep_data.get("target_qualified") else None,
+                                        source_symbol=str(dep_data.get("source_symbol"))[:255] if dep_data.get("source_symbol") else None,
+                                        target_symbol=str(dep_data.get("target_symbol"))[:255] if dep_data.get("target_symbol") else None,
+                                        receiver=str(dep_data.get("receiver"))[:255] if dep_data.get("receiver") else None,
+                                        line_start=line_start,
+                                        line_end=line_end,
+                                        source_line=dep_data.get("source_line"),
+                                        source_column=dep_data.get("source_column"),
+                                        status=dep_data.get("status"),
+                                        basis=dep_data.get("basis"),
+                                        verified=is_verified,
+                                        confidence=dep_data.get("confidence"),
+                                        source_context=str(dep_data.get("source_context"))[:2000] if dep_data.get("source_context") else None,
+                                        target_context=str(dep_data.get("target_context"))[:2000] if dep_data.get("target_context") else None,
+                                    )
                                 )
-                            )
-                        
                         except Exception as dep_exc:
                             logger.error(f"[SemanticService] Dependency extraction failed for {file_record.path}: {dep_exc}")
                             # Continue processing other dependencies
-                        
-                            imports_list = result.get("imports_list", "")
-                            if imports_list:
-                                file_record.imports_list = imports_list[:4000]
+
+                        imports_list = result.get("imports_list", "")
+                        if imports_list:
+                            file_record.imports_list = imports_list[:4000]
                         
                         # Collect ORM evidence from parser result
                         orm_evidence = result.get("orm_evidence")

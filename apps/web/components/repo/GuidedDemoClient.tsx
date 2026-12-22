@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   generateGuidedDemo,
@@ -93,7 +93,10 @@ function HeroSection({ result, repoId, onRegenerate, loading }: {
 }) {
   const s = result.summary;
   const isLLM = result.generation_mode === "llm_enhanced";
-  const genTime = new Date(result.generated_at).toLocaleString();
+  const genTime = useMemo(
+    () => (result.generated_at ? result.generated_at.replace("T", " ").slice(0, 19) + " UTC" : ""),
+    [result.generated_at]
+  );
 
   return (
     <div className="rounded-xl border border-indigo-500/20 bg-gradient-to-br from-indigo-950/40 to-slate-950/60 p-6 space-y-4">
@@ -555,7 +558,7 @@ function StartingPointsSection({ points, repoId }: { points: GuidedDemoResult["s
   };
   const _LINK_HREFS: Record<string, (repoId: string, path: string) => string> = {
     flow: (r, p) => `/repos/${r}/flows?mode=file&query=${encodeURIComponent(p)}`,
-    files: (r, p) => `/repos/${r}/files`,
+    files: (r, p) => `/repos/${r}/files?path=${encodeURIComponent(p)}`,
     graph: (r, p) => `/repos/${r}/graph?view=files`,
   };
 

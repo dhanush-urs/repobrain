@@ -157,8 +157,13 @@ class BlueprintService:
         if not validation_result.is_valid:
             logger.warning(f"Blueprint validation issues: {validation_result.issues}")
 
-        # 4. Add validation metadata
-        blueprint.metadata.overall_confidence = validation_result.overall_score
+        # 4. Keep confidence consistent across header chip and confidence report card
+        #    (validation_result.overall_score is recorded separately in critic_notes)
+        blueprint.metadata.overall_confidence = blueprint.confidence_report.overall
+        if validation_result.issues:
+            blueprint.evidence_report.critic_notes.append(
+                f"VALIDATION_SCORE: {validation_result.overall_score}% ({len(validation_result.issues)} issue(s))"
+            )
         blueprint.evidence_report.critic_notes.extend(
             [f"VALIDATION: {i.message}" for i in validation_result.issues if i.severity == "error"]
         )
@@ -198,7 +203,7 @@ class BlueprintService:
 
         # --- Risks & Gaps ---
         risks = self._map_risks(brain)
-        gaps = self._map_gaps(brain)
+        gaps = self._map_gaps(brain, repository)
 
         # --- Backward-compat sections ---
         project_overview = self._map_project_overview(repo_overview, arch_analysis)
@@ -461,13 +466,23 @@ class BlueprintService:
         return services[:10]
 
     def _map_apis(self, brain: RepositoryBrain) -> List[BlueprintAPIEndpoint]:
-        """Map API evidence to blueprint endpoints."""
+        """Map API evidence to blueprint endpoints, excluding examples/docs/tests."""
         api_evidence = brain.apis
         if not api_evidence:
             return []
 
+        _EXCLUDED_SEGMENTS = {
+            "example", "examples", "doc", "docs", "docs_src",
+            "test", "tests", "__tests__", "fixture", "fixtures", "testdata",
+        }
+
         result = []
         for ep in api_evidence.endpoints:
+            handler_file = ep.handler_file or ""
+            parts = {p.lower() for p in handler_file.replace("\\", "/").split("/")[:-1]}
+            if parts & _EXCLUDED_SEGMENTS:
+                continue
+
             evidence_refs = [
                 EvidenceRef(
                     source_type=EvidenceSourceType(e.source_type),
@@ -767,24 +782,74 @@ class BlueprintService:
 
         return risks[:10]
 
-    def _map_gaps(self, brain: RepositoryBrain) -> List[BlueprintGapItem]:
+    def _map_gaps(self, brain: RepositoryBrain, repository: Optional[Repository] = None) -> List[BlueprintGapItem]:
         """Map gaps from evidence coverage."""
         gaps = []
 
-        # Missing tests
-        if brain.symbols and brain.symbols.total_symbols > 0:
-            # Simplified: if no test symbols found
-            gaps.append(BlueprintGapItem(
-                category="test_coverage",
-                description="Limited test coverage detected in symbol graph",
-                severity="medium",
-                evidence=[
-                    EvidenceRef(
-                        source_type=EvidenceSourceType.SYMBOL_GRAPH,
-                        basis=f"Total symbols: {brain.symbols.total_symbols}, test files would need separate analysis",
-                    )
-                ],
-            ))
+        # Explicitly report unsupported AST parser languages (e.g. Go)
+        if repository and repository.primary_language:
+            from app.services.ingestion_service import LANGUAGES_WITH_PARSERS
+            if repository.primary_language.lower() not in LANGUAGES_WITH_PARSERS:
+                gaps.append(BlueprintGapItem(
+                    category="unsupported_language",
+                    description=(
+                        f"AST parsing is unsupported for primary language '{repository.primary_language}' "
+                        f"in this RepoBrain build; symbol graph, caller impact analysis, and execution flow tracing are unavailable."
+                    ),
+                    severity="high",
+                    evidence=[
+                        EvidenceRef(
+                            source_type=EvidenceSourceType.AST,
+                            basis=f"Supported AST parsers: {sorted(LANGUAGES_WITH_PARSERS)}; repository primary_language={repository.primary_language}",
+                        )
+                    ],
+                ))
+
+        # Tests detected vs runtime code coverage (never conflate the two)
+        if repository and self.db:
+            try:
+                from app.db.models.file import File
+                from app.agents.test_agent import _is_test_file
+                repo_paths = [
+                    p for (p,) in self.db.query(File.path).filter(
+                        File.repository_id == repository.id,
+                        File.is_vendor.is_(False),
+                        File.is_generated.is_(False),
+                    ).all()
+                ]
+                test_count = sum(1 for p in repo_paths if _is_test_file(p))
+                if test_count == 0:
+                    gaps.append(BlueprintGapItem(
+                        category="tests_not_detected",
+                        description=(
+                            "No executable test files detected via static path/filename conventions. "
+                            "Runtime test execution and code coverage were not measured."
+                        ),
+                        severity="medium",
+                        evidence=[
+                            EvidenceRef(
+                                source_type=EvidenceSourceType.AST,
+                                basis=f"Scanned {len(repo_paths)} repository files; 0 matched test file conventions.",
+                            )
+                        ],
+                    ))
+                else:
+                    gaps.append(BlueprintGapItem(
+                        category="coverage_not_measured",
+                        description=(
+                            f"Tests detected: {test_count} test file(s). "
+                            "Runtime test execution and code coverage are not measured (static analysis only)."
+                        ),
+                        severity="low",
+                        evidence=[
+                            EvidenceRef(
+                                source_type=EvidenceSourceType.AST,
+                                basis=f"Scanned {len(repo_paths)} repository files; {test_count} matched test file conventions.",
+                            )
+                        ],
+                    ))
+            except Exception as _gap_err:
+                logger.debug("Blueprint test gap check skipped: %s", _gap_err)
 
         # Missing API docs
         if brain.apis and brain.apis.total_endpoints > 0:
@@ -939,8 +1004,26 @@ class BlueprintService:
         return steps
 
     def _map_data_models(self, brain: RepositoryBrain) -> List[BlueprintDataModel]:
-        # Would need symbol analysis for Pydantic models - simplified
-        return []
+        """Map verified ORM/data model evidence to Blueprint data models."""
+        models: List[BlueprintDataModel] = []
+        if not brain.database or not brain.database.databases:
+            return models
+        seen: set[str] = set()
+        for db_item in brain.database.databases:
+            ev_file = ""
+            if getattr(db_item, "evidence", None):
+                ev_file = db_item.evidence[0].file or ""
+            for model_name in (db_item.models or []):
+                if not model_name or model_name in seen:
+                    continue
+                seen.add(model_name)
+                models.append(BlueprintDataModel(
+                    name=model_name,
+                    type=db_item.orm or "orm_model",
+                    file=ev_file,
+                    fields=[],
+                ))
+        return models[:50]
 
     def _map_dependency_graph(self, brain: RepositoryBrain) -> BlueprintDependencyGraph:
         if not brain.dependencies:

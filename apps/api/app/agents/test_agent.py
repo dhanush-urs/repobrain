@@ -51,20 +51,33 @@ _ROLE_PATTERNS: list[tuple[str, list[str]]] = [
 ]
 
 
+_NON_CODE_FIXTURE_EXTS = {
+    ".txt", ".md", ".rst", ".html", ".htm", ".css", ".json", ".xml", ".yaml", ".yml",
+    ".csv", ".tsv", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".gz", ".tar",
+}
+
+
 def _is_test_file(path: str) -> bool:
     path_lower = path.lower().replace("\\", "/")
     parts = path_lower.split("/")
     basename = parts[-1]
+    ext = ("." + basename.rsplit(".", 1)[-1]) if "." in basename else ""
 
-    # Check directory
-    for part in parts[:-1]:
-        if any(part == td or part.startswith(td) for td in _TEST_DIR_PATTERNS):
-            return True
+    # Exclude static fixture assets (e.g. test/fixtures/name.txt) from test file counts
+    if ext in _NON_CODE_FIXTURE_EXTS:
+        return False
 
-    # Check filename
+    # Check filename patterns across Python, JS/TS, Go, Java, Kotlin, C#, Ruby
     for pat in _TEST_PATTERNS:
         if pat.search(basename):
             return True
+
+    # Check test directory conventions (skip fixture/support subdirectories of non-test assets)
+    in_fixture_dir = any(p in ("fixture", "fixtures", "testdata", "mocks", "__mocks__") for p in parts[:-1])
+    if not in_fixture_dir:
+        for part in parts[:-1]:
+            if any(part == td or part.startswith(td) for td in _TEST_DIR_PATTERNS):
+                return ext in (".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".java", ".kt", ".cs", ".rb", ".rs", ".php")
 
     return False
 
@@ -175,7 +188,7 @@ class TestAgent:
                 names = ", ".join(f["name"] for f in critical_untested[:3])
                 refined_suggestions.insert(0,
                     f"CRITICAL: Add tests for {names} — these files are on active execution "
-                    "paths AND have high risk scores with no test coverage."
+                    "paths AND have high risk scores with no matching test file detected (runtime coverage not measured)."
                 )
 
             if workflow_untested:
@@ -354,7 +367,7 @@ class TestAgent:
             if area["priority"] == "high":
                 suggestions.append(
                     f"Add tests for {area['area'].replace('_', ' ')} layer — "
-                    f"{area['high_risk_untested']} high-risk files have no test coverage"
+                    f"{area['high_risk_untested']} high-risk files have no matching test file detected (runtime coverage not measured)"
                 )
             elif area["priority"] == "medium":
                 suggestions.append(
@@ -363,9 +376,9 @@ class TestAgent:
                 )
 
         if test_ratio < 0.1 and total_source > 5:
-            suggestions.insert(0, "Test coverage is very low — consider adding a test framework")
+            suggestions.insert(0, "Few test files detected — consider adding automated tests (runtime code coverage is not measured statically)")
         elif test_ratio < 0.2:
-            suggestions.insert(0, f"Test ratio is {int(test_ratio*100)}% — aim for at least 20%")
+            suggestions.insert(0, f"Test-to-source file ratio is {int(test_ratio*100)}% (runtime code coverage is not measured statically)")
 
         # Test framework detection
         test_frameworks = []
@@ -374,18 +387,23 @@ class TestAgent:
             test_frameworks.append("pytest")
         if any(".spec." in p or ".test." in p for p in test_paths_lower):
             test_frameworks.append("Jest/Vitest")
-        if any("junit" in p or "test" in p and ".java" in p for p in test_paths_lower):
+        if any(("junit" in p or ("test" in p and p.endswith(".java"))) for p in test_paths_lower):
             test_frameworks.append("JUnit")
+        if any(p.endswith("_test.go") for p in test_paths_lower):
+            test_frameworks.append("go test")
 
         summary = (
-            f"Test coverage: {total_tests} test files / {total_source} source files "
-            f"({int(test_ratio*100)}% ratio). "
-            f"{len(untested_files)} testable files have no adjacent tests. "
-            f"{'Frameworks: ' + ', '.join(test_frameworks) + '.' if test_frameworks else 'No test framework detected.'}"
+            f"Tests detected: {total_tests} test file(s) / {total_source} source file(s) "
+            f"({int(test_ratio*100)}% file ratio). Runtime code coverage: not measured (static analysis only). "
+            f"{len(untested_files)} testable files have no adjacent test file. "
+            f"{'Frameworks: ' + ', '.join(test_frameworks) + '.' if test_frameworks else 'Test runner not inferred from filenames.'}"
         )
 
         return {
             "status": "completed",
+            "tests_detected": total_tests,
+            "code_coverage_measured": False,
+            "coverage_note": "Static analysis detects test files only; tests are not executed and line/branch coverage is not measured.",
             "total_source_files": total_source,
             "total_test_files": total_tests,
             "test_ratio": test_ratio,
