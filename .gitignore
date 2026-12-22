@@ -1,7 +1,8 @@
 node_modules/
 **/node_modules/
 .env
-.env.local
+.env.*
+!.env.example
 dist/
 **/dist/
 build/
@@ -37,6 +38,14 @@ apps/api/api.pid
 apps/api/rag_debug.txt
 apps/api/*.db
 apps/api/test_repobrain.db
+*.db
+*.sqlite
+*.sqlite3
+data/
+playwright-screenshots/
+apps/web/playwright-report/
+apps/web/artifacts/
+artifacts/phase_4j_3/screenshots/
 apps/web/package-lock.json
 apps/web/pnpm-lock.yaml
 apps/web/tsconfig.tsbuildinfo

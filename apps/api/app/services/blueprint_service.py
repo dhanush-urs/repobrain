@@ -674,17 +674,27 @@ class BlueprintService:
         return "config"
 
     def _map_confidence_report(self, brain: RepositoryBrain) -> BlueprintConfidenceReport:
-        """Build confidence report from brain evidence quality."""
-        # Calculate per-section confidence based on evidence status distribution
+        """Build confidence report strictly from brain evidence quality (0% when no evidence exists)."""
         def calc_confidence(items_with_evidence: List) -> int:
             if not items_with_evidence:
-                return 20
+                return 0
             verified = sum(1 for item in items_with_evidence if hasattr(item, 'status') and item.status == EvidenceStatus.VERIFIED)
             inferred = sum(1 for item in items_with_evidence if hasattr(item, 'status') and item.status == EvidenceStatus.INFERRED)
             total = len(items_with_evidence)
             if total == 0:
-                return 20
+                return 0
             score = int((verified * 1.0 + inferred * 0.6) / total * 100)
+            return min(95, max(20, score))
+
+        def calc_flow_confidence(flow_paths: List) -> int:
+            if not flow_paths:
+                return 0
+            edges = [e for fp in flow_paths for e in getattr(fp, "edges", [])]
+            if not edges:
+                return 25
+            verified = sum(1 for e in edges if getattr(e, "status", "") == "STATIC_VERIFIED")
+            inferred = sum(1 for e in edges if getattr(e, "status", "") in ("STATIC_INFERRED", "DYNAMIC_POSSIBLE"))
+            score = int((verified * 1.0 + inferred * 0.6) / len(edges) * 100)
             return min(95, max(20, score))
 
         def status_to_confidence(status: EvidenceStatus) -> int:
@@ -695,25 +705,41 @@ class BlueprintService:
                 EvidenceStatus.WEAK: 40,
                 EvidenceStatus.UNKNOWN: 20,
             }
-            return mapping.get(status, 20)
+            return mapping.get(status, 0)
 
-        # Database confidence from first database's status
-        db_confidence = 40
+        # Database confidence ONLY from actual database implementation evidence
+        db_confidence = 0
         if brain.database and brain.database.databases:
             db_confidence = status_to_confidence(brain.database.databases[0].status)
 
+        tech_items = (brain.technology.frameworks + brain.technology.languages) if brain.technology else []
+        api_endpoints = brain.apis.endpoints if brain.apis and brain.apis.endpoints else []
+        domain_items = brain.domains.domains if brain.domains and brain.domains.domains else []
+        flow_paths = brain.flows.paths if brain.flows and brain.flows.paths else []
+
+        present_sections = sum(1 for has in [
+            bool(brain.system_type and brain.system_type.confidence > 0),
+            bool(brain.architecture and brain.architecture.confidence > 0),
+            bool(tech_items),
+            bool(domain_items),
+            bool(api_endpoints),
+            bool(flow_paths),
+            bool(brain.database and brain.database.databases),
+        ] if has)
+        content_cov = round(present_sections / 7 * 100)
+
         return BlueprintConfidenceReport(
-            overall=brain.system_type.confidence if brain.system_type else 50,
-            repository_type=brain.system_type.confidence if brain.system_type else 50,
-            architecture=brain.architecture.confidence if brain.architecture else 50,
-            tech_stack=calc_confidence(brain.technology.frameworks + brain.technology.languages) if brain.technology else 50,
-            services=60,  # Derived from domains/impact
-            workflows=50,
+            overall=brain.system_type.confidence if brain.system_type else 0,
+            repository_type=brain.system_type.confidence if brain.system_type else 0,
+            architecture=brain.architecture.confidence if brain.architecture else 0,
+            tech_stack=calc_confidence(tech_items) if tech_items else 0,
+            services=calc_confidence(domain_items) if domain_items else 0,
+            workflows=calc_flow_confidence(flow_paths),
             database=db_confidence,
-            api=calc_confidence(brain.apis.endpoints) if brain.apis and brain.apis.endpoints else 30,
-            domains=calc_confidence(brain.domains.domains) if brain.domains and brain.domains.domains else 40,
-            content_coverage=60,  # Would need file-level analysis
-            note="Confidence computed from RepositoryBrain evidence provenance distribution.",
+            api=calc_confidence(api_endpoints) if api_endpoints else 0,
+            domains=calc_confidence(domain_items) if domain_items else 0,
+            content_coverage=content_cov,
+            note="Confidence computed strictly from RepositoryBrain evidence provenance; 0% indicates no evidence detected for that section.",
         )
 
     def _map_evidence_report(self, brain: RepositoryBrain) -> BlueprintEvidenceReport:

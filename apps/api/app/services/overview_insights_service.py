@@ -723,7 +723,7 @@ class OverviewInsightsService:
                 elif path == "requirements.txt":
                     for line in content.splitlines():
                         raw = line.strip()
-                        if not raw or raw.startswith("#"):
+                        if not raw or raw.startswith("#") or raw.startswith("-"):
                             continue
                         _classify_pkg(raw, "direct")
                 elif path == "go.mod":

@@ -867,10 +867,18 @@ class AskRepoPipeline:
         evidence = []
 
         try:
-            # Try to get cached blueprint
-            from app.api.v1.blueprint import _get_cached_blueprint
-            cached = _get_cached_blueprint(repo_id)
-            if not cached:
+            import json as _json
+            from app.db.models.blueprint import Blueprint
+            record = self.db.execute(
+                select(Blueprint).where(
+                    Blueprint.repository_id == repo_id,
+                    Blueprint.status != "stale",
+                )
+            ).scalar_one_or_none()
+            if not record or not record.result_json:
+                return evidence
+            cached = _json.loads(record.result_json)
+            if not isinstance(cached, dict):
                 return evidence
 
             # Extract key blueprint sections as evidence

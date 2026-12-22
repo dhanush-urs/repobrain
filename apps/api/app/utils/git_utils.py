@@ -97,6 +97,10 @@ def _non_interactive_env() -> dict[str, str]:
     env["SSH_ASKPASS"] = "true"
     # Prevent file:// or ext:: protocol redirects during clone
     env["GIT_ALLOW_PROTOCOL"] = "https:http"
+    # Prevent HTTP 301/302 redirects from bypassing SSRF host validation
+    env["GIT_CONFIG_COUNT"] = "1"
+    env["GIT_CONFIG_KEY_0"] = "http.followRedirects"
+    env["GIT_CONFIG_VALUE_0"] = "false"
     return env
 
 
@@ -314,6 +318,7 @@ def clone_repository(
             # reliable shallow clones without the partial-clone CDN timeout risk.
             
             max_attempts = 3
+            clone_timeout_s = int(os.getenv("REPOBRAIN_CLONE_TIMEOUT_S", "180"))
             last_err = None
             for attempt in range(1, max_attempts + 1):
                 try:
@@ -321,7 +326,8 @@ def clone_repository(
                         try:
                             repo = Repo.clone_from(
                                 clone_url, target_path, branch=branch,
-                                env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
+                                env=env, multi_options=["--template=", "--depth=1", "--single-branch"],
+                                kill_after_timeout=clone_timeout_s,
                             )
                         except GitCommandError as e:
                             branch_err = str(e).lower()
@@ -335,7 +341,8 @@ def clone_repository(
                         try:
                             repo = Repo.clone_from(
                                 clone_url, target_path,
-                                env=env, multi_options=["--template=", "--depth=1", "--single-branch"]
+                                env=env, multi_options=["--template=", "--depth=1", "--single-branch"],
+                                kill_after_timeout=clone_timeout_s,
                             )
                         except GitCommandError as e:
                             raise ValueError(_classify_clone_error(e, repo_url)) from e

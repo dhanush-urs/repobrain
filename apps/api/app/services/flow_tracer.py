@@ -445,14 +445,45 @@ class FlowTracer:
         return result
 
     def _resolve_symbol(self, repository_id: str, identifier: str) -> list[str]:
-        """Resolve symbol identifier to symbol IDs."""
+        """Resolve symbol identifier to symbol IDs (exact, bare name, or qualified suffix)."""
         symbols = self.db.scalars(
             select(Symbol).where(
                 Symbol.repository_id == repository_id,
                 (Symbol.qualified_name == identifier) | (Symbol.name == identifier)
             )
         ).all()
-        return [s.id for s in symbols]
+        if symbols:
+            return [s.id for s in symbols]
+        if "." in identifier:
+            suffix = f".{identifier}"
+            suffix_matches = self.db.scalars(
+                select(Symbol).where(
+                    Symbol.repository_id == repository_id,
+                    Symbol.qualified_name.endswith(suffix),
+                )
+            ).all()
+            if suffix_matches:
+                return [s.id for s in suffix_matches]
+            owner, method = identifier.rsplit(".", 1)
+            owner_short = owner.rsplit(".", 1)[-1]
+            candidates = self.db.scalars(
+                select(Symbol).where(
+                    Symbol.repository_id == repository_id,
+                    Symbol.name == method,
+                )
+            ).all()
+            scoped = [
+                s for s in candidates
+                if s.qualified_name
+                and (
+                    s.qualified_name == f"{owner_short}.{method}"
+                    or s.qualified_name.endswith(f".{owner_short}.{method}")
+                    or s.qualified_name.endswith(f"/{owner_short}.{method}")
+                )
+            ]
+            if scoped:
+                return [s.id for s in scoped]
+        return []
 
     def _resolve_api_endpoint(
         self,

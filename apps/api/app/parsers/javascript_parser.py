@@ -485,22 +485,22 @@ class JavaScriptTreeSitterParser:
                                 export_names.add(var_name)
                                 local_function_names.add(var_name)
             
-            # Method definitions
-            elif node.type == "method_definition":
+            # Method definitions and TypeScript abstract method signatures
+            elif node.type in ("method_definition", "abstract_method_signature"):
                 for child in node.children:
                     if child.type == "property_identifier":
                         method_name = get_text(child)
-                        line_start = child.start_point[0] + 1
-                        line_end = child.end_point[0] + 1
+                        is_abstract = node.type == "abstract_method_signature"
                         symbols.append({
                             "name": method_name,
                             "qualified_name": f"{current_class}.{method_name}" if current_class else method_name,
                             "symbol_type": "method",
-                            "signature": f"method {method_name}(...)",
-                            "start_line": child.start_point[0] + 1,
-                            "end_line": child.end_point[0] + 1,
+                            "signature": f"abstract {method_name}(...)" if is_abstract else f"method {method_name}(...)",
+                            "start_line": node.start_point[0] + 1 if is_abstract else child.start_point[0] + 1,
+                            "end_line": node.end_point[0] + 1 if is_abstract else child.end_point[0] + 1,
                         })
                         local_function_names.add(method_name)
+                        break
             
             # CommonJS property function/arrow assignments:
             # e.g., app.handle = function handle(...) { ... }, exports.foo = () => ...

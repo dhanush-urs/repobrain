@@ -184,6 +184,15 @@ def test_git_env_restricts_allowed_protocols():
     env = _non_interactive_env()
     assert env["GIT_ALLOW_PROTOCOL"] == "https:http"
     assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_CONFIG_KEY_0"] == "http.followRedirects"
+    assert env["GIT_CONFIG_VALUE_0"] == "false"
+
+
+def test_git_clone_enforces_timeout():
+    import inspect
+    from app.utils import git_utils
+    src = inspect.getsource(git_utils.clone_repository)
+    assert "kill_after_timeout=" in src
 
 
 def test_runtime_health_does_not_expose_source_path():
@@ -191,3 +200,99 @@ def test_runtime_health_does_not_expose_source_path():
     res = runtime_health_check()
     assert "source_path" not in res
     assert res.get("module") == "semantic_service.py"
+
+
+# ── 5. Final release defect fixes ────────────────────────────────────────────
+
+def test_ask_repo_blueprint_evidence_uses_db_model_without_stale_import():
+    import inspect
+    import json
+    from app.services.ask_repo_pipeline import AskRepoPipeline
+
+    src = inspect.getsource(AskRepoPipeline._get_blueprint_evidence)
+    assert "_get_cached_blueprint" not in src
+
+    bp_row = MagicMock()
+    bp_row.result_json = json.dumps({
+        "repository_overview": {"type": "LIBRARY", "type_confidence": 85, "description": "HTTP lib"},
+    })
+    fake_db = MagicMock()
+    fake_db.execute.return_value.scalar_one_or_none.return_value = bp_row
+    ev = AskRepoPipeline(fake_db)._get_blueprint_evidence("r-bp")
+    assert len(ev) == 1
+    assert "LIBRARY" in ev[0].content
+
+
+def test_ts_abstract_method_override_detection(tmp_path: Path):
+    from app.parsers.javascript_parser import JavaScriptParser
+
+    ts_file = tmp_path / "schema.ts"
+    ts_file.write_text(
+        "abstract class BaseSchema {\n"
+        "  abstract validate(x: string): boolean;\n"
+        "  parse(x: string): string { return x; }\n"
+        "}\n"
+        "class StringSchema extends BaseSchema {\n"
+        "  override validate(x: string): boolean { return x.length > 0; }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    parsed = JavaScriptParser().parse(ts_file, rel_path="schema.ts")
+    qnames = {s["qualified_name"] for s in parsed["symbols"]}
+    assert "BaseSchema.validate" in qnames
+    assert "StringSchema.validate" in qnames
+    inherits = [
+        d for d in parsed["dependencies"]
+        if d.get("edge_type") == "INHERITS" and d.get("source_symbol") == "StringSchema" and d.get("target_ref") == "BaseSchema"
+    ]
+    assert len(inherits) >= 1
+
+
+def test_flow_tracer_resolves_qualified_suffix():
+    from app.services.flow_tracer import FlowTracer
+
+    sym = MagicMock(id="sym-handle", qualified_name="lib/application.app.handle", name="handle")
+    fake_db = MagicMock()
+    fake_db.scalars.side_effect = [
+        MagicMock(all=lambda: []),       # exact match
+        MagicMock(all=lambda: [sym]),    # suffix match ".app.handle"
+    ]
+    ids = FlowTracer(fake_db)._resolve_symbol("r-exp", "app.handle")
+    assert ids == ["sym-handle"]
+
+
+def test_repo_classifier_distinguishes_reusable_library_from_monolith():
+    from app.services.repo_classifier import RepoClassifier
+
+    clf = RepoClassifier(MagicMock())
+    res = clf._detect_architecture_pattern(
+        folder_names={"src", "flask", "tests"},
+        all_paths=["src/flask/app.py", "examples/wsgi.py"],
+        packages={"werkzeug", "jinja2"},
+        repo_type="LIBRARY",
+    )
+    assert res["pattern"] != "Monolith"
+    assert res["pattern"] == "Library / Framework Core"
+
+    cli_res = clf._detect_architecture_pattern(
+        folder_names={"src", "click", "tests"},
+        all_paths=["src/click/core.py"],
+        packages=set(),
+        repo_type="CLI",
+    )
+    assert cli_res["pattern"] == "CLI Tool"
+
+
+def test_blueprint_confidence_report_zero_when_no_evidence():
+    from app.services.blueprint_service import BlueprintService
+    from app.schemas.repository_brain import RepositoryBrain
+
+    brain = RepositoryBrain(repository_id="r-empty")
+    report = BlueprintService(MagicMock())._map_confidence_report(brain)
+    assert report.database == 0
+    assert report.api == 0
+    assert report.domains == 0
+    assert report.workflows == 0
+    assert report.services == 0
+    assert report.tech_stack == 0
+    assert report.content_coverage == 0

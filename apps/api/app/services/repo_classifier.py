@@ -1145,10 +1145,19 @@ class RepoClassifier:
             r"Program\.cs", r"Program\.java", r"Main\.java",
             r"main\.rs", r"src\/main\.rs", r"bin\/.*\.rs",
         ]
+        _NON_APP_DIRS = {
+            "tests", "test", "__tests__", "examples", "example",
+            "docs", "doc", "docs_src", "fixtures", "fixture",
+            ".github", "benchmarks", "benchmark",
+        }
+        prod_paths = [
+            p for p in all_paths
+            if not any(seg in _NON_APP_DIRS for seg in p.lower().replace("\\", "/").split("/")[:-1])
+        ]
         
         entrypoint_count = 0
         for pattern in entrypoint_patterns:
-            for path in all_paths:
+            for path in prod_paths:
                 if re.search(pattern, path, re.IGNORECASE):
                     entrypoint_count += 1
                     break
@@ -1401,23 +1410,40 @@ class RepoClassifier:
             signals["Domain-Driven Design"] += len(ddd_hits) * 3
             evidence["Domain-Driven Design"].append(f"DDD directories: {', '.join(ddd_hits)}")
 
+        is_reusable = repo_type in ("LIBRARY", "FRAMEWORK", "CLI", "SDK", "PLUGIN")
+
         # Modular Monolith: feature-based modules under /modules/ or /features/
-        if "modules" in folder_names or "features" in folder_names:
+        if ("modules" in folder_names or "features" in folder_names) and not is_reusable:
             signals["Modular Monolith"] += 3
             evidence["Modular Monolith"].append("modules/ or features/ directory detected")
-            
-        # Monolith
-        monolith_files = {"manage.py", "wsgi.py", "asgi.py", "application.properties"}
-        monolith_hits = sum(1 for p in all_paths if p.split("/")[-1].lower() in monolith_files)
-        if monolith_hits > 0 and not "Microservices" in signals and not "Monorepo" in signals:
-            signals["Monolith"] += 3
-            evidence["Monolith"].append(f"Typical monolith entrypoints found")
+
+        # Monolith (deployable apps only; never reusable libraries/frameworks/CLIs or test/example fixtures)
+        if not is_reusable:
+            monolith_files = {"manage.py", "wsgi.py", "asgi.py", "application.properties"}
+            non_fixture_paths = [
+                p for p in all_paths
+                if not any(
+                    seg in ("tests", "test", "__tests__", "examples", "example", "docs", "doc", "fixtures", "fixture")
+                    for seg in p.lower().replace("\\", "/").split("/")[:-1]
+                )
+            ]
+            monolith_hits = sum(
+                1 for p in non_fixture_paths
+                if p.split("/")[-1].lower() in monolith_files
+            )
+            if monolith_hits > 0 and "Microservices" not in signals and "Monorepo" not in signals:
+                signals["Monolith"] += 3
+                evidence["Monolith"].append("Typical application entrypoints found in production source")
+        else:
+            label = "CLI Tool" if repo_type == "CLI" else "Library / Framework Core"
+            signals[label] += 4
+            evidence[label].append(f"Classified as reusable {repo_type.lower()} package rather than a deployed monolith")
 
         if not signals:
             return {
-                "pattern": "Layered Architecture",
-                "confidence": 40,
-                "evidence": ["Layer detection from directory names"],
+                "pattern": "Library / Framework Core" if is_reusable else "Layered Architecture",
+                "confidence": 35 if is_reusable else 40,
+                "evidence": [f"Classified as {repo_type.lower()} from structural evidence" if is_reusable else "Layer detection from directory names"],
             }
 
         best = max(signals, key=signals.get)
