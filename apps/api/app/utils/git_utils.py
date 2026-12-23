@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
@@ -179,12 +180,26 @@ def _verify_working_tree(target_path: Path) -> None:
         raise ValueError(f"Could not verify working tree at {target_path}: {e}") from e
 
 
-def _classify_clone_error(exc: GitCommandError, repo_url: str) -> str:
+def _classify_clone_error(exc: GitCommandError | str, repo_url: str) -> str:
     """
-    Translate a raw GitCommandError into a concise, user-facing error category
-    string.  Never includes tokens or raw git internals.
+    Translate a raw GitCommandError (or stderr string) into a concise,
+    user-facing error category string.  Never includes tokens or raw git internals.
+    Checks not_found BEFORE auth because GitHub emits:
+      'remote: Repository not found.\nfatal: Authentication failed ...'
     """
     stderr = str(exc).lower()
+
+    if any(kw in stderr for kw in (
+        "repository not found",
+        "no such repository",
+        "does not exist",
+        "404",
+        "not found",
+    )):
+        return (
+            f"Repository not found — {_safe_url(repo_url)} does not exist or is private. "
+            "Check the URL and ensure GITHUB_TOKEN is set if the repository is private."
+        )
 
     if any(kw in stderr for kw in (
         "terminal prompts disabled",
@@ -202,26 +217,21 @@ def _classify_clone_error(exc: GitCommandError, repo_url: str) -> str:
             "(Settings → Developer settings → Personal access tokens → repo scope)."
         )
 
-    if any(kw in stderr for kw in (
-        "repository not found",
-        "not found",
-        "does not exist",
-        "404",
-    )):
-        return (
-            f"Repository not found — {_safe_url(repo_url)} does not exist or is private. "
-            "Check the URL and ensure GITHUB_TOKEN is set if the repository is private."
-        )
-
     if "permission denied" in stderr or "access denied" in stderr:
         return (
-            f"Permission denied cloning {_safe_url(repo_url)}. "
+            f"Permission denied accessing {_safe_url(repo_url)}. "
             "Ensure GITHUB_TOKEN has the 'repo' scope."
         )
 
-    if any(kw in stderr for kw in ("could not resolve", "unable to connect", "network", "timeout")):
+    if any(kw in stderr for kw in ("could not resolve host", "name or service not known", "nodename nor servname")):
         return (
-            f"Network error cloning {_safe_url(repo_url)}. "
+            f"Repository host could not be resolved for {_safe_url(repo_url)}. "
+            "Check the repository URL for typos."
+        )
+
+    if any(kw in stderr for kw in ("could not resolve", "unable to connect", "network", "timeout", "timed out")):
+        return (
+            f"Network error accessing {_safe_url(repo_url)}. "
             "Check your internet connection and that the URL is reachable."
         )
 
@@ -233,7 +243,62 @@ def _classify_clone_error(exc: GitCommandError, repo_url: str) -> str:
 
     # Fallback: include the raw stderr but strip any token-like strings
     safe_stderr = re.sub(r"https://[^@\s]+@", "https://***@", str(exc))
-    return f"Git clone failed: {safe_stderr}"
+    return f"Git operation failed: {safe_stderr}"
+
+
+_VALID_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/\-]+$")
+
+
+def resolve_default_branch(repo_url: str, timeout_s: int = 15) -> str:
+    """
+    Safely resolve a remote Git repository's default branch via `git ls-remote --symref`.
+    - Validates URL / SSRF / credentials via `_build_clone_url()`.
+    - Uses `shell=False`, `--` separator, non-interactive env, redirect disabled, bounded timeout.
+    - Never silently falls back to 'main' when remote HEAD cannot be resolved.
+    """
+    clone_url = _build_clone_url(repo_url)
+    env = _non_interactive_env()
+    try:
+        proc = subprocess.run(
+            ["git", "ls-remote", "--symref", "--", clone_url, "HEAD"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            shell=False,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(
+            f"Timed out resolving default branch for {_safe_url(repo_url)} after {timeout_s}s."
+        ) from exc
+    except OSError as exc:
+        raise ValueError(
+            f"Unable to run Git to resolve default branch for {_safe_url(repo_url)}."
+        ) from exc
+
+    if proc.returncode != 0:
+        raise ValueError(_classify_clone_error(proc.stderr or proc.stdout or f"exit {proc.returncode}", repo_url))
+
+    for line in (proc.stdout or "").splitlines():
+        m = re.match(r"^ref:\s+refs/heads/([^\s\t]+)\s+HEAD$", line.strip())
+        if m:
+            branch = m.group(1).strip()
+            if (
+                not branch
+                or branch.startswith("-")
+                or ".." in branch
+                or "\x00" in branch
+                or not _VALID_BRANCH_RE.match(branch)
+            ):
+                raise ValueError(
+                    f"Remote repository {_safe_url(repo_url)} reported an invalid default branch name."
+                )
+            return branch
+
+    raise ValueError(
+        f"Could not determine default branch for {_safe_url(repo_url)}: remote HEAD symbolic ref was not advertised."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -331,9 +396,11 @@ def clone_repository(
                             )
                         except GitCommandError as e:
                             branch_err = str(e).lower()
+                            if "repository not found" in branch_err or "no such repository" in branch_err:
+                                raise ValueError(_classify_clone_error(e, repo_url)) from e
                             if "not found" in branch_err or "did not match" in branch_err or "invalid" in branch_err:
                                 raise ValueError(
-                                    f"Requested branch or tag '{branch}' was not found in {repo_url}."
+                                    f"Requested branch or tag '{branch}' was not found in {_safe_url(repo_url)}."
                                 ) from e
                             else:
                                 raise ValueError(_classify_clone_error(e, repo_url)) from e

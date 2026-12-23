@@ -162,6 +162,9 @@ class ArchitectureAgentV2:
         ]
 
         # ── Build adjacency list (for cycle detection) ─────────────────────────
+        # Only actual module-import/export edges participate in circular-dependency
+        # and coupling analysis (exclude synthetic cross-layer HTTP/UI edges).
+        _MODULE_EDGE_TYPES = frozenset({"import", "AST_IMPORT", "export"})
         adj: dict[str, set[str]] = defaultdict(set)
         fan_in: dict[str, int] = defaultdict(int)
         fan_out: dict[str, int] = defaultdict(int)
@@ -169,6 +172,8 @@ class ArchitectureAgentV2:
         edge_details: list[tuple[str, str, DependencyEdge]] = []  # (src_path, tgt_path, edge)
 
         for edge in edges:
+            if (edge.edge_type or "").strip() not in _MODULE_EDGE_TYPES:
+                continue
             src = file_map.get(edge.source_file_id or "")
             tgt = file_map.get(edge.target_file_id or "")
             if not src or not tgt or src.path == tgt.path:

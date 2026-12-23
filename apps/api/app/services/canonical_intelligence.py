@@ -84,11 +84,11 @@ _TECH_CATALOG: dict[str, dict[str, Any]] = {
     "typeorm": {"name": "TypeORM", "category": "orm", "imports": (r"from\s+['\"]typeorm['\"]",)},
     "drizzle-orm": {"name": "Drizzle ORM", "category": "orm", "imports": (r"from\s+['\"]drizzle-orm",)},
     # Database engines (require actual driver/dialect/init, never URL default strings alone!)
-    "sqlite": {"name": "SQLite", "category": "database_engine", "imports": (r"(?:^|\n)\s*(?:from|import)\s+(?:sqlite3|aiosqlite)\b", r"sqlalchemy\.dialects\.sqlite", r"sqlite\+aiosqlite://", r"sqlite:///")},
-    "aiosqlite": {"name": "SQLite", "category": "database_engine", "imports": (r"(?:^|\n)\s*(?:from|import)\s+aiosqlite\b", r"sqlite\+aiosqlite://")},
-    "postgresql": {"name": "PostgreSQL", "category": "database_engine", "imports": (r"(?:^|\n)\s*(?:from|import)\s+(?:psycopg|psycopg2|asyncpg)\b", r"github\.com/(?:lib/pq|jackc/pgx)", r"from\s+['\"]pg['\"]", r"require\(['\"]pg['\"]\)", r"postgresql(?:\+\w+)?://")},
-    "mysql": {"name": "MySQL", "category": "database_engine", "imports": (r"(?:^|\n)\s*(?:from|import)\s+(?:pymysql|MySQLdb|mysqlclient)\b", r"from\s+['\"]mysql2?['\"]", r"github\.com/go-sql-driver/mysql")},
-    "mongodb": {"name": "MongoDB", "category": "database_engine", "imports": (r"(?:^|\n)\s*(?:from|import)\s+(?:pymongo|motor)\b", r"from\s+['\"]mongodb['\"]")},
+    "sqlite": {"name": "SQLite", "category": "database_engine", "packages": ("aiosqlite",), "imports": (r"(?:^|\n)\s*(?:from|import)\s+(?:sqlite3|aiosqlite)\b", r"sqlalchemy\.dialects\.sqlite", r"sqlite_insert")},
+    "aiosqlite": {"name": "SQLite", "category": "database_engine", "packages": ("aiosqlite",), "imports": (r"(?:^|\n)\s*(?:from|import)\s+aiosqlite\b",)},
+    "postgresql": {"name": "PostgreSQL", "category": "database_engine", "packages": ("psycopg", "psycopg-binary", "psycopg2", "psycopg2-binary", "asyncpg", "pg", "github.com/lib/pq", "github.com/jackc/pgx"), "imports": (r"(?:^|\n)\s*(?:from|import)\s+(?:psycopg|psycopg2|asyncpg)\b", r"github\.com/(?:lib/pq|jackc/pgx)", r"from\s+['\"]pg['\"]", r"require\(['\"]pg['\"]\)")},
+    "mysql": {"name": "MySQL", "category": "database_engine", "packages": ("pymysql", "aiomysql", "mysqlclient", "mysql", "mysql2", "github.com/go-sql-driver/mysql"), "imports": (r"(?:^|\n)\s*(?:from|import)\s+(?:pymysql|aiomysql|MySQLdb|mysqlclient)\b", r"from\s+['\"]mysql2?(?:/[\w-]+)*['\"]", r"require\(['\"]mysql2?(?:/[\w-]+)*['\"]\)", r"github\.com/go-sql-driver/mysql")},
+    "mongodb": {"name": "MongoDB", "category": "database_engine", "packages": ("pymongo", "motor", "mongodb"), "imports": (r"(?:^|\n)\s*(?:from|import)\s+(?:pymongo|motor)\b", r"from\s+['\"]mongodb(?:/[\w-]+)*['\"]", r"require\(['\"]mongodb(?:/[\w-]+)*['\"]\)")},
     "dynamodb": {"name": "DynamoDB", "category": "database_engine", "imports": (r"boto3.*dynamodb|@aws-sdk/client-dynamodb",)},
     "supabase": {"name": "Supabase", "category": "database_engine", "imports": (r"(?:^|\n)\s*(?:from|import)\s+supabase\b", r"from\s+['\"]@supabase/supabase-js['\"]")},
     "elasticsearch": {"name": "Elasticsearch", "category": "database_engine", "imports": (r"(?:^|\n)\s*(?:from|import)\s+elasticsearch\b", r"@elastic/elasticsearch")},
@@ -384,20 +384,27 @@ def _detect_tech_inventory(
             for pat in spec["imports"]:
                 m = re.search(pat, content)
                 if m:
-                    ln = content.count("\n", 0, m.start()) + 1
+                    ln = content.count("\n", 0, m.start()) + (2 if m.group(0).startswith("\n") else 1)
                     excerpt = lines[ln - 1].strip()[:140] if 1 <= ln <= len(lines) else ""
                     active_hits[key].append({"file": fpath, "line": ln, "excerpt": excerpt})
                     break
-        # Check URL-only Redis default string in config files without any redis driver import
-        if re.search(r"redis://", content, re.IGNORECASE) and not active_hits.get("redis"):
-            m = re.search(r"redis://[^\s\"']*", content, re.IGNORECASE)
-            if m:
-                ln = content.count("\n", 0, m.start()) + 1
-                config_only_hits["redis"].append({
-                    "file": fpath,
-                    "line": ln,
-                    "excerpt": "Redis URL default configuration found (credentials/value redacted)",
-                })
+        # Check URL-only DB/cache default strings in config files without any driver import (redacted!)
+        for _cfg_key, _cfg_label, _cfg_pat in (
+            ("redis", "Redis", r"redis://[^\s\"']*"),
+            ("postgresql", "PostgreSQL", r"postgres(?:ql)?(?:\+\w+)?://[^\s\"']*"),
+            ("mysql", "MySQL", r"mysql(?:\+\w+)?://[^\s\"']*"),
+            ("mongodb", "MongoDB", r"mongodb(?:\+srv)?://[^\s\"']*"),
+            ("sqlite", "SQLite", r"sqlite(?:\+\w+)?:///[^\s\"']*"),
+        ):
+            if not active_hits.get(_cfg_key):
+                _cm = re.search(_cfg_pat, content, re.IGNORECASE)
+                if _cm:
+                    _cln = content.count("\n", 0, _cm.start()) + 1
+                    config_only_hits[_cfg_key].append({
+                        "file": fpath,
+                        "line": _cln,
+                        "excerpt": f"{_cfg_label} URL default configuration found (credentials/value redacted)",
+                    })
 
     for fpath, content in test_files:
         if not content:
@@ -436,10 +443,23 @@ def _detect_tech_inventory(
         ev_active = active_hits.get(key, [])
         ev_test = test_hits.get(key, [])
         ev_cfg = config_only_hits.get(key, [])
-        decl_status = declared_map.get(key.lower())
-        decl_files = [{"file": mf, "line": 1, "excerpt": f"Declared in {mf}"} for mf in manifest_sources.get(key.lower(), [])]
+        pkg_aliases = [key.lower()] + [p.lower() for p in spec.get("packages", ())]
+        decl_status = next((declared_map[pa] for pa in pkg_aliases if pa in declared_map), None)
+        decl_files = [
+            {"file": mf, "line": 1, "excerpt": f"Declared in {mf}"}
+            for pa in pkg_aliases
+            for mf in manifest_sources.get(pa, [])
+        ]
+        # Deduplicate decl_files
+        seen_df: set[str] = set()
+        decl_files = [d for d in decl_files if not (d["file"] in seen_df or seen_df.add(d["file"]))]
 
-        if cat == "testing_framework" and (ev_test or ev_active or decl_status == "TEST_ONLY"):
+        # ORM-mediated DB driver: SQLAlchemy loads drivers (e.g., asyncpg, psycopg2-binary)
+        # via URL scheme without a direct `import asyncpg` in application Python code.
+        orm_active_in_src = bool(active_hits.get("sqlalchemy") or active_hits.get("prisma") or active_hits.get("typeorm") or active_hits.get("drizzle-orm"))
+        if cat == "database_engine" and not ev_active and ev_cfg and decl_status == "DECLARED_MANIFEST" and orm_active_in_src:
+            _upsert(name, cat, "ACTIVE_SOURCE", "STATIC_VERIFIED", ev_cfg + decl_files)
+        elif cat == "testing_framework" and (ev_test or ev_active or decl_status == "TEST_ONLY"):
             _upsert(name, cat, "TEST_ONLY", "STATIC_VERIFIED", ev_test + ev_active + decl_files)
         elif ev_active:
             _upsert(name, cat, "ACTIVE_SOURCE", "STATIC_VERIFIED", ev_active + decl_files)

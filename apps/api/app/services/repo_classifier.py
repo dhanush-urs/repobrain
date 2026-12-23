@@ -1467,7 +1467,10 @@ class RepoClassifier:
         edges = self.db.execute(
             select(DependencyEdge.source_file_id, DependencyEdge.target_file_id, File.path)
             .join(File, File.id == DependencyEdge.source_file_id)
-            .where(DependencyEdge.repository_id == repository_id)
+            .where(
+                DependencyEdge.repository_id == repository_id,
+                DependencyEdge.edge_type.in_(["import", "AST_IMPORT", "export"]),
+            )
             .limit(2000)  # cap for performance
         ).all()
 

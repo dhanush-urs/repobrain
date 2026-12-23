@@ -85,13 +85,18 @@ class RepositoryService:
         if existing:
             raise RepositoryExistsError(existing)
 
+        resolved_branch = payload.branch
+        if not resolved_branch:
+            from app.utils.git_utils import resolve_default_branch
+            resolved_branch = resolve_default_branch(canonical_url)
+
         repo_data = {
             "id": str(uuid4()),
             "repo_url": canonical_url,
             "name": name,
             "full_name": full_name,
             "owner": owner,
-            "branch": payload.branch,
+            "branch": resolved_branch,
             "status": "connected",
             "indexing_mode": None,
             "created_at": datetime.now(timezone.utc),

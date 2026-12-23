@@ -174,6 +174,7 @@ def _analyze_python_perf_ast(content: str, file_path: str) -> list[Finding]:
                         db_var_names.add(t.id.lower())
 
     def _walk_calls_in_loop(stmts: list[ast.stmt], loop_line: int) -> None:
+        src_lines = content.splitlines()
         stack: list[ast.AST] = list(stmts)
         while stack:
             node = stack.pop()
@@ -184,17 +185,50 @@ def _analyze_python_perf_ast(content: str, file_path: str) -> list[Finding]:
                 is_db, label = _is_real_db_call_in_python(node, has_orm_import, db_var_names)
                 if is_db:
                     call_line = getattr(node, "lineno", loop_line)
+                    ctx_window = "\n".join(src_lines[max(0, loop_line - 1):min(len(src_lines), call_line)]).lower()
+                    is_write_in_loop = any(
+                        kw in ctx_window
+                        for kw in (
+                            "sqlite_insert(", "pg_insert(", ".insert(", "insert(",
+                            ".update(", "update(", ".delete(", "delete(",
+                            "on_conflict_do_update", "on_conflict_do_nothing",
+                        )
+                    )
+                    if is_write_in_loop:
+                        finding_title = f"Potential DB write/upsert in loop (`{label}`) in `{file_path.rsplit('/', 1)[-1]}`"
+                        reason_text = (
+                            f"Static AST match: DB receiver call `{label}` executing an insert/update/delete/upsert "
+                            "inside a loop body (optimization opportunity; not runtime-confirmed)."
+                        )
+                        impact_text = (
+                            "Each iteration may issue an individual database write round-trip. "
+                            "Batch writes when loop size can grow large (verify at runtime)."
+                        )
+                        rec_text = "Consider executemany/bulk insert or batched multi-row upsert statements."
+                        tags_list = ["performance", "write-in-loop", "db-in-loop", "database", "static-inferred"]
+                    else:
+                        finding_title = f"Potential ORM/DB query in loop (`{label}`) in `{file_path.rsplit('/', 1)[-1]}`"
+                        reason_text = (
+                            f"Static AST match: ORM/DB receiver call `{label}` inside loop body "
+                            "(potential N+1 optimization opportunity; not runtime-confirmed)."
+                        )
+                        impact_text = (
+                            "Each loop iteration may issue a separate database round-trip "
+                            "(potential O(N) queries — verify at runtime)."
+                        )
+                        rec_text = "Batch the query before the loop (e.g., `WHERE id IN (...)`, eager loading via `selectinload`/`joinedload`)."
+                        tags_list = ["performance", "n+1", "db-in-loop", "database", "static-inferred"]
                     findings.append(Finding(
                         agent="performance",
-                        finding=f"Potential ORM/DB query in loop (`{label}`) in `{file_path.rsplit('/', 1)[-1]}`",
-                        severity="high",
+                        finding=finding_title,
+                        severity="medium",
                         evidence=[
                             Evidence(
                                 file=file_path,
                                 start_line=call_line,
                                 end_line=call_line,
                                 source_excerpt=_get_snippet(content, call_line),
-                                reason=f"Static AST match: ORM/DB receiver call `{label}` inside loop body (potential N+1; not runtime-confirmed).",
+                                reason=reason_text,
                             ),
                             Evidence(
                                 file=file_path,
@@ -204,9 +238,9 @@ def _analyze_python_perf_ast(content: str, file_path: str) -> list[Finding]:
                                 reason="Enclosing loop statement",
                             ),
                         ],
-                        impact="Each loop iteration may issue a separate database round-trip (potential O(N) queries — verify at runtime).",
-                        recommendation="Batch the query before the loop (e.g., `WHERE id IN (...)`, eager loading via `selectinload`/`joinedload`).",
-                        tags=["performance", "n+1", "database", "static-inferred"],
+                        impact=impact_text,
+                        recommendation=rec_text,
+                        tags=tags_list,
                     ))
             stack.extend(ast.iter_child_nodes(node))
 

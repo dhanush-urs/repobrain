@@ -87,11 +87,17 @@ class DependencyAgentV2:
             }
 
         # ── Build forward and reverse adjacency lists ─────────────────────────
+        # Only actual module-import/export edges participate in import coupling
+        # and circular-dependency analysis (exclude synthetic HTTP/UI edges such
+        # as inferred_api / route_responds_to_frontend).
+        _MODULE_EDGE_TYPES = frozenset({"import", "AST_IMPORT", "export"})
         fwd: dict[str, set[str]] = defaultdict(set)   # src → targets (imports)
         rev: dict[str, set[str]] = defaultdict(set)   # tgt → sources (dependents)
         edge_by_src_tgt: dict[tuple[str, str], DependencyEdge] = {}
 
         for edge in edges:
+            if (edge.edge_type or "").strip() not in _MODULE_EDGE_TYPES:
+                continue
             src = file_map.get(edge.source_file_id or "")
             tgt = file_map.get(edge.target_file_id or "")
             if not src or not tgt or src.path == tgt.path:

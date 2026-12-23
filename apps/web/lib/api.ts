@@ -153,7 +153,7 @@ export async function getOverviewInsights(repoId: string): Promise<import("@/lib
 
 export async function createRepository(payload: {
   repo_url: string;
-  branch: string;
+  branch?: string;
 }): Promise<Repository> {
   const url = `${API_BASE_URL}/repos`;
   const res = await fetch(url, {

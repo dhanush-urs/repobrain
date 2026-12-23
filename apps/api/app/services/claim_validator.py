@@ -89,7 +89,11 @@ class DeterministicClaimValidator:
         answer: str,
         claims: List[Dict[str, Any]],
         evidence_pack: EvidencePackContext,
-        gated_evidence: List[Evidence]
+        gated_evidence: List[Evidence],
+        *,
+        file_line_counts: Optional[Dict[str, int]] = None,
+        expected_repo_id: Optional[str] = None,
+        expected_commit_sha: Optional[str] = None,
     ) -> ValidationResult:
         """
         Validate all claims against evidence pack.
@@ -99,10 +103,17 @@ class DeterministicClaimValidator:
             claims: List of claims from LLM (with text, state, evidence)
             evidence_pack: EvidencePackContext with citation map and formatted evidence
             gated_evidence: Original gated evidence list for additional context
+            file_line_counts: Optional map of repo-relative path -> total line count
+            expected_repo_id: Optional repository ID for cross-repo citation rejection
+            expected_commit_sha: Optional commit SHA for stale citation rejection
             
         Returns:
             ValidationResult with validated claims and statistics
         """
+        self._file_line_counts = file_line_counts or {}
+        self._expected_repo_id = expected_repo_id
+        self._expected_commit_sha = expected_commit_sha
+
         # Build citation lookup from evidence pack
         self._build_citation_lookup(evidence_pack, gated_evidence)
         
@@ -263,7 +274,11 @@ class DeterministicClaimValidator:
                     return False, "Evidence is unittest.mock.patch, not an HTTP PATCH route"
                 method_hit = bool(re.search(rf"(@\w+\.{method}\s*\(|export\s+(?:async\s+)?function\s+{method.upper()}|method['\"]?\s*[:=]\s*['\"]{method})", corpus, re.I))
                 path_parts = [seg for seg in norm_rpath.split("/") if seg and seg != "{p}"]
-                path_hit = (rpath.lower() in cl) or (bool(path_parts) and all(seg in cl for seg in path_parts[-2:]))
+                if not path_parts:
+                    path_hit = rpath == "/" and bool(re.search(rf"\.{method}\s*\(\s*['\"]\/['\"]", corpus, re.I))
+                else:
+                    # Require ALL static path segments (catches wrong router prefixes like /v2/sessions vs /api/v1/sessions!)
+                    path_hit = (rpath.lower() in cl) or all(re.search(rf"(?:/|['\"]){re.escape(seg)}(?:/|['\"]|\?|$)", cl) for seg in path_parts)
                 if method_hit and path_hit:
                     return True, f"Verified {method.upper()} route declaration and path in source"
                 return False, f"Source evidence does not confirm HTTP {method.upper()} {rpath}"
@@ -271,20 +286,30 @@ class DeterministicClaimValidator:
             if claim_type == "database":
                 if not exec_evs:
                     return False, "Database claim requires executable driver/config/import evidence, not docs/logs"
+                # Strip Python/JS comment lines before checking driver imports so `# import psycopg2` never verifies!
+                non_comment_lines = [
+                    ln for ln in corpus.splitlines()
+                    if not ln.lstrip().startswith(("#", "//", "/*", "*"))
+                ]
+                active_corpus = "\n".join(non_comment_lines)
+                active_cl = active_corpus.lower()
                 active_pat = re.compile(
-                    r"(?:from|import)\s+(?:sqlite3|aiosqlite|psycopg|psycopg2|asyncpg|pymongo|motor|redis|aioredis|ioredis)|"
-                    r"create_async_engine|create_engine|sqlite_insert|sqlite\+aiosqlite://|postgresql(?:\+\w+)?://|"
-                    r"sqlalchemy\.dialects|mongoose\.connect|new\s+PrismaClient",
+                    r"(?:^|\n)\s*(?:from|import)\s+(?:sqlite3|aiosqlite|psycopg|psycopg2|asyncpg|pymysql|aiomysql|pymongo|motor|redis|aioredis|ioredis)|"
+                    r"\b(?:create_async_engine|create_engine|sqlite_insert|mongoose\.connect|new\s+PrismaClient|MongoClient|AsyncIOMotorClient|redis\.Redis|Redis\.from_url)\b|"
+                    r"sqlalchemy\.dialects",
                     re.I,
                 )
-                default_only = re.search(r"redis://localhost|postgres://localhost", cl) and not re.search(r"(?:from|import)\s+(?:redis|aioredis|psycopg|asyncpg)", corpus)
-                if default_only and "default" not in tl and "config" not in tl and "not active" not in tl:
+                default_only = bool(re.search(r"(?:redis|postgres|postgresql|mysql|mongodb)(?:\+\w+)?://", active_cl)) and not active_pat.search(active_corpus)
+                if default_only and not any(k in tl for k in ("default", "config", "not active", "unused", "unconfirmed")):
                     return False, "Evidence shows only a configuration URL default string, not active database/cache usage"
-                if active_pat.search(corpus):
+                if active_pat.search(active_corpus):
+                    # Guard against claiming an unused/negated database is active
+                    if re.search(r"\b(?:does not use|not used|disabled|unused|removed)\b", active_cl) and not any(k in tl for k in ("not ", "unused", "disabled", "does not")):
+                        return False, "Source evidence contradicts active database usage claim"
                     return True, "Active driver/engine/import evidence confirmed"
-                if default_only and ("default" in tl or "not active" in tl or "no driver" in tl):
+                if default_only and any(k in tl for k in ("default", "not active", "no driver", "unused", "unconfirmed")):
                     return True, "Configuration default confirmed accurately as unconfirmed/non-active"
-                return False, "No driver import, engine initialization, or active database usage in evidence"
+                return False, "No active driver import, engine initialization, or database usage in non-comment source"
 
             if claim_type == "execution":
                 if not exec_evs:
@@ -316,16 +341,41 @@ class DeterministicClaimValidator:
 
             return True, "General claim checked against cited evidence"
 
-        # Filter cited evidence against generated summaries & invalid line bounds
+        # Filter cited evidence against generated summaries, wrong repo/commit, & invalid line bounds
+        file_line_counts = getattr(self, "_file_line_counts", None) or {}
+        expected_repo_id = getattr(self, "_expected_repo_id", None)
+        expected_commit_sha = getattr(self, "_expected_commit_sha", None)
+
+        def _is_valid_line_range(ef: str, ls: Any, le: Any) -> bool:
+            if ls is None:
+                return True
+            try:
+                ls_i = int(ls)
+                le_i = int(le) if le is not None else ls_i
+            except (TypeError, ValueError):
+                return False
+            if ls_i < 1 or le_i < ls_i:
+                return False
+            max_lines = file_line_counts.get(ef)
+            if max_lines is not None and (ls_i > max_lines or le_i > max_lines):
+                return False
+            return True
+
         cleaned_cited = []
         for ev in (cited_evidence or []):
             if isinstance(ev, dict):
                 ef = str(ev.get("file", "") or "")
                 ls = ev.get("line") or ev.get("start_line")
                 le = ev.get("line_end") or ev.get("end_line")
+                ev_repo = ev.get("repository_id") or ev.get("repo_id")
+                ev_sha = ev.get("commit_sha")
                 if _is_generated_summary_file(ef):
                     continue
-                if ls is not None and (int(ls) < 1 or (le is not None and int(le) < int(ls))):
+                if expected_repo_id and ev_repo and str(ev_repo) != str(expected_repo_id):
+                    continue
+                if expected_commit_sha and ev_sha and str(ev_sha) != str(expected_commit_sha):
+                    continue
+                if not _is_valid_line_range(ef, ls, le):
                     continue
                 cleaned_cited.append(ev)
             else:
@@ -365,10 +415,8 @@ class DeterministicClaimValidator:
             # Try to find by exact file match in evidence_refs
             if ev_file in self.file_to_ref:
                 matched_ref = self.file_to_ref[ev_file]
-                # Validate line bounds on matched_ref
-                if matched_ref.line is not None and (
-                    matched_ref.line < 1 or (matched_ref.line_end is not None and matched_ref.line_end < matched_ref.line)
-                ):
+                # Validate line bounds (including actual file length when provided)
+                if not _is_valid_line_range(matched_ref.file, matched_ref.line, matched_ref.line_end):
                     matched_ref = None
                 else:
                     matched_evidence_list = self.file_to_evidence_list.get(ev_file, [])
@@ -382,9 +430,7 @@ class DeterministicClaimValidator:
             if not matched_ref:
                 for ref_file, ref in self.file_to_ref.items():
                     if ev_file and (ref_file.endswith(ev_file) or ev_file.endswith(ref_file)):
-                        if ref.line is not None and (
-                            ref.line < 1 or (ref.line_end is not None and ref.line_end < ref.line)
-                        ):
+                        if not _is_valid_line_range(ref.file, ref.line, ref.line_end):
                             continue
                         matched_ref = ref
                         matched_evidence_list = self.file_to_evidence_list.get(ref_file, [])
@@ -1181,8 +1227,20 @@ def validate_claims(
     answer: str,
     claims: List[Dict[str, Any]],
     evidence_pack: EvidencePackContext,
-    gated_evidence: List[Evidence]
+    gated_evidence: List[Evidence],
+    *,
+    file_line_counts: Optional[Dict[str, int]] = None,
+    expected_repo_id: Optional[str] = None,
+    expected_commit_sha: Optional[str] = None,
 ) -> ValidationResult:
     """Convenience function to validate claims."""
     validator = DeterministicClaimValidator()
-    return validator.validate(answer, claims, evidence_pack, gated_evidence)
+    return validator.validate(
+        answer,
+        claims,
+        evidence_pack,
+        gated_evidence,
+        file_line_counts=file_line_counts,
+        expected_repo_id=expected_repo_id,
+        expected_commit_sha=expected_commit_sha,
+    )

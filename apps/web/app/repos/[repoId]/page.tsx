@@ -1,5 +1,5 @@
 import { OverviewContent } from "@/components/repo/OverviewContent";
-import { getRepository } from "@/lib/api";
+import { getOverviewInsights, getRepository } from "@/lib/api";
 import { Github, GitBranch } from "lucide-react";
 import { notFound } from "next/navigation";
 import type { SystemSignal } from "@/components/repo/SystemSignals";
@@ -24,6 +24,11 @@ export default async function RepoOverviewPage({ params }: Props) {
   }
 
   if (!repo) return notFound();
+
+  const initialInsights =
+    (repo.status || "").toLowerCase() === "ready"
+      ? await getOverviewInsights(repoId).catch(() => null)
+      : null;
 
   const repoName =
     repo.repo_url?.split("/").pop()?.replace(".git", "") || "Unknown Repository";
@@ -76,7 +81,7 @@ export default async function RepoOverviewPage({ params }: Props) {
         <OverviewContent
           repoId={repoId}
           initialRepo={repo}
-          initialInsights={null}
+          initialInsights={initialInsights}
           initialSignals={initialSignals}
         />
 

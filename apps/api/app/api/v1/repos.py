@@ -78,8 +78,8 @@ def create_repo(payload: RepoCreateRequest, db: Session = Depends(get_db)):
     try:
         from app.services.ask_repo_pipeline import invalidate_ask_cache
         from app.services.canonical_intelligence import invalidate_canonical_intelligence
-        invalidate_ask_cache(repo_id)
-        invalidate_canonical_intelligence(repo_id)
+        invalidate_ask_cache(repo.id)
+        invalidate_canonical_intelligence(repo.id)
     except Exception:
         pass
 
@@ -323,7 +323,7 @@ def get_repos(db: Session = Depends(get_db)):
             repo_url=repo.repo_url,
             name=repo.name,
             owner=owner,
-            default_branch=repo.default_branch or "main",
+            default_branch=repo.default_branch,
             status=repo.status,
             current_stage=_STAGE_LABELS.get(repo.status, repo.status),
             total_files=live_total,
@@ -417,7 +417,7 @@ def get_repo(repo_id: str, db: Session = Depends(get_db)):
         repo_url=repo.repo_url,
         name=repo.name,
         owner=owner,
-        default_branch=repo.default_branch or "main",
+        default_branch=repo.default_branch,
         status=repo.status,
         current_stage=_STAGE_LABELS.get(repo.status, repo.status),
         total_files=total_files,

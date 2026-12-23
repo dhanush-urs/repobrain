@@ -216,7 +216,9 @@ class AskRepoPipeline:
             raise Exception(llm_error)
 
         # 9. Verification (Critic) - using EvidencePack for deterministic validation
-        answer_clean, claims_verified, valid_citations = self._verify_claims(answer_raw, claims_raw, gated_evidence, pack_context)
+        answer_clean, claims_verified, valid_citations = self._verify_claims(
+            answer_raw, claims_raw, gated_evidence, pack_context, repo_id=repo_id
+        )
 
         # 10. Final Formatting
         confidence = self._compute_confidence(valid_citations, gated_evidence, claims_verified)
@@ -355,8 +357,30 @@ class AskRepoPipeline:
             r"\b(what|which)\s+(database|db|orm)\b|\bdatabase\s+is\s+used\b|\b(?:is|does)\b.*\bredis\b|\bredis\s+used\b",
             ql,
         ))
+        is_purpose_q = bool(re.search(
+            r"\b(what\s+does\s+this\s+(?:repo|repository|project|codebase|app)\s+do|purpose\s+of\s+this\s+(?:repo|repository|project)|summarize\s+this\s+(?:repo|repository|project)|overview\s+of\s+this\s+(?:repo|repository|project))\b",
+            ql,
+        ))
+        is_workflow_q = bool(re.search(
+            r"\b(langgraph|stategraph|workflow\s+graph|explain\s+the\s+.*workflow|what\s+happens\s+when\s+a?\s*.*request\s+is\s+submitted|trace\s+the\s+.*request)\b",
+            ql,
+        ))
+        impact_file_match = re.search(
+            r"(?:affected|impact(?:ed)?|depend(?:s|ents?)|breaks?)\b.*?\b([A-Za-z0-9_./-]+\.(?:py|ts|tsx|js|jsx|go|java))\b",
+            query,
+            re.IGNORECASE,
+        )
+        is_impact_q = bool(impact_file_match)
+        is_issues_q = bool(re.search(
+            r"\b(security|performance|reliability|quality)\b.*\b(issues?|findings?|vulnerabilit|problems?|warnings?)\b|\bwhat\s+(?:issues|findings|bugs|vulnerabilities)\b",
+            ql,
+        ))
+        is_rebuild_q = bool(re.search(
+            r"\b(how\s+can\s+this\s+(?:repo|repository|project|app)\s+be\s+rebuilt|rebuild\s+this\s+(?:repo|repository|project)|reconstruct\s+this|blueprint\s+for\s+this)\b",
+            ql,
+        ))
 
-        if not (is_route_q or is_stack_q or is_db_q):
+        if not (is_route_q or is_stack_q or is_db_q or is_purpose_q or is_workflow_q or is_impact_q or is_issues_q or is_rebuild_q):
             return None
 
         try:
@@ -670,6 +694,306 @@ class AskRepoPipeline:
                 "provider": "canonical_intelligence",
                 "brain_used": True,
                 "brain_context_types": ["canonical_stack", "canonical_entrypoints", "canonical_workflows"],
+                "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
+            }
+
+        # ── D. Repository Purpose / Overview ───────────────────────────────────
+        if is_purpose_q:
+            cl = ci["classification"]
+            m = ci["metrics"]
+            eps = ci.get("entrypoints") or {}
+            rinv = ci["routes"]["counts"]
+            dbs = ci.get("databases") or []
+            wfs = ci.get("workflows") or []
+            tbc = ci.get("technologies_by_category") or {}
+            fw_names = [
+                t["name"]
+                for c in ("frontend_framework", "backend_framework", "workflow_orchestration", "orm")
+                for t in tbc.get(c, [])
+                if t.get("usage_status") == "ACTIVE_SOURCE"
+            ]
+            lines = [
+                f"**{ci['repository_name']}** is classified as a **{cl['repository_type'].replace('_', ' ').title()}** ({cl['architecture_pattern']}).",
+                "",
+            ]
+            if cl.get("purpose"):
+                lines.extend([cl["purpose"], ""])
+            if fw_names:
+                lines.append(f"- **Active Stack:** {', '.join(dict.fromkeys(fw_names))}")
+            if dbs:
+                lines.append(f"- **Active Database(s):** {', '.join(d['name'] for d in dbs)}")
+            prim_ep = eps.get("primary_entrypoint") if isinstance(eps, dict) else None
+            if prim_ep and prim_ep.get("path"):
+                lines.append(f"- **Primary Entrypoint:** `{prim_ep['path']}` ({prim_ep.get('role', 'entrypoint')})")
+            lines.append(
+                f"- **Scope:** {m['discovered_files']} discovered files ({m['source_files']} production source, "
+                f"{m['test_files']} test), {m['symbols']} symbols, {rinv['distinct_logical_operations']} logical API operation(s)"
+                + (f", {len(wfs)} workflow graph(s)" if wfs else "")
+                + "."
+            )
+            citations = []
+            claims = []
+            for ev in (cl.get("evidence") or [])[:4]:
+                claims.append({"text": str(ev), "state": "STATIC_VERIFIED", "verified": True, "confidence": 0.9, "evidence": []})
+            if prim_ep and prim_ep.get("path"):
+                citations.append({"file": prim_ep["path"], "path": prim_ep["path"], "start_line": 1, "end_line": 1, "snippet": "Primary production entrypoint candidate", "score": 1.0})
+            for db_item in dbs[:2]:
+                ev0 = (db_item.get("evidence") or [{}])[0]
+                if ev0.get("file"):
+                    citations.append({"file": ev0["file"], "path": ev0["file"], "start_line": ev0.get("line", 1), "end_line": ev0.get("line", 1), "snippet": str(ev0.get("excerpt") or "")[:140], "score": 1.0})
+            return {
+                "question": query,
+                "answer": "\n".join(lines).strip(),
+                "mode": "grounded",
+                "response_state": "SUCCESS",
+                "confidence": 0.9,
+                "confidence_label": "high",
+                "claims": claims,
+                "citations": citations,
+                "sources": [{"path": c["file"], "score": 1.0} for c in citations],
+                "generation_source": "deterministic_verified",
+                "llm_model": None,
+                "provider": "canonical_intelligence",
+                "brain_used": True,
+                "brain_context_types": ["canonical_classification", "canonical_metrics"],
+                "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
+            }
+
+        # ── E. Workflow / LangGraph / Request Lifecycle ────────────────────────
+        if is_workflow_q:
+            wfs = ci.get("workflows") or []
+            rinv = ci.get("routes") or {}
+            be_routes = rinv.get("backend_routes") or []
+            px_routes = rinv.get("frontend_proxy_routes") or []
+            if not wfs and not be_routes:
+                return None
+            lines = []
+            citations = []
+            claims = []
+            if px_routes or be_routes:
+                lines.append("**Request Entry Flow (Static)**")
+                for r in px_routes[:2]:
+                    tgt = f" → `{r['proxy_target']}`" if r.get("proxy_target") else ""
+                    lines.append(f"- Proxy `{r['method']} {r['effective_path']}` (`{r['file_path']}:{r['start_line']}`){tgt}")
+                    citations.append({"file": r["file_path"], "path": r["file_path"], "start_line": r["start_line"], "end_line": r.get("end_line", r["start_line"]), "snippet": "Frontend proxy route", "score": 1.0})
+                for r in be_routes[:3]:
+                    lines.append(f"- Handler `{r['method']} {r['effective_path']}` → `{r.get('handler') or 'handler'}` (`{r['file_path']}:{r['start_line']}`)")
+                    citations.append({"file": r["file_path"], "path": r["file_path"], "start_line": r["start_line"], "end_line": r.get("end_line", r["start_line"]), "snippet": "Backend route handler", "score": 1.0})
+                lines.append("")
+            if wfs:
+                lines.append(f"**Statically Extracted Workflow Graphs ({len(wfs)})**")
+                for wf in wfs[:3]:
+                    nodes = wf.get("nodes") or []
+                    edges = wf.get("edges") or []
+                    conds = wf.get("conditional_edges") or []
+                    lines.append(
+                        f"- **`{wf.get('graph_var', 'graph')}`** (`{wf.get('file_path')}:{wf.get('start_line', 1)}`, "
+                        f"state `{wf.get('state_schema') or 'unknown'}`): **{len(nodes)} nodes**, **{len(edges)} direct edges**, **{len(conds)} conditional edge(s)**"
+                    )
+                    if nodes:
+                        node_strs = [f"`{n.get('name')}`" for n in nodes[:20]]
+                        lines.append("  - Nodes: " + ", ".join(node_strs))
+                    if edges:
+                        edge_strs = [f"`{e.get('from') or e.get('source')} → {e.get('to') or e.get('target')}`" for e in edges[:12]]
+                        lines.append(f"  - Direct transitions: {', '.join(edge_strs)}")
+                    for ce in conds[:5]:
+                        tgts = ce.get("targets") or ce.get("mapping") or []
+                        lines.append(f"  - Conditional branch from `{ce.get('from') or ce.get('source')}` via `{ce.get('router') or ce.get('condition') or 'router'}` → `{tgts}`")
+                    citations.append({"file": wf["file_path"], "path": wf["file_path"], "start_line": wf.get("start_line", 1), "end_line": wf.get("start_line", 1), "snippet": f"StateGraph({wf.get('state_schema')})", "score": 1.0})
+                    claims.append({
+                        "text": f"Workflow graph `{wf.get('graph_var', 'graph')}` in {wf['file_path']}:{wf.get('start_line', 1)} registers {len(nodes)} node(s), {len(edges)} edge(s), and {len(conds)} conditional edge(s).",
+                        "state": "STATIC_VERIFIED",
+                        "verified": True,
+                        "confidence": 0.92,
+                        "evidence": [{"file": wf["file_path"], "start_line": wf.get("start_line", 1), "end_line": wf.get("start_line", 1), "type": "workflow_graph", "commit_sha": sha}],
+                    })
+                lines.append("\n_Note: Conditional transitions are statically extracted; actual runtime execution order depends on request inputs and agent outcomes._")
+            return {
+                "question": query,
+                "answer": "\n".join(lines).strip(),
+                "mode": "grounded",
+                "response_state": "SUCCESS",
+                "confidence": 0.9,
+                "confidence_label": "high",
+                "claims": claims,
+                "citations": citations[:10],
+                "sources": [{"path": c["file"], "score": 1.0} for c in citations[:10]],
+                "generation_source": "deterministic_verified",
+                "llm_model": None,
+                "provider": "canonical_intelligence",
+                "brain_used": True,
+                "brain_context_types": ["canonical_workflows", "canonical_routes"],
+                "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
+            }
+
+        # ── F. Change Impact Analysis for a File Path ──────────────────────────
+        if is_impact_q and impact_file_match:
+            from collections import defaultdict, deque
+            from app.db.models.dependency_edge import DependencyEdge
+            from app.parsers.file_classifier import classify_source_role
+            target_hint = impact_file_match.group(1).replace("\\", "/")
+            all_files = self.db.execute(select(File.id, File.path).where(File.repository_id == repo_id)).all()
+            id_to_path = {fid: fp for fid, fp in all_files}
+            target_matches = [fp for _, fp in all_files if fp == target_hint or fp.endswith("/" + target_hint)]
+            if target_matches:
+                target_path = sorted(target_matches, key=len)[0]
+                dep_edges = self.db.execute(
+                    select(DependencyEdge.source_file_id, DependencyEdge.target_file_id).where(
+                        DependencyEdge.repository_id == repo_id,
+                        DependencyEdge.edge_type.in_(["import", "AST_IMPORT", "export"]),
+                    )
+                ).all()
+                rev_adj: dict[str, set[str]] = defaultdict(set)
+                for sid, tid in dep_edges:
+                    sp, tp = id_to_path.get(sid), id_to_path.get(tid)
+                    if sp and tp and sp != tp and classify_source_role(sp) == "production" and classify_source_role(tp) == "production":
+                        rev_adj[tp].add(sp)
+                direct = sorted(rev_adj.get(target_path, set()))
+                visited: set[str] = set()
+                q_bfs: deque[tuple[str, int]] = deque([(target_path, 0)])
+                while q_bfs:
+                    cur, d = q_bfs.popleft()
+                    if d >= 4:
+                        continue
+                    for dep in rev_adj.get(cur, set()):
+                        if dep not in visited and dep != target_path:
+                            visited.add(dep)
+                            q_bfs.append((dep, d + 1))
+                transitive = sorted(visited - set(direct))
+                lines = [
+                    f"**Predicted Static Change Impact for `{target_path}`** (import/export dependency edges only; excludes synthetic HTTP edges):",
+                    f"- **Direct dependents ({len(direct)}):** " + (", ".join(f"`{p}`" for p in direct[:15]) if direct else "None detected"),
+                ]
+                if transitive:
+                    lines.append(f"- **Additional transitive dependents ({len(transitive)}, depth ≤ 4):** " + ", ".join(f"`{p}`" for p in transitive[:15]))
+                lines.append("\n_Static prediction only — dynamic imports or runtime reflection are not guaranteed to be captured._")
+                citations = [{"file": p, "path": p, "start_line": 1, "end_line": 1, "snippet": f"Imports {target_path}", "score": 0.95} for p in ([target_path] + direct[:8])]
+                return {
+                    "question": query,
+                    "answer": "\n".join(lines),
+                    "mode": "grounded",
+                    "response_state": "SUCCESS",
+                    "confidence": 0.88,
+                    "confidence_label": "high",
+                    "claims": [{"text": f"{target_path} has {len(direct)} direct and {len(transitive)} additional transitive production dependent(s).", "state": "STATIC_VERIFIED", "verified": True, "confidence": 0.88, "evidence": [{"file": target_path, "start_line": 1, "end_line": 1, "type": "dependency_graph", "commit_sha": sha}]}],
+                    "citations": citations,
+                    "sources": [{"path": c["file"], "score": 0.95} for c in citations],
+                    "generation_source": "deterministic_verified",
+                    "llm_model": None,
+                    "provider": "canonical_intelligence",
+                    "brain_used": True,
+                    "brain_context_types": ["impact_reverse_index"],
+                    "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
+                }
+
+        # ── G. Persisted Agent Findings (Security / Performance / Reliability) ──
+        if is_issues_q:
+            import json as _json
+            from app.db.models.agent_result import AgentResult
+            ar = self.db.scalar(select(AgentResult).where(AgentResult.repository_id == repo_id))
+            if ar and ar.result_json and ar.status in ("completed", "partial"):
+                data = _json.loads(ar.result_json)
+                av2 = data.get("agents_v2") or {}
+                want_cats = [c for c in ("security", "performance", "reliability", "quality", "dependency", "architecture") if c in ql]
+                if not want_cats:
+                    want_cats = ["security", "performance", "reliability"]
+                lines = [f"**Persisted Multi-Agent Analysis Findings** (run status: `{ar.status}`):"]
+                citations = []
+                claims = []
+                for cat in want_cats:
+                    fl = (av2.get(cat) or {}).get("findings") or []
+                    lines.append(f"\n**{cat.title()} ({len(fl)} finding(s))**")
+                    if not fl:
+                        lines.append("- No findings recorded.")
+                        continue
+                    for f in fl[:8]:
+                        ev0 = (f.get("evidence") or [{}])[0]
+                        loc = f"{ev0.get('file')}:{ev0.get('start_line', 1)}" if ev0.get("file") else "repository"
+                        lines.append(f"- **[{str(f.get('severity', 'info')).upper()}]** {f.get('finding')} (`{loc}`)")
+                        if ev0.get("file"):
+                            citations.append({"file": ev0["file"], "path": ev0["file"], "start_line": int(ev0.get("start_line") or 1), "end_line": int(ev0.get("end_line") or ev0.get("start_line") or 1), "snippet": str(ev0.get("reason") or "")[:140], "score": 0.9})
+                            claims.append({"text": f"{f.get('finding')} ({loc})", "state": str(f.get("classification") or "INFERENCE"), "verified": f.get("verified") == "VERIFIED", "confidence": float(f.get("confidence") or 50) / 100.0, "evidence": [{"file": ev0["file"], "start_line": int(ev0.get("start_line") or 1), "end_line": int(ev0.get("end_line") or ev0.get("start_line") or 1), "type": "agent_finding", "commit_sha": sha}]})
+                lines.append("\n_Static analysis findings are optimization/review candidates, not runtime-confirmed exploits or latency regressions._")
+                return {
+                    "question": query,
+                    "answer": "\n".join(lines),
+                    "mode": "grounded",
+                    "response_state": "SUCCESS",
+                    "confidence": 0.85,
+                    "confidence_label": "high",
+                    "claims": claims[:16],
+                    "citations": citations[:12],
+                    "sources": [{"path": c["file"], "score": 0.9} for c in citations[:12]],
+                    "generation_source": "deterministic_verified",
+                    "llm_model": None,
+                    "provider": "persisted_agent_results",
+                    "brain_used": True,
+                    "brain_context_types": ["agent_results"],
+                    "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
+                }
+
+        # ── H. Rebuild / Reconstruction Blueprint Summary ──────────────────────
+        if is_rebuild_q:
+            cl = ci["classification"]
+            eps = ci.get("entrypoints") or {}
+            deps = ci.get("dependencies") or {}
+            scripts = ci.get("manifest_scripts") or []
+            dbs = ci.get("databases") or []
+            wfs = ci.get("workflows") or []
+            rinv = ci["routes"]["counts"]
+            tbc = ci.get("technologies_by_category") or {}
+            lines = [
+                f"**Rebuild Guide for {ci['repository_name']}** (`{cl['repository_type'].replace('_', ' ').title()}` — {cl['architecture_pattern']})",
+                "",
+                "1. **Core Components & Stack**",
+            ]
+            for cat, label in (
+                ("frontend_framework", "Frontend"),
+                ("backend_framework", "Backend"),
+                ("workflow_orchestration", "Orchestration"),
+                ("validation_library", "Validation"),
+                ("orm", "ORM"),
+                ("database_engine", "Database Engine"),
+                ("testing_framework", "Testing Frameworks Detected"),
+            ):
+                active_names = [t["name"] for t in tbc.get(cat, []) if t.get("usage_status") in ("ACTIVE_SOURCE", "TEST_ONLY")]
+                if active_names:
+                    lines.append(f"   - {label}: {', '.join(active_names)}")
+            prim_ep = eps.get("primary_entrypoint") if isinstance(eps, dict) else None
+            if prim_ep and prim_ep.get("path"):
+                lines.append(f"2. **Production Entrypoint:** `{prim_ep['path']}`")
+            if rinv["distinct_logical_operations"]:
+                lines.append(f"3. **API Surface:** Recreate {rinv['distinct_logical_operations']} logical operation(s) ({rinv['backend_routes']} backend, {rinv['frontend_proxy_routes']} proxy).")
+            if wfs:
+                lines.append(f"4. **Workflow Graph:** Rebuild {len(wfs)} statically extracted graph(s) (see Blueprint & Flows pages for node/edge specs).")
+            if dbs:
+                for d in dbs[:2]:
+                    tbls = f" (tables: {', '.join(d['tables'])})" if d.get("tables") else ""
+                    lines.append(f"5. **Persistence:** {d['name']}{tbls}")
+            if scripts:
+                lines.append("6. **Manifest Scripts:** " + ", ".join(f"`{s['name']}` (`{s['command']}` in `{s['file']}`)" for s in scripts[:6]))
+            if deps.get("direct"):
+                lines.append("7. **Direct Dependencies (sample):** " + ", ".join(f"`{x}`" for x in deps["direct"][:15]))
+            citations = []
+            if prim_ep and prim_ep.get("path"):
+                citations.append({"file": prim_ep["path"], "path": prim_ep["path"], "start_line": 1, "end_line": 1, "snippet": "Production entrypoint", "score": 1.0})
+            for s in scripts[:2]:
+                citations.append({"file": s["file"], "path": s["file"], "start_line": 1, "end_line": 1, "snippet": f"{s['name']}: {s['command']}", "score": 0.95})
+            return {
+                "question": query,
+                "answer": "\n".join(lines),
+                "mode": "grounded",
+                "response_state": "SUCCESS",
+                "confidence": 0.88,
+                "confidence_label": "high",
+                "claims": [{"text": f"Architecture blueprint reconstructed from canonical manifest, entrypoint, route, and workflow evidence for {ci['repository_name']}.", "state": "STATIC_VERIFIED", "verified": True, "confidence": 0.88, "evidence": [{"file": prim_ep["path"], "start_line": 1, "end_line": 1, "type": "entrypoint", "commit_sha": sha}] if prim_ep and prim_ep.get("path") else []}],
+                "citations": citations,
+                "sources": [{"path": c["file"], "score": 1.0} for c in citations],
+                "generation_source": "deterministic_verified",
+                "llm_model": None,
+                "provider": "canonical_intelligence",
+                "brain_used": True,
+                "brain_context_types": ["canonical_blueprint", "canonical_dependencies"],
                 "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
             }
 
@@ -2015,7 +2339,7 @@ CRITICAL RULES:
                 break
         return claims
 
-    def _verify_claims(self, answer: str, claims: list, evidence: List[Evidence], pack_context=None) -> tuple[str, list, List[str]]:
+    def _verify_claims(self, answer: str, claims: list, evidence: List[Evidence], pack_context=None, repo_id: str | None = None) -> tuple[str, list, List[str]]:
         # Use provided EvidencePack or build minimal one
         if pack_context is None:
             from app.services.evidence_gate import ScoredEvidence
@@ -2036,8 +2360,35 @@ CRITICAL RULES:
                 retrieval_priority="verified_first"
             )
         
+        file_line_counts: dict[str, int] = {}
+        commit_sha: str | None = None
+        if repo_id:
+            try:
+                cited_paths = list({e.file for e in evidence if e.file and not e.file.startswith("[")})
+                if cited_paths:
+                    rows = self.db.execute(
+                        select(File.path, File.line_count).where(
+                            File.repository_id == repo_id, File.path.in_(cited_paths)
+                        )
+                    ).all()
+                    file_line_counts = {p: int(lc) for p, lc in rows if lc is not None}
+                snap = self.db.scalar(
+                    select(RepoSnapshot).where(RepoSnapshot.repository_id == repo_id).order_by(RepoSnapshot.created_at.desc()).limit(1)
+                )
+                commit_sha = snap.commit_sha if snap else None
+            except Exception:
+                pass
+
         # Validate claims using deterministic validator
-        validation_result = validate_claims(answer, claims, pack_context, evidence)
+        validation_result = validate_claims(
+            answer,
+            claims,
+            pack_context,
+            evidence,
+            file_line_counts=file_line_counts,
+            expected_repo_id=repo_id,
+            expected_commit_sha=commit_sha,
+        )
         
         # Convert to expected format
         verified_claims = []

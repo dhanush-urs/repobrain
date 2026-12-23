@@ -16,7 +16,7 @@ export function CreateRepoForm({
 }) {
   const router = useRouter();
   const [repoUrl, setRepoUrl] = useState("");
-  const [branch, setBranch] = useState("main");
+  const [branch, setBranch] = useState("");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [existingRepoId, setExistingRepoId] = useState<string | null>(null);
@@ -30,10 +30,12 @@ export function CreateRepoForm({
     setMessage(null);
 
     try {
-      const repo = await createRepository({
-        repo_url: repoUrl,
-        branch,
-      });
+      const trimmedBranch = branch.trim();
+      const repo = await createRepository(
+        trimmedBranch
+          ? { repo_url: repoUrl, branch: trimmedBranch }
+          : { repo_url: repoUrl },
+      );
 
       if (!repo || !repo.id) {
         throw new Error("Repository queued for background analysis");
@@ -135,9 +137,9 @@ export function CreateRepoForm({
             <input
               value={branch}
               onChange={(e) => setBranch(e.target.value)}
-              placeholder="main"
-              className="bg-transparent border-none focus:ring-0 text-sm text-slate-200 placeholder:text-slate-500 w-12 outline-none font-medium"
-              required
+              placeholder="auto"
+              title="Leave blank to auto-detect default branch"
+              className="bg-transparent border-none focus:ring-0 text-sm text-slate-200 placeholder:text-slate-500 w-16 outline-none font-medium"
             />
           </div>
           
@@ -180,13 +182,12 @@ export function CreateRepoForm({
 
       <div className="space-y-2">
         <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-          Default Branch
+          Branch (optional — auto-detected)
         </label>
         <Input
           value={branch}
           onChange={(e) => setBranch(e.target.value)}
-          placeholder="main"
-          required
+          placeholder="Auto-detect default branch"
         />
       </div>
 

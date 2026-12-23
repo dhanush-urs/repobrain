@@ -237,8 +237,9 @@ class QualityAgent:
             funcs = _count_function_lines(f.content)
             for start_line, line_count, func_name in funcs:
                 if line_count >= _LARGE_FUNCTION_THRESHOLD:
+                    total_lines = len(f.content.splitlines())
                     data_context += f"  {f.path}:{start_line} - {func_name} ({line_count} lines)\n"
-                    complex_funcs.append((f.path, start_line, line_count, func_name))
+                    complex_funcs.append((f.path, start_line, line_count, func_name, total_lines))
                     complex_count += 1
                     
         data_context += "Dead Code Candidates (0 inbound edges):\n"
@@ -294,7 +295,8 @@ class QualityAgent:
                     tags=["quality", "code-smell", "maintainability"],
                 ))
 
-        for f_path, start_line, line_count, func_name in complex_funcs[:2]:
+        for f_path, start_line, line_count, func_name, total_lines in complex_funcs[:2]:
+            end_line = min(total_lines, max(start_line, start_line + line_count - 1))
             deterministic_findings.append(Finding(
                 agent=self.AGENT_NAME,
                 finding=f"Overly complex function: `{func_name}` in `{f_path.rsplit('/', 1)[-1]}`",
@@ -302,8 +304,8 @@ class QualityAgent:
                 evidence=[Evidence(
                     file=f_path,
                     start_line=start_line,
-                    end_line=start_line + line_count,
-                    reason=f"Function `{func_name}` spans {line_count} lines (threshold: {_LARGE_FUNCTION_THRESHOLD}).",
+                    end_line=end_line,
+                    reason=f"Function `{func_name}` spans {end_line - start_line + 1} lines (threshold: {_LARGE_FUNCTION_THRESHOLD}).",
                 )],
                 impact="Long functions are difficult to test, branch-trace, and reason about safely.",
                 recommendation="Extract sub-routines into smaller pure helper functions.",

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.agents.v2.evidence import Finding, Evidence, count_by_severity
 from app.db.models.file import File
 from app.db.models.repository import Repository
+from app.parsers.file_classifier import classify_source_role
 
 logger = logging.getLogger(__name__)
 
@@ -227,45 +228,103 @@ class RepositoryIntelligenceAgent:
                     "evidence_file": evidence_file,
                 })
 
+        # ── Authoritative Canonical Intelligence (shared across all pages) ────
+        canonical: dict[str, Any] = {}
+        try:
+            from app.services.canonical_intelligence import build_canonical_intelligence
+            canonical = build_canonical_intelligence(db, repo_id) or {}
+        except Exception as _ci_err:
+            logger.debug("RepositoryIntelligenceAgent canonical fetch failed: %s", _ci_err)
+
+        # Restrict raw fallback scans to executable/config/build files (never docs, logs, data, generated).
+        _SCANNABLE_ROLES = frozenset({"production", "config", "build"})
+        scannable_files = [
+            f for f in files
+            if classify_source_role(f.path) in _SCANNABLE_ROLES
+        ]
+        production_files = [
+            f for f in files
+            if classify_source_role(f.path) == "production"
+        ]
+
         # ── Entrypoints ───────────────────────────────────────────────────────
         entrypoints = []
-        for f in files:
-            basename = f.path.rsplit("/", 1)[-1]
-            if basename not in _ENTRYPOINT_BASENAMES:
-                continue
-            entry_type = "entrypoint"
-            evidence_line = 1
-            if f.content:
-                for pattern, etype in _ENTRYPOINT_CONTENT_PATTERNS:
-                    for i, line in enumerate(f.content.splitlines(), 1):
-                        if re.search(pattern, line):
-                            entry_type = etype
-                            evidence_line = i
-                            break
-            entrypoints.append({
-                "path": f.path,
-                "type": entry_type,
-                "line": evidence_line,
-            })
+        canon_eps = canonical.get("entrypoints") or {}
+        ep_items: list[dict[str, Any]] = []
+        if isinstance(canon_eps, dict):
+            prim = canon_eps.get("primary_entrypoint")
+            if isinstance(prim, dict):
+                ep_items.append(prim)
+            for k in ("backend_entrypoints", "frontend_entrypoints", "candidates"):
+                for item in (canon_eps.get(k) or []):
+                    if isinstance(item, dict) and item not in ep_items:
+                        ep_items.append(item)
+        elif isinstance(canon_eps, list):
+            ep_items = [x for x in canon_eps if isinstance(x, dict)]
+        if ep_items:
+            for ep in ep_items:
+                ep_path = ep.get("file_path") or ep.get("path")
+                if ep_path:
+                    entrypoints.append({
+                        "path": ep_path,
+                        "type": ep.get("role") or ep.get("type") or "entrypoint",
+                        "line": int(ep.get("line") or 1),
+                    })
+        elif not (isinstance(canon_eps, dict) and canon_eps.get("library_modules")):
+            for f in production_files:
+                basename = f.path.rsplit("/", 1)[-1]
+                if basename not in _ENTRYPOINT_BASENAMES:
+                    continue
+                entry_type = "entrypoint"
+                evidence_line = 1
+                if f.content:
+                    for pattern, etype in _ENTRYPOINT_CONTENT_PATTERNS:
+                        for i, line in enumerate(f.content.splitlines(), 1):
+                            if re.search(pattern, line):
+                                entry_type = etype
+                                evidence_line = i
+                                break
+                entrypoints.append({
+                    "path": f.path,
+                    "type": entry_type,
+                    "line": evidence_line,
+                })
 
-        # ── Database detection ────────────────────────────────────────────────
+        # ── Database detection (canonical evidence-gated; no raw doc/JSON scan) ─
         databases = []
-        detected_dbs: dict[str, dict] = {}
-        for f in files:
-            if not f.content:
-                continue
-            for i, line in enumerate(f.content.splitlines(), 1):
-                for db_pattern in _DATABASE_PATTERNS:
-                    if db_pattern["name"] in detected_dbs:
-                        continue
-                    if re.search(db_pattern["pattern"], line, re.IGNORECASE):
-                        detected_dbs[db_pattern["name"]] = {
-                            "name": db_pattern["name"],
-                            "evidence_file": f.path,
-                            "evidence_line": i,
-                            "evidence_text": line.strip()[:120],
-                        }
-        databases = list(detected_dbs.values())
+        canon_dbs = canonical.get("databases")
+        if canon_dbs is not None:
+            for db_item in canon_dbs:
+                if not isinstance(db_item, dict):
+                    continue
+                status_val = str(db_item.get("status") or "").lower()
+                if status_val in ("unconfirmed", "doc_only", "inactive", "optional"):
+                    continue
+                ev_list = db_item.get("evidence") or []
+                ev0 = ev_list[0] if ev_list and isinstance(ev_list[0], dict) else {}
+                databases.append({
+                    "name": db_item.get("name") or db_item.get("engine") or "Database",
+                    "evidence_file": ev0.get("file") or db_item.get("evidence_file") or "",
+                    "evidence_line": int(ev0.get("line") or ev0.get("start_line") or db_item.get("evidence_line") or 1),
+                    "evidence_text": str(ev0.get("excerpt") or db_item.get("reason") or "")[:120],
+                })
+        else:
+            detected_dbs: dict[str, dict] = {}
+            for f in scannable_files:
+                if not f.content:
+                    continue
+                for i, line in enumerate(f.content.splitlines(), 1):
+                    for db_pattern in _DATABASE_PATTERNS:
+                        if db_pattern["name"] in detected_dbs:
+                            continue
+                        if re.search(db_pattern["pattern"], line, re.IGNORECASE):
+                            detected_dbs[db_pattern["name"]] = {
+                                "name": db_pattern["name"],
+                                "evidence_file": f.path,
+                                "evidence_line": i,
+                                "evidence_text": line.strip()[:120],
+                            }
+            databases = list(detected_dbs.values())
 
         # ── External API detection ─────────────────────────────────────────────
         external_api_pattern = re.compile(
@@ -274,7 +333,7 @@ class RepositoryIntelligenceAgent:
         )
         external_apis: list[dict] = []
         seen_apis: set[str] = set()
-        for f in files:
+        for f in production_files:
             if not f.content or f.is_test or f.is_config:
                 continue
             for i, line in enumerate(f.content.splitlines(), 1):
@@ -293,7 +352,7 @@ class RepositoryIntelligenceAgent:
         # ── Environment variables ─────────────────────────────────────────────
         env_vars: dict[str, dict] = {}
         env_var_re = [re.compile(p) for p in _ENV_VAR_PATTERNS]
-        for f in files:
+        for f in scannable_files:
             if not f.content:
                 continue
             for i, line in enumerate(f.content.splitlines(), 1):

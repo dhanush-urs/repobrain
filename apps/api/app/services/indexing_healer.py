@@ -35,13 +35,17 @@ logger = logging.getLogger(__name__)
 # Constants
 # ---------------------------------------------------------------------------
 
-MAX_RETRIES = 3
+MAX_RETRIES = 2
 WATCHDOG_STALE_SECONDS = 300  # 5 minutes — repos stuck longer than this get healed
 
 # Failure types
 FailureType = Literal[
     "auth",
     "not_found",
+    "invalid_url",
+    "ssrf",
+    "size_limit",
+    "dns",
     "timeout",
     "clone_error",
     "parser_error",
@@ -57,7 +61,7 @@ Stage = Literal["clone", "classify", "ingest", "parse", "embed"]
 _RECOVERABLE: frozenset[str] = frozenset({"timeout", "clone_error", "parser_error", "embedding_error", "unknown"})
 
 # Terminal failure types — retrying won't help without user action
-_TERMINAL: frozenset[str] = frozenset({"auth", "not_found"})
+_TERMINAL: frozenset[str] = frozenset({"auth", "not_found", "invalid_url", "ssrf", "size_limit", "dns"})
 
 # Statuses that indicate a stage has already completed successfully
 _CLONE_DONE_STATUSES = frozenset({
@@ -95,6 +99,50 @@ def classify_failure(error: Exception | str) -> FailureType:
     try:
         msg = str(error).lower()
 
+        # Repository not found (check BEFORE auth — GitHub emits both lines on 404!)
+        if any(kw in msg for kw in (
+            "repository not found",
+            "not found",
+            "does not exist",
+            "404",
+            "no such repository",
+            "requested branch or tag",
+        )):
+            return "not_found"
+
+        # Invalid URL / SSRF / size limit (never retry)
+        if any(kw in msg for kw in (
+            "disallowed internal host",
+            "disallowed non-public ip",
+            "private ip addresses are not allowed",
+            "internal domains are not allowed",
+            "blocked hostname",
+            "blocked url scheme",
+        )):
+            return "ssrf"
+
+        if any(kw in msg for kw in (
+            "invalid repository url",
+            "only http/https",
+            "must not contain embedded credentials",
+            "invalid branch or tag",
+            "invalid default branch",
+            "symbolic ref was not advertised",
+            "path traversal detected",
+        )):
+            return "invalid_url"
+
+        if "exceeds maximum allowed size" in msg:
+            return "size_limit"
+
+        if any(kw in msg for kw in (
+            "could not resolve host",
+            "could not be resolved",
+            "name or service not known",
+            "nodename nor servname",
+        )):
+            return "dns"
+
         # Auth / credential failures
         if any(kw in msg for kw in (
             "authentication required",
@@ -110,16 +158,6 @@ def classify_failure(error: Exception | str) -> FailureType:
             "requires authentication",
         )):
             return "auth"
-
-        # Repository not found
-        if any(kw in msg for kw in (
-            "repository not found",
-            "not found",
-            "does not exist",
-            "404",
-            "no such repository",
-        )):
-            return "not_found"
 
         # Network / timeout
         if any(kw in msg for kw in (
@@ -203,9 +241,13 @@ def user_facing_message(failure_type: FailureType, raw_error: str) -> str:
             "(Settings → Developer settings → Personal access tokens → repo scope)."
         ),
         "not_found": (
-            "Repository not found. Check that the URL is correct and the repository is public, "
-            "or set GITHUB_TOKEN if it is private."
+            "Repository or requested branch not found. Check that the URL and branch are correct "
+            "and the repository is public, or set GITHUB_TOKEN if it is private."
         ),
+        "invalid_url": "Invalid repository URL or branch name. Verify the URL uses http/https without embedded credentials.",
+        "ssrf": "Repository URL points to a disallowed internal or non-public network address.",
+        "size_limit": "Repository exceeds the maximum allowed clone size.",
+        "dns": "Repository hostname could not be resolved. Check the URL for typos.",
         "clone_error": (
             "Clone failed — the working tree was empty after checkout (CDN timeout during blob fetch). "
             "The system will retry with a full shallow clone."
@@ -532,8 +574,8 @@ class IndexingHealer:
             job.failure_type = failure_type
 
     def _backoff_delay(self, retry_count: int) -> int:
-        """Exponential backoff: 10s, 30s, 90s for retries 0, 1, 2."""
-        delays = [10, 30, 90]
+        """Bounded short exponential backoff: 5s, 15s for retries 0, 1."""
+        delays = [5, 15]
         return delays[min(retry_count, len(delays) - 1)]
 
     def _schedule_retry(

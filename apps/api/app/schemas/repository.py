@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 
 class RepoCreateRequest(BaseModel):
     repo_url: str = Field(..., min_length=1, max_length=500)
-    branch: str = Field(default="main", min_length=1, max_length=255)
+    branch: str | None = Field(default=None, max_length=255)
 
     @field_validator("repo_url")
     @classmethod
@@ -20,11 +20,15 @@ class RepoCreateRequest(BaseModel):
             raise ValueError("Repository URLs must not contain embedded credentials.")
         return url
 
-    @field_validator("branch")
+    @field_validator("branch", mode="before")
     @classmethod
-    def validate_branch(cls, v: str) -> str:
-        br = (v or "").strip()
-        if not br or br.startswith("-") or ".." in br or "\x00" in br:
+    def validate_branch(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        br = str(v).strip()
+        if not br:
+            return None
+        if br.startswith("-") or ".." in br or "\x00" in br:
             raise ValueError("Invalid branch or tag name.")
         return br
 
