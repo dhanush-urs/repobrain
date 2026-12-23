@@ -967,8 +967,10 @@ def _flow_primary(topo: RepoTopology, hint: str, depth: int) -> dict:
         for fi, conf in candidates[:5]
     ]
 
+    ep_evidence_label = "high static signal" if selected_conf >= 0.8 else ("moderate static signal" if selected_conf >= 0.5 else "weak static signal")
     notes = [
-        f"Auto-detected entrypoint: {selected_fi['path']} ({int(selected_conf * 100)}% confidence).",
+        f"Auto-detected static entrypoint candidate: {selected_fi['path']} ({ep_evidence_label}; NOT runtime-verified).",
+        "Edges below reflect static import/dependency relationships, not a live runtime execution trace.",
     ]
     if len(candidates) > 1:
         others = [fi["name"] for fi, _ in candidates[1:3]]

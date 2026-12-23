@@ -34,7 +34,7 @@ from app.db.models.symbol_edge import SymbolEdge
 from app.parsers.file_classifier import classify_source_role, is_debug_script
 from app.services.route_inventory import build_route_inventory, extract_langgraph_workflows
 
-SCHEMA_VERSION = "2026.12.v6"
+SCHEMA_VERSION = "2026.12.v7"
 
 _CACHE: dict[tuple[str, str, str, str], tuple[float, dict[str, Any]]] = {}
 _CACHE_TTL_S = 300.0
@@ -109,6 +109,9 @@ _TECH_CATALOG: dict[str, dict[str, Any]] = {
     "vitest": {"name": "Vitest", "category": "testing_framework", "imports": (r"from\s+['\"]vitest['\"]",)},
     "jest": {"name": "Jest", "category": "testing_framework", "imports": (r"from\s+['\"]@jest/|jest\.mock\(",)},
     "@playwright/test": {"name": "Playwright", "category": "testing_framework", "imports": (r"from\s+['\"]@playwright/test['\"]",)},
+    "mocha": {"name": "Mocha", "category": "testing_framework", "imports": (r"require\(['\"]mocha['\"]\)|from\s+['\"]mocha['\"]",)},
+    "supertest": {"name": "Supertest", "category": "testing_framework", "imports": (r"require\(['\"]supertest['\"]\)|from\s+['\"]supertest['\"]",)},
+    "github.com/stretchr/testify": {"name": "testify", "category": "testing_framework", "imports": (r"github\.com/stretchr/testify",)},
     "junit": {"name": "JUnit", "category": "testing_framework", "imports": (r"import\s+org\.junit\.",)},
     # Build / dev tools
     "typescript": {"name": "TypeScript", "category": "build_tool", "imports": ()},
@@ -449,6 +452,20 @@ def _detect_tech_inventory(
         elif ev_cfg:
             _upsert(name, cat, "CONFIGURED_DEFAULT", "STATIC_INFERRED", ev_cfg)
 
+    # Go standard library testing package (detected strictly inside *_test.go files)
+    go_test_hits: list[dict[str, Any]] = []
+    for tfpath, tcontent in test_files:
+        if not tfpath.endswith("_test.go") or not tcontent:
+            continue
+        m = re.search(r'(?:^|\n)\s*(?:import\s+)?"testing"\s*(?:\n|$)', tcontent)
+        if m:
+            ln = tcontent.count("\n", 0, m.start()) + 1
+            go_test_hits.append({"file": tfpath, "line": ln, "excerpt": '"testing"'})
+            if len(go_test_hits) >= 3:
+                break
+    if go_test_hits:
+        _upsert("Go testing", "testing_framework", "TEST_ONLY", "STATIC_VERIFIED", go_test_hits)
+
     # Check exact SQLAlchemy usage details (models/tables/async engine) for DB summary
     sa_active = any(t["name"] == "SQLAlchemy" and t["usage_status"] == "ACTIVE_SOURCE" for t in tech_by_name.values())
     sa_tables: set[str] = set()
@@ -613,9 +630,16 @@ def _classify_repo(
         re.search(r"=\s*(?:FastAPI|Flask)\s*\(|express\s*\(\s*\)", c)
         for _, c in prod_files if c
     )
-    if has_prod_app_init and (route_inv["counts"]["backend_routes"] > 0 or has_fe):
+    has_server_startup = any(
+        re.search(r"\buvicorn\.run\s*\(|\bapp\.listen\s*\(|\br\.Run\s*\(", c)
+        for _, c in prod_files if c
+    )
+    if (has_prod_app_init and (route_inv["counts"]["backend_routes"] > 0 or has_fe)) or (has_prod_app_init and has_server_startup):
         app_signals += 4
-        app_evidence.append(f"Initializes web app with {route_inv['counts']['backend_routes']} backend route(s)")
+        if route_inv["counts"]["backend_routes"] > 0:
+            app_evidence.append(f"Initializes web app with {route_inv['counts']['backend_routes']} backend route(s)")
+        else:
+            app_evidence.append("Initializes web app with direct server startup")
     if has_fe and has_be:
         app_signals += 4
         app_evidence.append(f"Separate frontend ({', '.join(active_by_cat['frontend_framework'])}) and backend ({', '.join(active_by_cat['backend_framework'])}) stacks")
@@ -628,11 +652,12 @@ def _classify_repo(
             app_evidence.append("Runnable dev/start script in package manifest")
 
     # Package library signals (no concrete deployed app composition)
-    root_manifests = [p for p in ("pyproject.toml", "setup.py", "setup.cfg", "go.mod", "pom.xml") if any(fp == p for fp, _ in prod_files)]
-    # Check non-prod list if manifests filtered
-    if not has_prod_app_init and route_inv["counts"]["backend_routes"] == 0:
+    if not has_prod_app_init and not has_server_startup and route_inv["counts"]["backend_routes"] == 0:
         lib_signals += 4
         lib_evidence.append("No concrete deployed application server or route declarations")
+    elif not has_server_startup and route_inv["counts"]["backend_routes"] == 0 and not has_fe:
+        lib_signals += 4
+        lib_evidence.append("No deployed server startup or route declarations")
     if any(re.search(r"class\s+(?:Flask|FastAPI|APIRoute|BaseCommand|Command|ZodType|Engine|Gson)\b", c) for _, c in prod_files if c):
         lib_signals += 4
         lib_evidence.append("Defines core reusable framework/library classes")
@@ -648,39 +673,70 @@ def _classify_repo(
         repo_type = "FULL_STACK_APPLICATION"
         arch_pattern = "Multi-Agent AI Orchestration (Full-Stack)" if (has_wf or workflows) and has_ai else "Fullstack Web Application"
         evidence = app_evidence + ([f"LangGraph/workflow orchestration ({len(workflows)} graph(s))"] if workflows else [])
-        confidence = min(95, 55 + app_signals * 4)
+        matched_signals = len(evidence)
+        expected_signals = 5
     elif (has_wf or workflows) and has_ai and app_signals >= lib_signals:
         repo_type = "AI_ORCHESTRATION_APPLICATION"
         arch_pattern = "Multi-Agent AI Orchestration"
         evidence = app_evidence + [f"Workflow orchestration frameworks: {', '.join(active_by_cat['workflow_orchestration'])}"]
-        confidence = min(92, 55 + app_signals * 4)
+        matched_signals = len(evidence)
+        expected_signals = 4
     elif has_be and app_signals > lib_signals:
         repo_type = "BACKEND_SERVICE"
         arch_pattern = "Layered API Service"
         evidence = app_evidence
-        confidence = min(90, 50 + app_signals * 5)
+        matched_signals = len(evidence)
+        expected_signals = 4
     elif has_fe and not has_be and app_signals >= lib_signals:
         repo_type = "FRONTEND_APPLICATION"
         arch_pattern = "Component-Based Frontend"
         evidence = app_evidence
-        confidence = min(90, 50 + app_signals * 5)
+        matched_signals = len(evidence)
+        expected_signals = 3
     elif has_ml_training:
         repo_type = "ML_PIPELINE"
         arch_pattern = "ML Training / Inference Pipeline"
         evidence = ["Training/optimization loops detected in production source"]
-        confidence = 70
+        matched_signals = 1
+        expected_signals = 2
     else:
-        # General CLI signal: argparse/click entry without web framework
-        if not has_be and not has_fe and any(re.search(r"argparse\.ArgumentParser|@click\.command|class\s+BaseCommand", c) for _, c in prod_files if c):
+        # General CLI signals across Python, Go, and Node (no repo hardcoding)
+        has_cli_signal = any(
+            re.search(
+                r"argparse\.ArgumentParser|@click\.command|class\s+BaseCommand|"
+                r"github\.com/(?:alecthomas/kong|spf13/cobra|urfave/cli)|"
+                r"\bflag\.Parse\s*\(|from\s+['\"](?:commander|yargs)['\"]|require\(['\"](?:commander|yargs)['\"]\)",
+                c,
+            )
+            for _, c in prod_files if c
+        )
+        has_go_main = any(p.endswith("main.go") and re.search(r"\bfunc\s+main\s*\(", c) for p, c in prod_files if c)
+        if not has_be and not has_fe and (has_cli_signal or (has_go_main and any("cli" in (t.get("name", "").lower()) for t in techs))):
             repo_type = "CLI_TOOL"
             arch_pattern = "CLI Tool"
-            evidence = lib_evidence + ["CLI command definitions detected"]
-            confidence = 65
+            evidence = (
+                (["Go main() entrypoint with CLI framework"] if has_go_main and has_cli_signal else [])
+                + (["CLI command/flag framework detected in production source"] if has_cli_signal else [])
+                + lib_evidence
+            )
+            matched_signals = min(len(evidence), 3)
+            expected_signals = 3
         else:
             repo_type = "LIBRARY"
             arch_pattern = "Library / Framework Core"
             evidence = lib_evidence or ["Reusable package structure without deployed application entrypoint"]
-            confidence = min(85, 40 + lib_signals * 6)
+            matched_signals = len(lib_evidence)
+            expected_signals = 3
+
+    # Honest evidence-derived ratio (never arbitrary 95/100 baselines)
+    ratio = min(matched_signals / max(expected_signals, 1), 1.0)
+    evidence_status = (
+        "HIGH_STATIC_EVIDENCE" if matched_signals >= 3
+        else ("MODERATE_STATIC_EVIDENCE" if matched_signals == 2
+              else ("LIMITED_STATIC_EVIDENCE" if matched_signals == 1 else "UNKNOWN"))
+    )
+    confidence = round(ratio * 90) if matched_signals > 0 else 0
+    confidence_basis = f"{matched_signals}/{expected_signals} structural signals matched (capped at 90 — static evidence strength, not statistical probability)"
 
     # Pick true primary framework (never validation libs like Pydantic when web frameworks exist!)
     primary_fw = None
@@ -718,6 +774,8 @@ def _classify_repo(
         "repository_type": repo_type,
         "architecture_pattern": arch_pattern,
         "confidence": confidence,
+        "evidence_status": evidence_status,
+        "confidence_basis": confidence_basis,
         "evidence": evidence,
         "primary_framework": primary_fw,
         "purpose": purpose,
@@ -837,9 +895,33 @@ def build_canonical_intelligence(db: Session, repository_id: str, force_refresh:
     tech_inventory, active_databases = _detect_tech_inventory(prod_files, test_files, dep_info)
     route_inv = build_route_inventory(db, repository_id)
     workflows = extract_langgraph_workflows(db, repository_id)
-    entrypoints = _detect_entrypoints(prod_entry_files, dep_info, route_inv)
+    raw_entrypoints = _detect_entrypoints(prod_entry_files, dep_info, route_inv)
     readme_text = _extract_canonical_readme(readme_candidates)
     classification = _classify_repo(repo, prod_files, tech_inventory, route_inv, workflows, dep_info, readme_text)
+
+    # Reusable libraries/frameworks do NOT have deployed production server entrypoints.
+    if classification["is_reusable_library"] and classification["repository_type"] != "CLI_TOOL":
+        entrypoints: dict[str, Any] = {
+            "primary_entrypoint": None,
+            "backend_entrypoints": [],
+            "frontend_entrypoints": [],
+            "library_modules": [
+                {**c, "role": "library_module"} for c in (raw_entrypoints.get("candidates") or [])[:5]
+            ],
+            "candidates": [],
+            "entrypoint_note": "Reusable library/framework — no deployed production server entrypoint.",
+        }
+    else:
+        entrypoints = {
+            **raw_entrypoints,
+            "library_modules": [],
+            "entrypoint_note": "Static entrypoint candidates only (not runtime-verified).",
+        }
+
+    named_test_frameworks = sorted({
+        t["name"] for t in tech_inventory if t["category"] == "testing_framework"
+    })
+    declared_test_packages = sorted(dep_info["dependencies"].get("testing_frameworks", []))
 
     # Group technologies cleanly by category for downstream pages
     tech_by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -886,8 +968,12 @@ def build_canonical_intelligence(db: Session, repository_id: str, force_refresh:
             "code_language_denominator": sum(code_lang_counts.values()),
             "programming_languages": code_languages,
             "non_code_breakdown": dict(non_code_counts.most_common()),
+            "source_role_breakdown": dict(role_counts),
+            "metrics_note": "discovered_files == eligible_files + excluded_files; sum(source_role_breakdown) == discovered_files; source_files counts role=='production' only (excludes tests, conftest/test configs, debug scripts, logs, data artifacts).",
         },
         "dependencies": dep_info["dependencies"],
+        "testing_frameworks_detected": named_test_frameworks,
+        "testing_packages_declared": declared_test_packages,
         "manifest_scripts": dep_info["scripts"],
         "technologies": tech_inventory,
         "technologies_by_category": dict(tech_by_cat),

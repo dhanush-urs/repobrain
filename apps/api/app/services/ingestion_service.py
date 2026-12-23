@@ -706,9 +706,16 @@ class IngestionService:
                     text = safe_read_text(path)
                     line_count = count_lines(text) if text else 0
 
+                is_minified_bundle = (
+                    suffix in {".js", ".mjs", ".cjs", ".css"}
+                    and size_bytes > 200_000
+                    and (size_bytes / max(line_count, 1)) > 300
+                )
                 should_parse = (
                     (file_meta["file_kind"] in {"source", "test", "config", "build", "script", "doc", "markup", "style", "data"} or is_text)
-                    and not file_meta["is_vendor"] and not file_meta["is_generated"]
+                    and not file_meta["is_vendor"]
+                    and not file_meta["is_generated"]
+                    and not is_minified_bundle
                 )
 
                 if file_meta["file_kind"] == "asset" and not is_text:

@@ -582,18 +582,18 @@ class GuidedDemoService:
                 f"This system is a {purpose_label} built with {lang_str}."
             )
 
-        # 2. Entry point + flow
+        # 2. Entry point + static import chain (explicitly NOT labeled as runtime execution trace)
         if ep_name and ep_name != "the main entry file" and flow_summary:
             script_parts.append(
-                f"Execution begins at {ep_name} and follows the path: {flow_summary}."
+                f"Primary static entrypoint candidate is {ep_name}; the static import chain is: {flow_summary} (imports/structure only, not a runtime trace)."
             )
         elif ep_name and ep_name != "the main entry file":
             script_parts.append(
-                f"Execution begins at {ep_name}."
+                f"Primary static entrypoint candidate is {ep_name} (not runtime-verified)."
             )
         elif flow_summary:
             script_parts.append(
-                f"The primary execution path is: {flow_summary}."
+                f"The primary static import chain is: {flow_summary} (not a runtime trace)."
             )
 
         # 3. Architecture

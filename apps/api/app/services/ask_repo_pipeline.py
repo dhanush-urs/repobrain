@@ -35,7 +35,7 @@ from app.parsers.treesitter_base import TreeSitterParser, get_node_text, get_lin
 logger = logging.getLogger(__name__)
 
 # Versioned Ask Repo cache keyed by (repo_id, commit_sha, analysis_version, normalized_query)
-_ASK_CACHE_VERSION = "v6"
+_ASK_CACHE_VERSION = "v7"
 _ASK_CACHE_TTL_SEC = 300.0
 _ASK_CACHE_MAX_ENTRIES = 256
 _ASK_CACHE: Dict[tuple[str, str, str, str, int], tuple[float, Dict[str, Any]]] = {}

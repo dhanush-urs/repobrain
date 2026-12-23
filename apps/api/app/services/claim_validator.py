@@ -220,41 +220,129 @@ class DeterministicClaimValidator:
             s = (fp or "").strip()
             return s.startswith("[") and s.endswith("]")
 
-        # Filter cited evidence against generated summaries & match ONLY relevant real source files
-        cited_evidence = [
-            ev for ev in (cited_evidence or [])
-            if not _is_generated_summary_file(ev.get("file", "") if isinstance(ev, dict) else str(ev))
-        ]
+        def _is_doc_or_data_file(fp: str | None) -> bool:
+            pl = (fp or "").replace("\\", "/").lower()
+            return pl.endswith((".md", ".rst", ".txt", ".log")) or "/research_runs/" in pl or "/data/" in pl and pl.endswith(".json")
 
+        def _infer_claim_type(claim_text: str) -> str:
+            t = (claim_text or "").lower()
+            if re.search(r"\b(get|post|put|patch|delete|head|options)\s+/[a-z0-9_{}\[\]:/-]*", t):
+                return "endpoint"
+            if re.search(r"\b(database|sqlite|postgres|postgresql|mysql|mongodb|dynamodb|supabase|elasticsearch|redis)\b", t):
+                return "database"
+            if re.search(r"\b(calls?|invokes?|triggers?|executes?|transitions?|edges?|routes?\s+to|proxies?\s+to|workflow)\b", t):
+                return "execution"
+            if re.search(r"\b(password|md5|sha1|hardcoded|api\s*key|secret|sql\s+injection|vulnerability|xss)\b", t):
+                return "security"
+            if re.search(r"\b(n\+1|query\s+in\s+(?:a\s+)?loop|blocking\s+i/o|time\.sleep|unbounded\s+query)\b", t):
+                return "performance"
+            if re.search(r"\b(framework|library|orm|uses|built\s+with|implemented\s+in|frontend|backend|orchestration)\b", t):
+                return "technology"
+            return "general"
+
+        def _check_typed_evidence(claim_type: str, claim_text: str, ev_list: List[Evidence]) -> tuple[bool, str]:
+            """Verify semantic support appropriate to claim type (strictly stronger than 2-token overlap)."""
+            if not ev_list:
+                return False, "No supporting evidence attached"
+            tl = claim_text.lower()
+            # Filter out generated data/logs/markdown for executable/technical claims
+            exec_evs = [e for e in ev_list if not _is_doc_or_data_file(getattr(e, "file", ""))]
+            corpus = "\n".join(getattr(e, "content", "") or "" for e in (exec_evs or ev_list))
+            cl = corpus.lower()
+
+            if claim_type == "endpoint":
+                if not exec_evs:
+                    return False, "Endpoint claim requires executable route source, not docs/logs/data"
+                m = re.search(r"\b(get|post|put|patch|delete|head|options)\s+(/[a-z0-9_{}\[\]:/-]*)", tl)
+                if not m:
+                    return False, "Endpoint claim missing HTTP method and route path"
+                method, rpath = m.group(1), m.group(2)
+                norm_rpath = re.sub(r"(\{[^}]+\}|\[[^\]]+\]|:[a-zA-Z_]\w*)", "{p}", rpath)
+                # Reject unittest.mock.patch falsely presented as HTTP PATCH
+                if method == "patch" and "mock" in cl and "patch(" in cl and "@router.patch" not in cl and "@app.patch" not in cl:
+                    return False, "Evidence is unittest.mock.patch, not an HTTP PATCH route"
+                method_hit = bool(re.search(rf"(@\w+\.{method}\s*\(|export\s+(?:async\s+)?function\s+{method.upper()}|method['\"]?\s*[:=]\s*['\"]{method})", corpus, re.I))
+                path_parts = [seg for seg in norm_rpath.split("/") if seg and seg != "{p}"]
+                path_hit = (rpath.lower() in cl) or (bool(path_parts) and all(seg in cl for seg in path_parts[-2:]))
+                if method_hit and path_hit:
+                    return True, f"Verified {method.upper()} route declaration and path in source"
+                return False, f"Source evidence does not confirm HTTP {method.upper()} {rpath}"
+
+            if claim_type == "database":
+                if not exec_evs:
+                    return False, "Database claim requires executable driver/config/import evidence, not docs/logs"
+                active_pat = re.compile(
+                    r"(?:from|import)\s+(?:sqlite3|aiosqlite|psycopg|psycopg2|asyncpg|pymongo|motor|redis|aioredis|ioredis)|"
+                    r"create_async_engine|create_engine|sqlite_insert|sqlite\+aiosqlite://|postgresql(?:\+\w+)?://|"
+                    r"sqlalchemy\.dialects|mongoose\.connect|new\s+PrismaClient",
+                    re.I,
+                )
+                default_only = re.search(r"redis://localhost|postgres://localhost", cl) and not re.search(r"(?:from|import)\s+(?:redis|aioredis|psycopg|asyncpg)", corpus)
+                if default_only and "default" not in tl and "config" not in tl and "not active" not in tl:
+                    return False, "Evidence shows only a configuration URL default string, not active database/cache usage"
+                if active_pat.search(corpus):
+                    return True, "Active driver/engine/import evidence confirmed"
+                if default_only and ("default" in tl or "not active" in tl or "no driver" in tl):
+                    return True, "Configuration default confirmed accurately as unconfirmed/non-active"
+                return False, "No driver import, engine initialization, or active database usage in evidence"
+
+            if claim_type == "execution":
+                if not exec_evs:
+                    return False, "Execution/workflow claim requires executable source evidence"
+                if re.search(r"(?:\badd_edge\s*\(|\badd_conditional_edges\s*\(|\binclude_router\s*\(|\bStateGraph\s*\(|\bawait\s+\w+\.|\w+\([^)]*\))", corpus):
+                    return True, "Resolved call/edge/workflow registration found in source"
+                return False, "Evidence shows only imports/definitions without resolved call or workflow transition"
+
+            if claim_type == "security":
+                if not exec_evs:
+                    return False, "Security claim requires executable source evidence"
+                if re.search(r"(?:hashlib\.(?:md5|sha1)|api_key|password|secret|os\.system|shell\s*=\s*true|execute\s*\(\s*f['\"])", cl):
+                    return True, "Rule-relevant security construct present in source excerpt"
+                return False, "Cited excerpt lacks the rule-relevant security construct"
+
+            if claim_type == "performance":
+                if not exec_evs:
+                    return False, "Performance claim requires executable source evidence"
+                if re.search(r"(?:\b(?:for|while)\b.*(?:\.execute|\.query|\.filter|\.find_one)|time\.sleep|requests\.(?:get|post)|\.all\s*\()", corpus, re.S | re.I):
+                    return True, "Rule-relevant performance construct present in source excerpt"
+                return False, "Cited excerpt lacks the rule-relevant performance construct"
+
+            if claim_type == "technology":
+                if not exec_evs:
+                    return False, "Technology claim requires source import or manifest evidence, not docs/logs"
+                if re.search(r"(?:^\s*(?:from|import)\s+|require\s*\(|\"dependencies\"|\"devDependencies\"|install_requires|\[project\])", corpus, re.M):
+                    return True, "Import or manifest declaration present in evidence"
+                return False, "Evidence lacks import or manifest declaration for technology claim"
+
+            return True, "General claim checked against cited evidence"
+
+        # Filter cited evidence against generated summaries & invalid line bounds
+        cleaned_cited = []
+        for ev in (cited_evidence or []):
+            if isinstance(ev, dict):
+                ef = str(ev.get("file", "") or "")
+                ls = ev.get("line") or ev.get("start_line")
+                le = ev.get("line_end") or ev.get("end_line")
+                if _is_generated_summary_file(ef):
+                    continue
+                if ls is not None and (int(ls) < 1 or (le is not None and int(le) < int(ls))):
+                    continue
+                cleaned_cited.append(ev)
+            else:
+                ef = str(ev)
+                if not _is_generated_summary_file(ef):
+                    cleaned_cited.append({"file": ef})
+        cited_evidence = cleaned_cited
+
+        # Strict fallback lookup: exact file/path mention only (NO blind 2-token overlap verification!)
         if not cited_evidence and text:
-            import re as _re
             tl = text.lower()
-            # 1. Exact file path or filename mention in claim text
             for ref in evidence_pack.pack.evidence_refs:
                 if not ref.file or ref.file == "unknown" or _is_generated_summary_file(ref.file):
                     continue
                 fname = ref.file.split("/")[-1].lower()
                 if ref.file.lower() in tl or (len(fname) >= 5 and fname in tl):
                     cited_evidence.append({"file": ref.file})
-            # 2. Content-token relevance matching (strict: at least 2 meaningful tokens matched)
-            if not cited_evidence:
-                _STOP = {"the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "has", "have", "uses", "used", "using", "built", "application", "repository", "system", "code", "file", "files", "module", "modules", "component", "components", "following", "exposes", "provides", "handles", "which", "where", "into", "also", "such", "some"}
-                tokens = {t for t in _re.findall(r"[a-zA-Z_][a-zA-Z0-9_./-]{2,}", tl) if t not in _STOP}
-                scored_matches: list[tuple[int, str]] = []
-                seen_files: set[str] = set()
-                for ref in evidence_pack.pack.evidence_refs:
-                    rf = ref.file
-                    if not rf or rf == "unknown" or _is_generated_summary_file(rf) or rf in seen_files:
-                        continue
-                    ev_obj = self.file_to_evidence.get(rf)
-                    hay = f"{rf} {getattr(ev_obj, 'content', '') if ev_obj else ''}".lower()
-                    overlap = sum(1 for tok in tokens if tok in hay)
-                    if overlap >= 2:
-                        scored_matches.append((overlap, rf))
-                        seen_files.add(rf)
-                scored_matches.sort(key=lambda kv: -kv[0])
-                for _, rf in scored_matches[:3]:
-                    cited_evidence.append({"file": rf})
 
         # Deduplicate cited files while preserving order
         dedup_cited = []
@@ -277,20 +365,27 @@ class DeterministicClaimValidator:
             # Try to find by exact file match in evidence_refs
             if ev_file in self.file_to_ref:
                 matched_ref = self.file_to_ref[ev_file]
-                # Get ALL evidence for this file
-                matched_evidence_list = self.file_to_evidence_list.get(ev_file, [])
-                # Also add the highest provenance one if not in list
-                primary_evidence = self.file_to_evidence.get(ev_file)
-                if primary_evidence and primary_evidence not in matched_evidence_list:
-                    matched_evidence_list.insert(0, primary_evidence)
-                # Get citation from citation_map
-                if matched_ref.evidence_id in evidence_pack.citation_map:
-                    evidence_citations.append(evidence_pack.citation_map[matched_ref.evidence_id])
+                # Validate line bounds on matched_ref
+                if matched_ref.line is not None and (
+                    matched_ref.line < 1 or (matched_ref.line_end is not None and matched_ref.line_end < matched_ref.line)
+                ):
+                    matched_ref = None
+                else:
+                    matched_evidence_list = self.file_to_evidence_list.get(ev_file, [])
+                    primary_evidence = self.file_to_evidence.get(ev_file)
+                    if primary_evidence and primary_evidence not in matched_evidence_list:
+                        matched_evidence_list.insert(0, primary_evidence)
+                    if matched_ref.evidence_id in evidence_pack.citation_map:
+                        evidence_citations.append(evidence_pack.citation_map[matched_ref.evidence_id])
             
             # Try partial file match (e.g., "User.java" matches "src/main/java/User.java")
             if not matched_ref:
                 for ref_file, ref in self.file_to_ref.items():
                     if ev_file and (ref_file.endswith(ev_file) or ev_file.endswith(ref_file)):
+                        if ref.line is not None and (
+                            ref.line < 1 or (ref.line_end is not None and ref.line_end < ref.line)
+                        ):
+                            continue
                         matched_ref = ref
                         matched_evidence_list = self.file_to_evidence_list.get(ref_file, [])
                         primary_evidence = self.file_to_evidence.get(ref_file)
@@ -302,17 +397,29 @@ class DeterministicClaimValidator:
             
             if matched_ref:
                 supporting_refs.append(matched_ref)
-            # Add ALL evidence for this file
             supporting_evidence.extend(matched_evidence_list)
         
         # Determine if claim requires relationship verification
         requires_relationship = self._requires_relationship(text)
         relationship_verified = False
-        
+        claim_type = _infer_claim_type(text)
+        typed_ok, typed_reason = _check_typed_evidence(claim_type, text, supporting_evidence)
+
         # Check if evidence supports the claim
         classification, provenance, confidence, reason, relationship_verified = self._classify_claim(
             text, original_state, supporting_evidence, supporting_refs, requires_relationship
         )
+
+        # Enforce claim-type-aware semantic verification gate (prevents keyword-only false VERIFIED!)
+        if claim_type != "general" and not typed_ok:
+            classification = "WEAK_INFERENCE" if supporting_refs else "UNSUPPORTED"
+            provenance = EvidenceStatus.INFERRED if supporting_refs else EvidenceStatus.UNKNOWN
+            confidence = min(confidence, 0.35 if supporting_refs else 0.0)
+            reason = f"[{claim_type}] {typed_reason}"
+        elif claim_type == "general" and classification == "DIRECT_FACT" and not supporting_refs:
+            classification = "UNSUPPORTED"
+            provenance = EvidenceStatus.UNKNOWN
+            confidence = 0.0
         
         # A claim is validated if:
         # 1. Classification is not UNSUPPORTED

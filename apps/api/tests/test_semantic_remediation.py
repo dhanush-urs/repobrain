@@ -646,3 +646,123 @@ def test_40_llm_outage_deterministic_canonical_fallback(db_session):
     # Claim extractor skips intro lines ending with ":"
     extracted = pipe._extract_claims_from_text("Summary:\n- SQLite is used for persistence in backend/db.py.")
     assert not any((c.get("text", "") if isinstance(c, dict) else str(c)).strip().endswith(":") for c in extracted)
+
+
+# ── 41. Adversarial keyword overlap in irrelevant doc/code does NOT verify ────
+def test_41_adversarial_endpoint_keyword_overlap_rejected():
+    v = DeterministicClaimValidator()
+    ctx, gated = _make_ev_ctx([
+        ("backend/notes.py", "# Discusses POST /api/orders in comments only\nx = 1\n"),
+    ])
+    v._build_citation_lookup(ctx, gated)
+    vc = v._validate_single_claim(
+        {"text": "POST /api/orders creates an order.", "state": "FACT", "evidence": [{"file": "backend/notes.py"}]},
+        ctx,
+    )
+    assert vc.provenance != "VERIFIED" and getattr(vc.provenance, "value", vc.provenance) != "VERIFIED"
+
+
+# ── 42. Adversarial DB claim citing default URL string rejected ───────────────
+def test_42_adversarial_db_default_url_rejected():
+    v = DeterministicClaimValidator()
+    ctx, gated = _make_ev_ctx([
+        ("backend/config.py", 'redis_url: str = "redis://localhost:6379/0"\n'),
+    ])
+    v._build_citation_lookup(ctx, gated)
+    vc = v._validate_single_claim(
+        {"text": "Redis is used as the active database cache.", "state": "FACT", "evidence": [{"file": "backend/config.py"}]},
+        ctx,
+    )
+    assert getattr(vc.provenance, "value", vc.provenance) != "VERIFIED"
+
+
+# ── 43. Mock patch decorator rejected by typed endpoint validator ─────────────
+def test_43_mock_patch_rejected_by_typed_validator():
+    v = DeterministicClaimValidator()
+    ctx, gated = _make_ev_ctx([
+        ("backend/tests/test_mem.py", "from unittest.mock import patch\n@patch('/api/mem')\ndef test_x(): pass\n"),
+    ])
+    v._build_citation_lookup(ctx, gated)
+    vc = v._validate_single_claim(
+        {"text": "PATCH /api/mem updates memory.", "state": "FACT", "evidence": [{"file": "backend/tests/test_mem.py"}]},
+        ctx,
+    )
+    assert getattr(vc.provenance, "value", vc.provenance) != "VERIFIED"
+
+
+# ── 44. Invalid line bounds rejected in claim_validator ───────────────────────
+def test_44_invalid_line_bounds_rejected():
+    v = DeterministicClaimValidator()
+    ctx, gated = _make_ev_ctx([("backend/api.py", "@app.get('/ok')\ndef ok(): return 1\n")])
+    v._build_citation_lookup(ctx, gated)
+    vc = v._validate_single_claim(
+        {"text": "GET /ok returns 1.", "state": "FACT", "evidence": [{"file": "backend/api.py", "line": 0, "line_end": -1}]},
+        ctx,
+    )
+    assert not vc.evidence_citations or getattr(vc.provenance, "value", vc.provenance) != "VERIFIED"
+
+
+# ── 45. Static log literal mentioning API_KEY name is NOT a secret leak ───────
+def test_45_static_log_env_name_not_flagged(db_session):
+    r = _seed_repo(db_session, "r45")
+    _add_file(db_session, r.id, "backend/llm.py", (
+        'import logging\n'
+        'logging.warning("GROQ_API_KEY not set - Groq provider not registered")\n'
+    ))
+    with patch("app.agents.v2.llm_helper.ask_llm_for_findings", side_effect=lambda *a, fallback_findings=None, **kw: fallback_findings):
+        res = SecurityAgent().run(r.id, db_session)
+    assert not any("Sensitive data in log" in f["finding"] for f in res["findings"])
+
+
+# ── 46. LangGraph conditional router function body targets extracted ──────────
+def test_46_langgraph_router_fn_targets_extracted(db_session):
+    r = _seed_repo(db_session, "r46")
+    _add_file(db_session, r.id, "backend/graph/wf.py", (
+        "from langgraph.graph import StateGraph, START, END\n"
+        "def check_sources(state):\n"
+        "    if not state.get('ok'):\n"
+        "        return 'writer'\n"
+        "    return 'claim_extractor'\n"
+        "g = StateGraph(dict)\n"
+        "g.add_node('fact_checker', fc)\n"
+        "g.add_node('writer', wr)\n"
+        "g.add_node('claim_extractor', ce)\n"
+        "g.add_conditional_edges('fact_checker', check_sources)\n"
+    ))
+    wfs = extract_langgraph_workflows(db_session, r.id)
+    assert set(wfs[0]["conditional_edges"][0]["targets"]) == {"writer", "claim_extractor"}
+
+
+# ── 47. Go stdlib testing detected strictly from *_test.go files ──────────────
+def test_47_go_stdlib_testing_detected(db_session):
+    r = _seed_repo(db_session, "r47")
+    _add_file(db_session, r.id, "router_test.go", 'package gin\nimport "testing"\nfunc TestR(t *testing.T) {}\n', "Go")
+    ci = build_canonical_intelligence(db_session, r.id, force_refresh=True)
+    assert "Go testing" in ci["testing_frameworks_detected"]
+
+
+# ── 48. Mocha and Supertest detected in JS testing frameworks ─────────────────
+def test_48_mocha_and_supertest_detected(db_session):
+    r = _seed_repo(db_session, "r48")
+    _add_file(db_session, r.id, "package.json", '{"devDependencies":{"mocha":"10","supertest":"7"}}', "JSON")
+    _add_file(db_session, r.id, "test/app.js", 'const request = require("supertest");\n', "JavaScript")
+    ci = build_canonical_intelligence(db_session, r.id, force_refresh=True)
+    assert "Mocha" in ci["testing_frameworks_detected"]
+    assert "Supertest" in ci["testing_frameworks_detected"]
+
+
+# ── 49. backend/metrics/definitions.py is production, NOT example ─────────────
+def test_49_metrics_module_is_production():
+    assert classify_source_role("backend/metrics/definitions.py") == "production"
+
+
+# ── 50. Reusable library does NOT report deployed backend_entrypoint ──────────
+def test_50_reusable_library_no_backend_entrypoint(db_session):
+    r = _seed_repo(db_session, "r50")
+    _add_file(db_session, r.id, "ginS/gins.go", "package ginS\nfunc Engine() { _ = gin.Default() }\n", "Go")
+    ci = build_canonical_intelligence(db_session, r.id, force_refresh=True)
+    assert ci["classification"]["repository_type"] == "LIBRARY"
+    assert ci["entrypoints"]["primary_entrypoint"] is None
+    assert ci["entrypoints"]["backend_entrypoints"] == []
+    assert ci["entrypoints"]["entrypoint_note"]
+

@@ -680,34 +680,32 @@ class BlueprintService:
     def _map_confidence_report(self, brain: RepositoryBrain) -> BlueprintConfidenceReport:
         """Build confidence report strictly from brain evidence quality (0% when no evidence exists)."""
         def calc_confidence(items_with_evidence: List) -> int:
+            """Ratio of evidence-backed items (STATIC_VERIFIED=1.0, INFERRED=0.5); 0 when empty."""
             if not items_with_evidence:
                 return 0
             verified = sum(1 for item in items_with_evidence if hasattr(item, 'status') and item.status == EvidenceStatus.VERIFIED)
             inferred = sum(1 for item in items_with_evidence if hasattr(item, 'status') and item.status == EvidenceStatus.INFERRED)
             total = len(items_with_evidence)
-            if total == 0:
-                return 0
-            score = int((verified * 1.0 + inferred * 0.6) / total * 100)
-            return min(95, max(20, score))
+            return min(90, int((verified * 1.0 + inferred * 0.5) / total * 90))
 
         def calc_flow_confidence(flow_paths: List) -> int:
+            """Ratio of statically resolved flow edges (capped at 90 — never claims runtime certainty)."""
             if not flow_paths:
                 return 0
             edges = [e for fp in flow_paths for e in getattr(fp, "edges", [])]
             if not edges:
-                return 25
+                return 0
             verified = sum(1 for e in edges if getattr(e, "status", "") == "STATIC_VERIFIED")
             inferred = sum(1 for e in edges if getattr(e, "status", "") in ("STATIC_INFERRED", "DYNAMIC_POSSIBLE"))
-            score = int((verified * 1.0 + inferred * 0.6) / len(edges) * 100)
-            return min(95, max(20, score))
+            return min(90, int((verified * 1.0 + inferred * 0.5) / len(edges) * 90))
 
         def status_to_confidence(status: EvidenceStatus) -> int:
-            """Convert EvidenceStatus to confidence score."""
+            """Convert EvidenceStatus to qualitative-aligned static strength (capped at 90)."""
             mapping = {
-                EvidenceStatus.VERIFIED: 90,
-                EvidenceStatus.INFERRED: 65,
-                EvidenceStatus.WEAK: 40,
-                EvidenceStatus.UNKNOWN: 20,
+                EvidenceStatus.VERIFIED: 85,
+                EvidenceStatus.INFERRED: 55,
+                EvidenceStatus.WEAK: 30,
+                EvidenceStatus.UNKNOWN: 0,
             }
             return mapping.get(status, 0)
 

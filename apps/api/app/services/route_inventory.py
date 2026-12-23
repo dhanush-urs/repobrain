@@ -657,6 +657,10 @@ def extract_langgraph_workflows(db: Session, repository_id: str) -> list[dict[st
                 return expr.id
             return ast.unparse(expr)
 
+        func_defs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {
+            n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                 continue
@@ -696,6 +700,19 @@ def extract_langgraph_workflows(db: Session, repository_id: str) -> list[dict[st
                     for v in node.args[2].values:
                         if v is not None:
                             targets.append(_const_or_name(v))
+                elif cond_fn in func_defs:
+                    # Extract literal return values from the router function body (static branch set)
+                    seen_ret: set[str] = set()
+                    for sub in ast.walk(func_defs[cond_fn]):
+                        if isinstance(sub, ast.Return) and sub.value is not None:
+                            if isinstance(sub.value, ast.Constant) and isinstance(sub.value.value, str):
+                                if sub.value.value not in seen_ret:
+                                    seen_ret.add(sub.value.value)
+                                    targets.append(sub.value.value)
+                            elif isinstance(sub.value, ast.Name) and sub.value.id == "END":
+                                if "END" not in seen_ret:
+                                    seen_ret.add("END")
+                                    targets.append("END")
                 g["conditional_edges"].append({
                     "source": src,
                     "router_function": cond_fn,

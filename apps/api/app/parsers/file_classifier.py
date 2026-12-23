@@ -179,7 +179,7 @@ _DATA_ARTIFACT_DIRS: frozenset[str] = frozenset({
 
 _EXAMPLE_DIRS: frozenset[str] = frozenset({
     "example", "examples", "demo", "demos", "sample", "samples", "docs_src",
-    "benchmark", "benchmarks", "metrics",
+    "benchmark", "benchmarks",
 })
 
 _DOC_DIRS: frozenset[str] = frozenset({
@@ -193,8 +193,8 @@ _NON_CODE_TEST_ASSET_EXTS: frozenset[str] = (
 
 def is_debug_script(path: Path) -> bool:
     """Return True for standalone debug/scratch scripts that are not production entrypoints."""
-    filename = path.name.lower()
     path = Path(path) if not isinstance(path, Path) else path
+    filename = path.name.lower()
     suffix = path.suffix.lower()
     if suffix not in CODE_EXTENSIONS:
         return False
@@ -207,8 +207,8 @@ def is_debug_script(path: Path) -> bool:
 
 def is_data_artifact_file(path: Path) -> bool:
     """Return True for generated run outputs, logs, or persisted data files (never executable config)."""
-    filename = path.name.lower()
     path = Path(path) if not isinstance(path, Path) else path
+    filename = path.name.lower()
     suffix = path.suffix.lower()
     parts = {p.lower() for p in path.parts[:-1]}
     if suffix in LOG_EXTENSIONS or (parts & _LOG_DIRS):
@@ -228,8 +228,8 @@ def is_data_artifact_file(path: Path) -> bool:
 
 def is_test_file(path: Path) -> bool:
     """Return True if this file appears to be an executable test source file."""
-    filename = path.name.lower()
     path = Path(path) if not isinstance(path, Path) else path
+    filename = path.name.lower()
     suffix = path.suffix.lower()
     parts = {p.lower() for p in path.parts[:-1]}
 
@@ -268,11 +268,13 @@ def is_vendor_file(path: Path, repo_root: Path | None = None) -> bool:
     else:
         parts = {p.lower() for p in path.parts[:-1]}
 
-    if parts & _VENDOR_DIRS:
+    if parts & _VENDOR_DIRS or "swagger-ui" in parts:
         return True
 
     filename = path.name.lower()
-    return filename.endswith(".min.js") or filename.endswith(".min.css")
+    return (
+        filename.endswith((".min.js", ".min.css", ".bundle.js", "-bundle.js", "-preset.js", ".chunk.js"))
+    )
 
 
 def is_generated_file(path: Path) -> bool:

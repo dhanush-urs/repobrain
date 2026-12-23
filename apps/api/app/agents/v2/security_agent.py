@@ -412,6 +412,11 @@ class SecurityAgent:
                             # Likely a placeholder slug or field key (e.g. "your_api_key_here" or "default_token_name")
                             continue
 
+                    if sp.name == "Sensitive data in log statement":
+                        # Only flag if a variable/value appears interpolated or passed (not static prose like "API_KEY not set")
+                        if not re.search(r'(?:f["\']|%\s*[\w(]|\.format\s*\(|,\s*[a-zA-Z_]\w*|\+\s*[a-zA-Z_]\w*|\$\{)', line):
+                            continue
+
                     source_excerpt = _get_snippet(f.content, i)
 
                     # Check require_patterns within the raw snippet (before redaction)

@@ -8,8 +8,9 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - ../../apps/web:/app/apps/web:delegated
-      - /app/apps/web/node_modules
+      - ../../apps/web:/app:delegated
+      - /app/node_modules
+      - /app/.next
     environment:
       - NODE_ENV=development
     depends_on:

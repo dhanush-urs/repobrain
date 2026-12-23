@@ -15,7 +15,7 @@ RepoBrain is a local-first, evidence-backed repository intelligence platform. It
 
 ## Interfaces (10 Pages per Repository)
 
-All ten pages share a single versioned, snapshot-scoped canonical intelligence layer (`canonical_intelligence.py`, schema `2026.12.v6`) and framework-aware route inventory (`route_inventory.py`), preventing cross-page contradictions and circular summary verification.
+All ten pages share a single versioned, snapshot-scoped canonical intelligence layer (`canonical_intelligence.py`, schema `2026.12.v7`) and framework-aware route inventory (`route_inventory.py`), preventing cross-page contradictions and circular summary verification.
 
 1. **Overview** — Canonical classification/architecture pattern, language breakdown (programming languages separated from non-code assets), recursive manifest dependency categorization (`direct`, `optional`, `dev`, `build`, `testing_frameworks`), active-only databases, and safe repository actions (reindex, delete).
 2. **Graph** — Interactive file and symbol dependency graph sharing the canonical route inventory, with `STATIC_VERIFIED`, `STATIC_INFERRED`, and `DYNAMIC_POSSIBLE` provenance badges.
@@ -24,8 +24,8 @@ All ten pages share a single versioned, snapshot-scoped canonical intelligence l
 5. **Flows** — Execution path tracing anchored to production entrypoints (excluding logs, run JSONs, and debug scripts) plus statically extracted LangGraph workflow graphs.
 6. **Files** — Repository file browser with syntax highlighting, sticky header, and direct `?path=&line=` deep linking.
 7. **Search** — Combined symbol, file-path, and content search scoped per repository.
-8. **Ask Repo** — Deterministic canonical structured fast-path for API endpoint inventories, frontend/backend stack, database/ORM, and Redis questions (works even with the LLM offline), exact symbol-location resolution, claim-level source evidence (no circular pseudo-file verification), compact endpoint tables, escaped Markdown rendering, and clickable `file:line` citations.
-9. **Blueprint** — PostgreSQL-persisted architectural reconstruction (`BLUEPRINT_ANALYSIS_VERSION = "6"`) scoped to repository ID, commit SHA, and analysis version, with stale invalidation on reindex, zero fabricated databases/Docker/health checks, and consistent confidence indicators.
+8. **Ask Repo** — Deterministic canonical structured fast-path for API endpoint inventories, frontend/backend stack, database/ORM, and Redis questions (works even with the LLM offline), exact symbol-location resolution, claim-type-aware evidence verification (endpoint, database, technology, execution, security, performance — never 2-token overlap alone), zero circular pseudo-file verification, compact endpoint tables, escaped Markdown rendering, and clickable `file:line` citations.
+9. **Blueprint** — PostgreSQL-persisted architectural reconstruction (`BLUEPRINT_ANALYSIS_VERSION = "7"`) scoped to repository ID, commit SHA, and analysis version, with stale invalidation on reindex, zero fabricated databases/Docker/health checks, and transparent signal-ratio confidence capped at `90` (static evidence strength, never runtime certainty).
 10. **Guided Demo** — Walkthrough generation grounded in verified classification (e.g., multi-agent AI orchestration vs. ML training), real production entrypoints, real route files, and honest test-discovery vs. coverage-not-measured reporting.
 
 ## Architecture & Tech Stack
@@ -129,13 +129,14 @@ docker compose -f infra/compose/docker-compose.dev.yml exec web \
 
 ## Final Validation Summary
 
-All checks below were freshly executed against the remediated codebase (`remediation/semantic-accuracy`, schema `2026.12.v6`):
+All checks below were freshly executed against the hardened remediation branch (`remediation/semantic-accuracy`, schema `2026.12.v7`):
 
-- **Semantic accuracy benchmark** (9 indexed repos: `Research_Assistant` + `flask`, `requests`, `click`, `express`, `fastapi`, `gin`, `zod`, `gson`): **9/9 PASS**, `1.0000` precision/recall/F1 on repository classification (`9/9`), active database detection, active technology checks, entrypoint detection, and route extraction, plus **9/9** cross-page type consistency (`canonical` ≡ `overview` ≡ `blueprint`).
-- **Automated backend tests (`pytest`):** **116/117** passed inside the API container (`77/77` prior acceptance suites + `39/40` semantic remediation fixtures, `1` frontend-file test skipped inside API container and **passed** on host = **117/117 verified**).
-- **Frontend verification:** `npx tsc --noEmit` passed (`0` errors); ESLint passed (`0` errors, 16 pre-existing warnings).
-- **Security & isolation audit (`run_v3_security_audit.py`):** 79 API endpoints scanned (`0` high or low leak findings), `7/7` URL/branch rejections, `5/5` path-traversal blocks, `2/2` cross-repo isolation checks, embedded README/comment prompt-injection probe passed (`overall_security_pass: true`).
-- **Earlier release baseline (commit `753d93f`):** 80/80 pinned acceptance matrix, unseen repos `pallets/itsdangerous` and `vercel/ms`, isolated clean Docker install (39 Alembic tables, `pgvector 1.0.0`), and restart/deletion-race tests passed; clean Docker re-run status is tracked in the remediation report.
+- **Expanded 14-repository semantic benchmark** (`Research_Assistant`, `flask`, `requests`, `click`, `express`, `fastapi`, `gin`, `zod`, `gson`, plus 5 unseen repos: `pallets/itsdangerous`, `vercel/ms`, `postmanlabs/httpbin`, `charmbracelet/gum`, `encode/httpx`): **14/14 PASS**, `1.0000` precision/recall/F1 across classification (`14/14`), active DB detection, ORM detection, testing frameworks (`21/21` incl. Go stdlib `testing`, `testify`, `Mocha`, `Supertest`), entrypoints (`11/11` with `None` for reusable libraries), route extraction (`94/94`), and LangGraph workflow extraction (`3/3`, incl. router-function conditional targets), plus **14/14** cross-page consistency and `0` failures.
+- **Automated backend tests (`pytest`):** **126/127** passed inside `repobrain-api` (`49/50` in `test_semantic_remediation.py` + `77/77` prior acceptance suites), with the 1 API-container-skipped frontend check **passed** on host (`HOST TEST_37 OK`) = **127/127 verified**.
+- **Frontend verification & production build:** `infra/compose/docker-compose.dev.yml` bind mount fixed (`/app`, `/app/node_modules`, `/app/.next`); `npx tsc --noEmit` and `eslint` passed (`0` errors, `16` pre-existing warnings); isolated production `NODE_ENV=production pnpm build` succeeded cleanly (`21` routes compiled in `4.3s`).
+- **Live Agents UI E2E (`Research_Assistant`):** Triggered via UI (`running` → `completed` in `76.9s`), `39` findings persisted across reload (`39/39` critic-verified), security false-positive count dropped to `0` (`Security baseline verified`), cancel transition verified (`202` → `200` `cancelled`), and retry completed (`202` → `completed`).
+- **Cross-repository browser audit (`Chromium` + `Playwright WebKit`):** **140/140 HTTP 200** across 14 repos × 10 pages, `0` page errors, `0` `[None]` placeholders, `0` bad `${BACKEND_URL}` or HTTP-method links, `0` raw `**`, and `0` horizontal overflow in Playwright WebKit. (Real macOS Safari app was not automated.)
+- **Security & resilience:** `79` endpoints scanned (`0` high or low leak findings, `overall_security_pass: true`); fresh Alembic DB migration passed (`39` tables, `pgvector`, `20261222_add_intel_orm_tables`); `delete_during_reindex`, concurrent create/delete, and `postgres`/`worker`/`api` restart recovery passed (`5/6` checks in `run_v3_fresh_install.py`; nonexistent-URL `failed_ingestion` exceeded its 50s poll window before finishing retries).
 
 ## Known Technical Limitations
 
