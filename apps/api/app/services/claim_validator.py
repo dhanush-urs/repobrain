@@ -215,18 +215,57 @@ class DeterministicClaimValidator:
         supporting_evidence = []
         evidence_citations = []
         
-        # Check for exact/file-level evidence fallback if LLM omitted explicit citations
+        # Never allow generated summary pseudo-files to independently verify claims (no circular verification).
+        def _is_generated_summary_file(fp: str | None) -> bool:
+            s = (fp or "").strip()
+            return s.startswith("[") and s.endswith("]")
+
+        # Filter cited evidence against generated summaries & match ONLY relevant real source files
+        cited_evidence = [
+            ev for ev in (cited_evidence or [])
+            if not _is_generated_summary_file(ev.get("file", "") if isinstance(ev, dict) else str(ev))
+        ]
+
         if not cited_evidence and text:
+            import re as _re
             tl = text.lower()
+            # 1. Exact file path or filename mention in claim text
             for ref in evidence_pack.pack.evidence_refs:
-                if ref.file and ref.file != "unknown":
-                    fname = ref.file.split("/")[-1].lower()
-                    if ref.file.lower() in tl or (len(fname) >= 5 and fname in tl):
-                        cited_evidence.append({"file": ref.file})
+                if not ref.file or ref.file == "unknown" or _is_generated_summary_file(ref.file):
+                    continue
+                fname = ref.file.split("/")[-1].lower()
+                if ref.file.lower() in tl or (len(fname) >= 5 and fname in tl):
+                    cited_evidence.append({"file": ref.file})
+            # 2. Content-token relevance matching (strict: at least 2 meaningful tokens matched)
             if not cited_evidence:
-                for ref in evidence_pack.pack.evidence_refs[:10]:
-                    if ref.file and ref.file in self.file_to_evidence:
-                        cited_evidence.append({"file": ref.file})
+                _STOP = {"the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "has", "have", "uses", "used", "using", "built", "application", "repository", "system", "code", "file", "files", "module", "modules", "component", "components", "following", "exposes", "provides", "handles", "which", "where", "into", "also", "such", "some"}
+                tokens = {t for t in _re.findall(r"[a-zA-Z_][a-zA-Z0-9_./-]{2,}", tl) if t not in _STOP}
+                scored_matches: list[tuple[int, str]] = []
+                seen_files: set[str] = set()
+                for ref in evidence_pack.pack.evidence_refs:
+                    rf = ref.file
+                    if not rf or rf == "unknown" or _is_generated_summary_file(rf) or rf in seen_files:
+                        continue
+                    ev_obj = self.file_to_evidence.get(rf)
+                    hay = f"{rf} {getattr(ev_obj, 'content', '') if ev_obj else ''}".lower()
+                    overlap = sum(1 for tok in tokens if tok in hay)
+                    if overlap >= 2:
+                        scored_matches.append((overlap, rf))
+                        seen_files.add(rf)
+                scored_matches.sort(key=lambda kv: -kv[0])
+                for _, rf in scored_matches[:3]:
+                    cited_evidence.append({"file": rf})
+
+        # Deduplicate cited files while preserving order
+        dedup_cited = []
+        seen_ev_files: set[str] = set()
+        for ev_citation in cited_evidence:
+            ev_file = (ev_citation.get("file", "") if isinstance(ev_citation, dict) else str(ev_citation)).strip()
+            if not ev_file or ev_file in seen_ev_files or _is_generated_summary_file(ev_file):
+                continue
+            seen_ev_files.add(ev_file)
+            dedup_cited.append(ev_citation)
+        cited_evidence = dedup_cited[:4]
 
         for ev_citation in cited_evidence:
             ev_file = ev_citation.get("file", "") if isinstance(ev_citation, dict) else str(ev_citation)

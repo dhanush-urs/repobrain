@@ -719,10 +719,11 @@ def _score_entrypoint(fi: dict, outgoing_count: int, incoming_count: int = 0) ->
 
 def _detect_entrypoints(topo: RepoTopology) -> list[tuple[dict, float]]:
     """
-    Detect likely application entrypoints from the topology.
-    Returns a list of (file_info, confidence_score) sorted by score descending.
-    Never raises.
+    Detect likely production application entrypoints from the topology.
+    Hard-excludes logs, generated JSON/data artifacts, docs, tests, examples, and debug scripts.
     """
+    from app.parsers.file_classifier import classify_source_role
+
     # Count outgoing AND incoming edges per file
     outgoing_counts: dict[str, int] = {}
     incoming_counts: dict[str, int] = {}
@@ -732,6 +733,8 @@ def _detect_entrypoints(topo: RepoTopology) -> list[tuple[dict, float]]:
 
     candidates: list[tuple[dict, float]] = []
     for fi in topo.all_files():
+        if classify_source_role(fi.get("path", "")) != "production":
+            continue
         score = _score_entrypoint(
             fi,
             outgoing_counts.get(fi["id"], 0),
@@ -816,13 +819,13 @@ def _flow_primary(topo: RepoTopology, hint: str, depth: int) -> dict:
     candidates = _detect_entrypoints(topo)
 
     if not candidates:
-        # No entrypoint found — fall back to the highest-outgoing-degree file
+        from app.parsers.file_classifier import classify_source_role
         all_files = [
             fi for fi in topo.all_files()
-            if not fi.get("is_test") and not fi.get("is_generated") and not fi.get("is_vendor")
+            if classify_source_role(fi.get("path", "")) == "production"
         ]
         if not all_files:
-            return _empty_flow("primary", "", "No indexed source files found.")
+            return _empty_flow("primary", "", "No indexed production source files found.")
 
         best = max(all_files, key=lambda fi: len(topo.outgoing(fi["id"])))
         candidates = [(best, 0.35)]
@@ -976,6 +979,11 @@ def _flow_primary(topo: RepoTopology, hint: str, depth: int) -> dict:
     result = _wrap_result("primary", selected_fi["path"], [path], notes=notes)
     result["entrypoint_candidates"] = entrypoint_candidates
     result["selected_entrypoint"] = selected_fi["path"]
+    try:
+        from app.services.route_inventory import extract_langgraph_workflows
+        result["workflow_graphs"] = extract_langgraph_workflows(topo.db, topo.repo_id)
+    except Exception:
+        result["workflow_graphs"] = []
     return result
 
 

@@ -224,10 +224,13 @@ export function OverviewContent({
       timeoutId = setTimeout(runPoll, POLL_INTERVAL_MS);
     }
 
-    // One-shot repo refresh to catch stale SSR status
+    // One-shot repo refresh to catch stale SSR status (guarded by seqIdRef)
+    const initSeqId = ++seqIdRef.current;
     fetch(`/api/v1/repos/${repoId}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data) => { if (data && mountedRef.current) setRepo(data); })
+      .then((data) => {
+        if (data && mountedRef.current && initSeqId >= seqIdRef.current) setRepo(data);
+      })
       .catch(() => {});
 
     return () => {

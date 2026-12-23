@@ -31,6 +31,7 @@ CONFIG_EXTENSIONS: frozenset[str] = frozenset({
 })
 
 LOCK_EXTENSIONS: frozenset[str] = frozenset({".lock", ".sum"})
+LOG_EXTENSIONS: frozenset[str] = frozenset({".log"})
 
 SCRIPT_EXTENSIONS: frozenset[str] = frozenset({
     ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd",
@@ -168,19 +169,72 @@ _FIXTURE_DIRS: frozenset[str] = frozenset({
     "fixture", "fixtures", "__fixtures__", "testdata", "mocks", "__mocks__",
 })
 
+_LOG_DIRS: frozenset[str] = frozenset({
+    "log", "logs",
+})
+
+_DATA_ARTIFACT_DIRS: frozenset[str] = frozenset({
+    "research_runs", "runs", "artifacts", "output", "outputs", "storage", "data",
+})
+
+_EXAMPLE_DIRS: frozenset[str] = frozenset({
+    "example", "examples", "demo", "demos", "sample", "samples", "docs_src",
+    "benchmark", "benchmarks", "metrics",
+})
+
+_DOC_DIRS: frozenset[str] = frozenset({
+    "doc", "docs", "documentation",
+})
+
 _NON_CODE_TEST_ASSET_EXTS: frozenset[str] = (
-    DOC_EXTENSIONS | DATA_EXTENSIONS | ASSET_EXTENSIONS | TEMPLATE_EXTENSIONS | STYLE_EXTENSIONS | frozenset({".json", ".json5", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg"})
+    DOC_EXTENSIONS | DATA_EXTENSIONS | ASSET_EXTENSIONS | TEMPLATE_EXTENSIONS | STYLE_EXTENSIONS | LOG_EXTENSIONS | frozenset({".json", ".json5", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".db", ".sqlite", ".sqlite3"})
 )
+
+
+def is_debug_script(path: Path) -> bool:
+    """Return True for standalone debug/scratch scripts that are not production entrypoints."""
+    filename = path.name.lower()
+    path = Path(path) if not isinstance(path, Path) else path
+    suffix = path.suffix.lower()
+    if suffix not in CODE_EXTENSIONS:
+        return False
+    return (
+        filename.startswith(("debug_", "scratch_", "tmp_", "check_"))
+        or filename.endswith(("_debug.py", "_debug.js", "_debug.ts", "_scratch.py"))
+        or filename in {"debug.py", "debug.go", "debug.js", "debug.ts", "scratch.py", "tmp.py"}
+    )
+
+
+def is_data_artifact_file(path: Path) -> bool:
+    """Return True for generated run outputs, logs, or persisted data files (never executable config)."""
+    filename = path.name.lower()
+    path = Path(path) if not isinstance(path, Path) else path
+    suffix = path.suffix.lower()
+    parts = {p.lower() for p in path.parts[:-1]}
+    if suffix in LOG_EXTENSIONS or (parts & _LOG_DIRS):
+        return True
+    if suffix in {".db", ".sqlite", ".sqlite3"}:
+        return True
+    if (parts & _DATA_ARTIFACT_DIRS) and (
+        suffix in {".json", ".json5", ".jsonc", ".yaml", ".yml", ".csv", ".tsv", ".txt", ".log", ".db", ".sqlite", ".sqlite3", ".md", ".jsonl", ".parquet"}
+    ):
+        # Preserve real manifests if somehow inside data/
+        if path.name not in BUILD_FILES:
+            return True
+    if filename.endswith(".jsonl") or filename.endswith(".out"):
+        return True
+    return False
 
 
 def is_test_file(path: Path) -> bool:
     """Return True if this file appears to be an executable test source file."""
     filename = path.name.lower()
+    path = Path(path) if not isinstance(path, Path) else path
     suffix = path.suffix.lower()
     parts = {p.lower() for p in path.parts[:-1]}
 
-    # Exclude static fixture/mock assets even when located inside test/
-    if suffix in _NON_CODE_TEST_ASSET_EXTS or (parts & _FIXTURE_DIRS):
+    # Exclude static fixture/mock assets, logs, and data/run outputs even when named test_*
+    if suffix in _NON_CODE_TEST_ASSET_EXTS or (parts & _FIXTURE_DIRS) or (parts & _DATA_ARTIFACT_DIRS) or (parts & _LOG_DIRS):
         return False
 
     if filename.startswith("test_") or filename.endswith("_test.py"):
@@ -255,28 +309,45 @@ def classify_file(path: Path, repo_root: Path | None = None) -> dict:
         is_vendor  — bool
         is_generated — bool
     """
+    path = Path(path) if not isinstance(path, Path) else path
     suffix = path.suffix.lower()
     filename = path.name
 
     test_flag = is_test_file(path)
     vendor_flag = is_vendor_file(path, repo_root)
     generated_flag = is_generated_file(path)
+    is_artifact = is_data_artifact_file(path)
+    is_log = suffix in LOG_EXTENSIONS or bool({p.lower() for p in path.parts[:-1]} & _LOG_DIRS)
 
     is_doc = (
-        suffix in DOC_EXTENSIONS
-        or filename in DOC_FILES
-        or filename.lower() in {"readme", "license", "changelog"}
+        (
+            suffix in DOC_EXTENSIONS
+            or filename in DOC_FILES
+            or filename.lower() in {"readme", "license", "changelog"}
+        )
+        and not is_log
     )
     is_config = (
-        suffix in CONFIG_EXTENSIONS
-        or suffix in LOCK_EXTENSIONS
-        or filename in CONFIG_FILES
-        or filename.startswith(".env")
+        (
+            suffix in CONFIG_EXTENSIONS
+            or suffix in LOCK_EXTENSIONS
+            or filename in CONFIG_FILES
+            or filename.startswith(".env")
+        )
+        and not is_artifact
+        and not is_log
     )
+
+    if is_artifact or is_log:
+        generated_flag = True
 
     # file_kind — first match wins
     if filename in BUILD_FILES:
         file_kind = "build"
+    elif is_log:
+        file_kind = "log"
+    elif is_artifact and not is_doc:
+        file_kind = "data"
     elif test_flag:
         file_kind = "test"
     elif is_doc:
@@ -285,7 +356,7 @@ def classify_file(path: Path, repo_root: Path | None = None) -> dict:
         file_kind = "config"
     elif suffix in SCRIPT_EXTENSIONS:
         file_kind = "script"
-    elif suffix in ASSET_EXTENSIONS:
+    elif suffix in ASSET_EXTENSIONS or suffix in {".db", ".sqlite", ".sqlite3"}:
         file_kind = "asset"
     elif suffix in TEMPLATE_EXTENSIONS:
         file_kind = "markup"
@@ -306,3 +377,43 @@ def classify_file(path: Path, repo_root: Path | None = None) -> dict:
         "is_vendor": vendor_flag,
         "is_generated": generated_flag,
     }
+
+
+def classify_source_role(path: Path | str, repo_root: Path | None = None) -> str:
+    """
+    Shared source purpose role across all analyzers, agents, route extractors, and entrypoints.
+    Returns one of:
+      production, test, debug, example, doc, generated, log, data, config, build, fixture, vendor, asset, script
+    """
+    p = Path(path) if not isinstance(path, Path) else path
+    rel_parts = {part.lower() for part in (p.relative_to(repo_root).parts[:-1] if repo_root else p.parts[:-1])}
+    info = classify_file(p, repo_root=repo_root)
+    if info["is_vendor"]:
+        return "vendor"
+    if info["file_kind"] == "log":
+        return "log"
+    if info["file_kind"] == "build":
+        return "build"
+    if rel_parts & _FIXTURE_DIRS:
+        return "fixture"
+    if info["is_test"] or p.name.lower() in {"conftest.py", "pytest.ini", "vitest.config.ts", "vitest.config.js", "jest.config.js", "jest.config.ts", "playwright.config.ts"}:
+        return "test"
+    if rel_parts & _EXAMPLE_DIRS:
+        return "example"
+    if info["file_kind"] == "data" or (info["is_generated"] and info["file_kind"] in ("data", "doc")):
+        return "data"
+    if info["is_generated"]:
+        return "generated"
+    if info["is_doc"] or (rel_parts & _DOC_DIRS):
+        return "doc"
+    if info["file_kind"] == "config":
+        return "config"
+    if info["file_kind"] == "asset":
+        return "asset"
+    if info["file_kind"] == "script":
+        return "script"
+    if is_debug_script(p):
+        return "debug"
+    if info["file_kind"] == "source":
+        return "production"
+    return info["file_kind"]

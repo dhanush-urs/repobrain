@@ -196,13 +196,29 @@ class GuidedDemoService:
             lang_counts = Counter(r[2] for r in file_rows if r[2])
             code_langs = [l for l, _ in lang_counts.most_common(3)]
 
-        # Detected frameworks from repository metadata
-        frameworks: list[str] = []
+        # Canonical intelligence (single source of truth matching Overview, Blueprint, & Ask Repo)
+        canonical_intel: dict | None = None
         try:
-            fw_str = repository.detected_frameworks or ""
-            frameworks = [f.strip() for f in fw_str.split(",") if f.strip()][:5]
-        except Exception:
-            pass
+            from app.services.canonical_intelligence import build_canonical_intelligence
+            canonical_intel = build_canonical_intelligence(self.db, repo_id)
+        except Exception as e:
+            logger.debug("canonical intelligence failed: %s", e)
+
+        # Detected frameworks from canonical intelligence (fallback to repo metadata)
+        frameworks: list[str] = []
+        if canonical_intel:
+            cats = canonical_intel.get("technologies_by_category") or {}
+            for c_key in ("backend_framework", "frontend_framework", "workflow_orchestration"):
+                for t in cats.get(c_key, []):
+                    if t.get("usage_status") in ("ACTIVE_SOURCE", "DECLARED_MANIFEST") and t["name"] not in frameworks:
+                        frameworks.append(t["name"])
+            frameworks = frameworks[:5]
+        if not frameworks:
+            try:
+                fw_str = repository.detected_frameworks or ""
+                frameworks = [f.strip() for f in fw_str.split(",") if f.strip()][:5]
+            except Exception:
+                pass
 
         return {
             "file_rows": file_rows,
@@ -211,6 +227,7 @@ class GuidedDemoService:
             "archetype_data": archetype_data,
             "entrypoint_data": entrypoint_data,
             "flow_data": flow_data,
+            "canonical_intel": canonical_intel,
             "languages": code_langs,
             "all_languages": all_langs,
             "frameworks": frameworks,
@@ -233,7 +250,7 @@ class GuidedDemoService:
         modules = self._build_modules(ctx)
         workflows = self._build_workflows(repository, ctx)
         hotspot_items = self._build_hotspots(hotspots, scored)
-        starting_points = self._build_starting_points(scored, ctx["entrypoint_data"])
+        starting_points = self._build_starting_points(scored, ctx["entrypoint_data"], ctx.get("canonical_intel"))
         viva_questions = self._build_viva_questions(repository, ctx, summary)
         impressive = self._build_impressive(repository, ctx, summary)
 
@@ -401,11 +418,43 @@ class GuidedDemoService:
         arch_style = _ARCH_STYLES.get(primary_arch, "Modular architecture with clear separation of concerns.")
         arch_what = _ARCH_WHAT.get(primary_arch, "implements a structured software solution")
 
-        # ── Presentation-layer full-stack override ────────────────────────────
-        # If the archetype says frontend_app but backend signals are clearly present,
-        # upgrade the human-facing label to full-stack. This is a display-only fix —
-        # it does not change any scoring or archetype detection logic.
-        if primary_arch in ("frontend_app", "generic_codebase"):
+        # Align classification & architecture strictly with CanonicalIntelligenceService
+        ci = ctx.get("canonical_intel")
+        if ci:
+            cl = ci.get("classification") or {}
+            ctype = cl.get("repository_type", "")
+            _CANON_LABELS = {
+                "FULL_STACK_APPLICATION": "full-stack web application",
+                "AI_ORCHESTRATION_APPLICATION": "multi-agent AI orchestration application",
+                "BACKEND_SERVICE": "REST API backend service",
+                "FRONTEND_APPLICATION": "frontend web application",
+                "LIBRARY": "reusable library / SDK",
+                "CLI_TOOL": "command-line tool",
+                "ML_PIPELINE": "machine learning / AI project",
+            }
+            if ctype in _CANON_LABELS:
+                purpose_label = _CANON_LABELS[ctype]
+            if cl.get("architecture_pattern"):
+                arch_style = cl["architecture_pattern"]
+                if cl.get("has_workflow_orchestration"):
+                    arch_style += " — coordinated multi-step workflow graph"
+                elif ctype == "FULL_STACK_APPLICATION":
+                    arch_style += " — separate frontend and backend layers communicating via API."
+                elif ctype == "LIBRARY":
+                    arch_style += " — reusable API surface and core library modules."
+                elif ctype == "CLI_TOOL":
+                    arch_style += " — command parsing, dispatch, and terminal output."
+            if ctype == "FULL_STACK_APPLICATION":
+                arch_what = "delivers a full-stack application with frontend UI, backend API, and orchestrated workflows" if cl.get("has_workflow_orchestration") else _ARCH_WHAT["fullstack_web"]
+            elif ctype == "AI_ORCHESTRATION_APPLICATION":
+                arch_what = "coordinates multi-agent LLM workflows and verification steps"
+            elif ctype == "LIBRARY":
+                arch_what = _ARCH_WHAT["library_sdk"]
+            elif ctype == "CLI_TOOL":
+                arch_what = _ARCH_WHAT["cli_tool"]
+
+        # ── Presentation-layer full-stack override (only when canonical intelligence unavailable) ──
+        if not ci and primary_arch in ("frontend_app", "generic_codebase"):
             scored = ctx.get("scored_files", [])
             # Exclude tests, examples, docs, and fixtures so fixture HTML/UI never triggers full-stack
             _EXCLUDED_SEGMENTS = ("test/", "tests/", "example/", "examples/", "docs/", "docs_src/", "fixture/", "fixtures/", "benchmark/", "benchmarks/")
@@ -469,7 +518,9 @@ class GuidedDemoService:
             except json.JSONDecodeError:
                 pass
         
-        if repo_summary and len(repo_summary) > 20 and not is_json_dump:
+        if ci and (ci.get("classification") or {}).get("purpose"):
+            what_it_does = ci["classification"]["purpose"]
+        elif repo_summary and len(repo_summary) > 20 and not is_json_dump:
             # Rewrite any "This repository" → "This system" in existing summaries
             what_it_does = repo_summary.replace(
                 "This repository", "This system"
@@ -987,40 +1038,58 @@ class GuidedDemoService:
 
         return result
 
-    def _build_starting_points(self, scored: list[dict], entrypoint_data: dict) -> list[dict]:
+    def _build_starting_points(self, scored: list[dict], entrypoint_data: dict, canonical_intel: dict | None = None) -> list[dict]:
+        from app.parsers.file_classifier import classify_source_role
+
         result = []
         seen: set[str] = set()
 
-        # Step 1: Primary entrypoint
+        # Step 1: Primary production entrypoint (never debug scripts, logs, or JSON artifacts)
         primary_ep = entrypoint_data.get("primary_entrypoint")
         if primary_ep and isinstance(primary_ep, dict):
             path = primary_ep.get("path", "")
-            if path and path not in seen:
+            if path and path not in seen and classify_source_role(path) in ("production", "script"):
                 seen.add(path)
                 result.append({
                     "path": path,
                     "filename": path.split("/")[-1],
                     "step": 1,
                     "step_label": "Start Here",
-                    "reason": "This is the application entrypoint — reading it shows how the app bootstraps and what it wires together.",
+                    "reason": "This is the verified production entrypoint — reading it shows how the application bootstraps and wires its components.",
                     "deep_link_type": "flow",
                 })
 
-        # Step 2: Main route / API bootstrap
-        for f in scored:
-            if f["is_test"] or f["path"] in seen:
-                continue
-            if any(kw in f["path"].lower() for kw in ("route", "router", "api", "endpoint")) and f["file_kind"] == "source":
-                seen.add(f["path"])
+        # Step 2: Real API route declaration file (never substring-matching e.g. model_router.py!)
+        api_route_files = []
+        if canonical_intel:
+            api_route_files = [r["file_path"] for r in (canonical_intel.get("routes", {}).get("backend_routes") or [])]
+        for rpath in api_route_files:
+            if rpath and rpath not in seen:
+                seen.add(rpath)
                 result.append({
-                    "path": f["path"],
-                    "filename": f["path"].split("/")[-1],
+                    "path": rpath,
+                    "filename": rpath.split("/")[-1],
                     "step": 2,
                     "step_label": "Understand the API",
-                    "reason": "This file defines the API routes — it shows what the application exposes and how requests are organized.",
+                    "reason": "This file declares the backend API routes — it shows what the application exposes and how requests are handled.",
                     "deep_link_type": "flow",
                 })
                 break
+        if not any(item["step"] == 2 for item in result):
+            for f in scored:
+                if f["is_test"] or f["path"] in seen or classify_source_role(f["path"]) != "production":
+                    continue
+                if re.search(r"(?:^|/)(?:routes?|api|endpoints?|controllers?)\.(?:py|ts|tsx|js|go|java)$", f["path"].lower()):
+                    seen.add(f["path"])
+                    result.append({
+                        "path": f["path"],
+                        "filename": f["path"].split("/")[-1],
+                        "step": 2,
+                        "step_label": "Understand the API",
+                        "reason": "This file defines the API or routing surface.",
+                        "deep_link_type": "flow",
+                    })
+                    break
 
         # Step 3: Core service
         for f in scored:

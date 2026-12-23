@@ -179,7 +179,9 @@ class CriticAgent:
         for ev in evidence:
             # Check file exists
             file_exists = self.db.execute(
-                select(File.id).where(File.path == ev.file_path)
+                select(File.id).where(File.id == ev.file_id)
+                if getattr(ev, "file_id", None)
+                else select(File.id).where(File.path == ev.file_path)
             ).scalar()
             if not file_exists:
                 return False
@@ -293,9 +295,13 @@ class FlowAgent:
             confidence_basis = "inferred"
             base_confidence = 0.20
         
-        # Build file_id → path map
+        # Exclude data/run artifacts and logs from multi-agent retrieval
         file_rows = list(db.execute(
-            select(File.id, File.path, File.content).where(File.repository_id == repo_id)
+            select(File.id, File.path, File.content).where(
+                File.repository_id == repo_id,
+                File.is_generated.is_(False),
+                File.file_kind.notin_(("data", "log")),
+            )
         ).all())
         id_to_path = {row[0]: row[1] for row in file_rows}
         id_to_content = {row[0]: row[2] for row in file_rows}
@@ -811,7 +817,9 @@ class CriticAgent:
         """Verify evidence references exist in the database."""
         for ev in evidence:
             file_exists = self.db.execute(
-                select(File.id).where(File.path == ev.file_path)
+                select(File.id).where(File.id == ev.file_id)
+                if getattr(ev, "file_id", None)
+                else select(File.id).where(File.path == ev.file_path)
             ).scalar()
             if not file_exists:
                 return False
@@ -846,7 +854,9 @@ class CriticAgent:
         """Verify evidence references exist in the database."""
         for ev in evidence:
             file_exists = self.db.execute(
-                select(File.id).where(File.path == ev.file_path)
+                select(File.id).where(File.id == ev.file_id)
+                if getattr(ev, "file_id", None)
+                else select(File.id).where(File.path == ev.file_path)
             ).scalar()
             if not file_exists:
                 return False

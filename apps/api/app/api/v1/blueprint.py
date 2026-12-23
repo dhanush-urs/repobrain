@@ -45,7 +45,7 @@ from app.utils.time import utc_now
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["blueprint"])
 
-BLUEPRINT_ANALYSIS_VERSION = "2"
+BLUEPRINT_ANALYSIS_VERSION = "6"
 
 _active_generations: set[str] = set()
 _active_lock = threading.Lock()

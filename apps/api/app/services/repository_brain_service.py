@@ -250,40 +250,24 @@ class RepositoryBrainService:
     # ===== System Type =====
 
     def _build_system_type(self, repository_id: str) -> Optional[SystemTypeEvidence]:
-        """Get system type from RepoClassifier."""
+        """Get system type from CanonicalIntelligenceService (consistent with Overview & Guided Demo)."""
         try:
-            classification = self.repo_classifier.classify(repository_id)
-            repo_type = classification.get("repo_type", "UNKNOWN")
-            confidence = classification.get("repo_type_confidence", 0)
-
-            evidence = [
-                EvidenceRef(
-                    source_type="repo_classifier",
-                    file=None,
-                    basis="RepoClassifier multi-signal analysis",
-                    details=f"type={classification.get('repo_type')}, archetype={classification.get('primary_archetype')}"
-                )
-            ]
-
-            alternatives = []
-            for arch in classification.get("archetypes", []):
-                alternatives.append(SystemTypeItem(
-                    type=arch["name"],
-                    confidence=arch.get("confidence", 0),
-                    evidence=[EvidenceRef(
-                        source_type="repo_classifier",
-                        basis=f"archetype scoring: {arch.get('evidence')}"
-                    )]
-                ))
-
+            from app.services.canonical_intelligence import build_canonical_intelligence
+            ci = build_canonical_intelligence(self.db, repository_id)
+            cl = ci["classification"]
             return SystemTypeEvidence(
-                type=repo_type,
-                confidence=confidence,
-                evidence=[EvidenceRef(
-                    source_type="repo_classifier",
-                    basis=f"type={classification.get('repo_type')}, archetype={classification.get('primary_archetype')}"
-                )],
-                alternatives=alternatives
+                type=cl.get("repository_type", "UNKNOWN"),
+                confidence=cl.get("confidence", 0),
+                evidence=[
+                    EvidenceRef(
+                        source_type="overview_insights",
+                        file=None,
+                        basis=ev,
+                        details=f"type={cl.get('repository_type')}, pattern={cl.get('architecture_pattern')}",
+                    )
+                    for ev in (cl.get("evidence") or ["Canonical structural analysis"])[:4]
+                ],
+                alternatives=[],
             )
         except Exception as e:
             logger.warning(f"System type detection failed: {e}")
@@ -292,207 +276,144 @@ class RepositoryBrainService:
     # ===== Technology =====
 
     def _build_technology_evidence(self, repository_id: str) -> TechnologyEvidence:
-        """Build technology evidence from OverviewInsights and detectors."""
+        """Build technology evidence from CanonicalIntelligenceService (zero unverified/doc-only leaks)."""
         tech = TechnologyEvidence()
-        insights = self.overview_service.get_overview_insights(repository_id)
-
-        # Languages from overview insights
-        for lang_info in insights.get("languages", []):
-            tech.add_language(
-                name=lang_info["name"],
-                status=EvidenceStatus.VERIFIED,
-                evidence=[EvidenceRef(
-                    source_type="overview_insights",
-                    file="overview_insights",
-                    basis=f"Language detected from file extensions: {lang_info['count']} files"
-                )],
-                version=None
-            )
-
-        # Frameworks from overview insights stack
-        stack = insights.get("stack", {})
-        for category, items in stack.items():
-            for item in items:
-                status_str = item.get("status", "INFERRED")
-                # Map overview insights status to EvidenceStatus
-                if status_str == "CONFIRMED":
-                    status = EvidenceStatus.VERIFIED
-                elif status_str == "INFERRED":
-                    status = EvidenceStatus.INFERRED
-                else:
-                    status = EvidenceStatus.INFERRED
-                
-                # Determine framework category based on category and evidence
-                framework_category = "framework_support"  # default
-                evidence_tier = 2  # default tier 2 for overview insights
-                
-                # Tier 1: Direct structural evidence from overview insights (source code analysis)
-                # Check if there's structural evidence from AST/flow trace
-                evidence_basis = item.get("evidence", ["Detected in stack"])[0]
-                _TEST_FW_NAMES = {
-                    "pytest", "unittest", "nose", "jest", "vitest", "mocha", "chai",
-                    "cypress", "playwright", "supertest", "junit", "testng", "mockito",
-                    "assertj", "testify", "ginkgo", "gomock", "xunit", "nunit", "mstest",
-                }
-                if item["name"].lower() in _TEST_FW_NAMES or category.lower() in ("testing", "test", "testing framework", "testing frameworks"):
-                    framework_category = "testing_framework"
-                    evidence_tier = 3
-                elif "ast" in evidence_basis.lower() or "structural" in evidence_basis.lower() or "decorator" in evidence_basis.lower() or "route" in evidence_basis.lower():
-                    framework_category = "application_framework"
-                    evidence_tier = 1
-                elif category in ("Backend", "Frontend"):
-                    if item["name"].lower() in {"fastapi", "flask", "django", "express", "spring", "spring boot", "gin", "chi", "echo", "actix-web", "axum"}:
-                        framework_category = "application_framework"
-                        evidence_tier = 1
-                    else:
-                        framework_category = "framework_support"
-                        evidence_tier = 2
-                else:
-                    framework_category = "framework_support"
-                    evidence_tier = 2
-                
-                tech.add_framework(
-                    name=item["name"],
-                    status=status,
+        try:
+            from app.services.canonical_intelligence import build_canonical_intelligence
+            ci = build_canonical_intelligence(self.db, repository_id)
+            for lang_info in ci["metrics"].get("programming_languages", []):
+                tech.add_language(
+                    name=lang_info["name"],
+                    status=EvidenceStatus.VERIFIED,
                     evidence=[EvidenceRef(
                         source_type="overview_insights",
-                        file="stack_detection",
-                        basis=f"Framework detected in {category}: {item.get('evidence', ['Detected in stack'])[0]}",
-                        details=item.get("method", "Stack classification")
+                        file="canonical_metrics",
+                        basis=f"Programming language across {lang_info['count']} source/test file(s) ({lang_info['percentage']}%)",
                     )],
                     version=None,
-                    framework_category=framework_category,
-                    evidence_tier=evidence_tier
                 )
-
-        # Database/ORM detection from overview insights
-        for db_item in insights.get("stack", {}).get("Database", []):
-            status_str = db_item.get("status", "INFERRED")
-            if status_str == "CONFIRMED":
-                status = EvidenceStatus.VERIFIED
-            elif status_str == "INFERRED":
-                status = EvidenceStatus.INFERRED
-            else:
-                status = EvidenceStatus.INFERRED
-            
-            tech.add_database(
-                name=db_item["name"],
-                status=status,
-                evidence=[EvidenceRef(
-                    source_type="overview_insights",
-                    file="stack_detection",
-                    basis=db_item.get("evidence", ["Detected in stack"])[0]
-                )],
-                version=None
-            )
-
-        # Add primary framework
-        primary_framework = insights.get("primaryFramework")
-        if primary_framework:
-            tech.add_framework(
-                name=primary_framework,
-                status=EvidenceStatus.VERIFIED,
-                evidence=[EvidenceRef(
-                    source_type="overview_insights",
-                    file="primary_framework_detection",
-                    basis="Primary framework detected from manifests and imports"
-                )],
-                version=None,
-                framework_category="application_framework",  # Primary framework is always application framework
-                evidence_tier=1
-            )
-
-        return tech
+            for t in ci.get("technologies", []):
+                usage = t["usage_status"]
+                if usage == "CONFIGURED_DEFAULT":
+                    # Never promote unused URL default string to active technology
+                    continue
+                status = EvidenceStatus.VERIFIED if t["verification_status"] == "STATIC_VERIFIED" else EvidenceStatus.INFERRED
+                ev_refs = [
+                    EvidenceRef(
+                        source_type="import" if usage == "ACTIVE_SOURCE" else "manifest",
+                        file=e.get("file"),
+                        line=e.get("line"),
+                        basis=f"{t['category']} ({usage}): {(e.get('excerpt') or '')[:100]}",
+                    )
+                    for e in (t.get("evidence") or [])[:3]
+                ]
+                cat = t["category"]
+                if cat == "database_engine":
+                    tech.add_database(name=t["name"], status=status, evidence=ev_refs, version=None)
+                elif cat == "orm":
+                    tech.orms.append(
+                        __import__("app.schemas.repository_brain", fromlist=["TechnologyItem"]).TechnologyItem(
+                            name=t["name"], category="orm", status=status, evidence=ev_refs, version=None
+                        )
+                    )
+                elif cat in ("cache", "message_broker"):
+                    tech.queues.append(
+                        __import__("app.schemas.repository_brain", fromlist=["TechnologyItem"]).TechnologyItem(
+                            name=t["name"], category=cat, status=status, evidence=ev_refs, version=None
+                        )
+                    )
+                elif cat == "ai_provider":
+                    tech.ai_ml.append(
+                        __import__("app.schemas.repository_brain", fromlist=["TechnologyItem"]).TechnologyItem(
+                            name=t["name"], category=cat, status=status, evidence=ev_refs, version=None
+                        )
+                    )
+                elif cat == "testing_framework":
+                    tech.testing_frameworks.append(
+                        __import__("app.schemas.repository_brain", fromlist=["TechnologyItem"]).TechnologyItem(
+                            name=t["name"], category="testing_framework", status=status, evidence=ev_refs, version=None
+                        )
+                    )
+                else:
+                    fw_cat = "application_framework" if cat in ("backend_framework", "frontend_framework") else "framework_support"
+                    tier = 1 if cat in ("backend_framework", "frontend_framework", "workflow_orchestration") else 2
+                    tech.add_framework(
+                        name=t["name"],
+                        status=status,
+                        evidence=ev_refs,
+                        version=None,
+                        framework_category=fw_cat,
+                        evidence_tier=tier,
+                    )
+            return tech
+        except Exception as e:
+            logger.warning("Canonical technology evidence failed: %s", e)
+            return tech
 
     # ===== API Evidence =====
 
     def _build_api_evidence(self, repository_id: str) -> Optional[APIEvidence]:
-        """Build API evidence from graph service and flow tracer."""
+        """Build API evidence from canonical route inventory (real framework, real file:line, proxy metadata)."""
         api_evidence = APIEvidence()
-
         try:
-            routes = self.graph_service.get_api_routes(repository_id)
-            for route in routes:
-                method = route.get("method", "")
-                path = route.get("path", "")
-                handler = route.get("handler", "")
-                handler_file = route.get("file", "")
-
-                # Find handler symbol
-                handler_symbol = None
-                handler_line = None
-                if handler:
-                    symbols = self.db.scalars(
-                        select(Symbol).where(
-                            Symbol.repository_id == repository_id,
-                            Symbol.name == handler
-                        )
-                    ).all()
-                    if symbols:
-                        handler_symbol = symbols[0].name
-                        handler_line = symbols[0].start_line
-
+            from app.services.canonical_intelligence import build_canonical_intelligence
+            ci = build_canonical_intelligence(self.db, repository_id)
+            for r in ci.get("routes", {}).get("routes", []):
+                ev_refs = [
+                    EvidenceRef(
+                        source_type="ast",
+                        file=ev.get("file"),
+                        line=ev.get("start_line"),
+                        line_end=ev.get("end_line"),
+                        basis=ev.get("type", "route_declaration"),
+                        details=(ev.get("excerpt") or "")[:160],
+                    )
+                    for ev in (r.get("evidence") or [])
+                ]
+                fw_label = r.get("framework") or "HTTP"
+                if r.get("route_category") == "frontend_proxy":
+                    fw_label = f"{fw_label} (Proxy)"
                 api_evidence.add_endpoint(
-                    method=method,
-                    path=path,
-                    handler_symbol=handler_symbol,
-                    handler_file=handler_file,
-                    handler_line=handler_line,
-                    framework=None,
-                    status=EvidenceStatus.VERIFIED if handler else EvidenceStatus.UNKNOWN,
-                    evidence=[EvidenceRef(
-                        source_type="graph_service",
-                        file="api_routes",
-                        basis="Route decorator detection",
-                        details=f"Route detected via {handler or 'unknown'} handler"
-                    )] if handler else []
+                    method=r["method"],
+                    path=r["effective_path"],
+                    handler_symbol=r.get("handler"),
+                    handler_file=r.get("file_path"),
+                    handler_line=r.get("start_line"),
+                    framework=fw_label,
+                    status=EvidenceStatus.VERIFIED if r.get("verification_status") == "STATIC_VERIFIED" else EvidenceStatus.INFERRED,
+                    evidence=ev_refs,
                 )
         except Exception as e:
             logger.warning(f"API evidence extraction failed: {e}")
 
-        # NOTE: framework detection belongs in _build_technology_evidence, not here.
         return api_evidence if api_evidence.total_endpoints > 0 else None
 
     # ===== Architecture =====
 
     def _build_architecture_evidence(self, repository_id: str) -> ArchitectureEvidence:
-        """Build architecture evidence from RepoClassifier."""
+        """Build architecture evidence from CanonicalIntelligenceService."""
         arch = ArchitectureEvidence()
-
         try:
-            classification = self.repo_classifier.classify(repository_id)
-            pattern = classification.get("architecture_pattern", "UNKNOWN")
-            confidence = classification.get("architecture_pattern_confidence", 0)
-            evidence_list = classification.get("architecture_evidence", [])
-
-            evidence = []
-            for ev in evidence_list:
-                evidence.append(EvidenceRef(
-                    source_type="repo_classifier",
-                    file="architecture_detector",
-                    basis=ev,
-                ))
-
-            # Get supporting files/directories from file structure
-            files = self.db.execute(
-                select(File.path).where(
-                    File.repository_id == repository_id,
-                    File.is_generated.is_(False),
-                    File.is_vendor.is_(False),
+            from app.services.canonical_intelligence import build_canonical_intelligence
+            ci = build_canonical_intelligence(self.db, repository_id)
+            cl = ci["classification"]
+            pattern = cl.get("architecture_pattern", "UNKNOWN")
+            confidence = cl.get("confidence", 0)
+            evidence = [
+                EvidenceRef(source_type="architecture_detector", file=None, basis=ev)
+                for ev in (cl.get("evidence") or [])
+            ]
+            top_dirs = sorted({
+                r.split("/")[0]
+                for r in (
+                    [e["path"] for e in (ci["entrypoints"].get("candidates") or [])]
+                    + [rt["file_path"] for rt in (ci["routes"].get("routes") or [])]
                 )
-                .limit(500)
-            ).scalars().all()
-
-            top_dirs = set()
-            for path in files:
-                parts = path.split("/")
-                if len(parts) > 1:
-                    top_dirs.add(parts[0])
-
-            arch.set_pattern(pattern, confidence, evidence, [], list(top_dirs)[:10])
+                if "/" in r
+            })[:10]
+            arch.set_pattern(pattern, confidence, evidence, [], top_dirs)
         except Exception as e:
             logger.warning(f"Architecture detection failed: {e}")
-
         return arch
 
     # ===== Domains =====
@@ -833,6 +754,33 @@ class RepositoryBrainService:
         db_evidence = DatabaseEvidence()
 
         try:
+            # First consume canonical active databases (never URL defaults or doc mentions!)
+            from app.services.canonical_intelligence import build_canonical_intelligence
+            ci = build_canonical_intelligence(self.db, repository_id)
+            for db_item in ci.get("databases", []):
+                db_evidence.add_database(
+                    name=db_item["name"],
+                    type_=db_item["type"],
+                    orm=db_item.get("orm"),
+                    tables=db_item.get("tables", []),
+                    models=db_item.get("models", []),
+                    migrations=[],
+                    connection_config=[],
+                    status=EvidenceStatus.VERIFIED if db_item.get("verification_status") == "STATIC_VERIFIED" else EvidenceStatus.INFERRED,
+                    evidence=[
+                        EvidenceRef(
+                            source_type="import",
+                            file=ev.get("file"),
+                            line=ev.get("line"),
+                            basis=f"Active database usage in {ev.get('file')}:{ev.get('line', 1)}",
+                            details=(ev.get("excerpt") or "")[:140],
+                        )
+                        for ev in (db_item.get("evidence") or [])[:3]
+                    ],
+                )
+            if db_evidence.databases:
+                return db_evidence
+
             # Check ONLY non-test, non-example, non-doc production manifests & imports
             import re as _re
             _NON_PROD = {
@@ -908,7 +856,7 @@ class RepositoryBrainService:
                     connection_config=[],
                     status=EvidenceStatus.VERIFIED if orms_found else EvidenceStatus.INFERRED,
                     evidence=[EvidenceRef(
-                        source_type="ast_import",
+                        source_type="import",
                         file=ev_file,
                         basis=f"Direct production import detected in {ev_file}"
                     )]

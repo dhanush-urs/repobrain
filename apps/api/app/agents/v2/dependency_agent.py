@@ -21,8 +21,15 @@ from app.agents.v2.evidence import Evidence, Finding, count_by_severity
 from app.db.models.dependency_edge import DependencyEdge
 from app.db.models.file import File
 from app.db.models.repository import Repository
+from app.parsers.file_classifier import classify_source_role
 
 logger = logging.getLogger(__name__)
+
+_EXPECTED_CENTRAL_NAMES = {
+    "config", "settings", "models", "schema", "schemas", "types",
+    "constants", "exceptions", "errors", "plugin", "registry",
+    "utils", "helpers", "common", "shared", "__init__", "index",
+}
 
 _HUB_FAN_IN_THRESHOLD = 8     # files with more inbound deps than this are "hubs"
 _HIGH_FAN_OUT_THRESHOLD = 12  # files importing more than this are "highly coupled"
@@ -87,7 +94,9 @@ class DependencyAgentV2:
         for edge in edges:
             src = file_map.get(edge.source_file_id or "")
             tgt = file_map.get(edge.target_file_id or "")
-            if not src or not tgt:
+            if not src or not tgt or src.path == tgt.path:
+                continue
+            if classify_source_role(src.path) != "production" or classify_source_role(tgt.path) != "production":
                 continue
             fwd[src.path].add(tgt.path)
             rev[tgt.path].add(src.path)
@@ -111,9 +120,11 @@ class DependencyAgentV2:
                     if neighbor not in visited:
                         dfs(neighbor, path + [neighbor])
                     elif neighbor in rec_stack:
-                        idx = path.index(neighbor) if neighbor in path else 0
+                        idx = path.index(neighbor) if neighbor in path else -1
+                        if idx < 0:
+                            continue
                         cycle = path[idx:] + [neighbor]
-                        if len(cycle) >= 2:
+                        if len(cycle) >= 3 and all(cycle[k + 1] in adj.get(cycle[k], set()) for k in range(len(cycle) - 1)):
                             cycles.append(cycle[:6])
                 rec_stack.discard(node)
             for node in list(adj.keys()):
@@ -153,19 +164,29 @@ class DependencyAgentV2:
         deterministic_findings: list[Finding] = []
         for r in blast_radius_records[:4]:
             if r["transitive_dependents"] >= 3:
+                stem = r["file"].rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
+                is_expected_hub = stem in _EXPECTED_CENTRAL_NAMES
                 deterministic_findings.append(Finding(
                     agent=self.AGENT_NAME,
-                    finding=f"High blast radius component: `{r['file'].rsplit('/', 1)[-1]}`",
-                    severity="high" if r["transitive_dependents"] >= 15 else "medium",
+                    finding=(
+                        f"Central shared dependency: `{r['file'].rsplit('/', 1)[-1]}` (expected high fan-in)"
+                        if is_expected_hub
+                        else f"High blast radius component: `{r['file'].rsplit('/', 1)[-1]}`"
+                    ),
+                    severity="info" if is_expected_hub else ("high" if r["transitive_dependents"] >= 15 else "medium"),
                     evidence=[Evidence(
                         file=r["file"],
                         start_line=1,
                         end_line=1,
-                        reason=f"{r['transitive_dependents']} transitive dependents ({r['fan_in']} direct dependents).",
+                        reason=(
+                            f"{r['transitive_dependents']} transitive dependents ({r['fan_in']} direct dependents). "
+                            + ("Central config/schema/registry modules legitimately have high fan-in."
+                               if is_expected_hub else "Predicted static impact radius from directed imports.")
+                        ),
                     )],
-                    impact=f"Any breaking change or regression in `{r['file']}` impacts {r['transitive_dependents']} downstream components.",
-                    recommendation="Ensure extensive regression tests and semantic versioning for public interfaces of this module.",
-                    tags=["dependency", "blast-radius", "impact"],
+                    impact=f"Breaking interface changes in `{r['file']}` may affect {r['transitive_dependents']} downstream modules (static prediction).",
+                    recommendation="Maintain backward compatibility and stable public contracts.",
+                    tags=["dependency", "blast-radius", "impact", "static-verified"],
                 ))
 
         for cycle in cycles_found[:3]:

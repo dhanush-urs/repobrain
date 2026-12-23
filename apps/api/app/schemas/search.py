@@ -96,6 +96,10 @@ class AskRepoResponse(BaseModel):
     enclosing_scope: str | None = None
     line_type: str | None = None
     rename_analysis: dict | None = None
+    # Canonical structured answer metadata (Ask Repo v6)
+    endpoint_inventory: dict | None = None
+    generation_source: str | None = None
+    response_state: str | None = None
 
 
 class EmbeddingChunkItem(BaseModel):

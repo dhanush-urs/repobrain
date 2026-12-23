@@ -340,11 +340,124 @@ class OverviewInsightsService:
         if not arch_mode or arch_mode == "unknown":
             arch_mode = architecture_mode
 
-        # Derive concise, source-grounded summary & structured manifest dependencies
+        # Derive concise, source-grounded summary, stack, dependencies, & metrics
+        # from CanonicalIntelligenceService so all 10 pages agree on the same snapshot facts.
         readme_summary = self._extract_readme_summary(repository_id)
         dependency_breakdown = self._extract_dependency_breakdown(repository_id)
 
-        # Build final response
+        ci = None
+        try:
+            from app.services.canonical_intelligence import build_canonical_intelligence
+            ci = build_canonical_intelligence(self.db, repository_id)
+        except Exception as _ci_err:
+            logger.warning("[get_overview_insights] canonical intelligence failed: %s", _ci_err)
+
+        if ci:
+            cl = ci["classification"]
+            cm = ci["metrics"]
+            ci_deps = ci["dependencies"]
+            # Use canonical recursive manifest dependencies (fixes nested backend/ & frontend/ manifests)
+            if any(ci_deps.get(k) for k in ("direct", "optional", "dev", "build", "testing_frameworks")):
+                dependency_breakdown = ci_deps
+            # Use canonical repo classification & true primary framework (never validation lib over web framework)
+            repo_type = cl.get("repository_type") or classification.get("repo_type")
+            repo_type_conf = cl.get("confidence") or classification.get("repo_type_confidence")
+            arch_pattern = cl.get("architecture_pattern") or classification.get("architecture_pattern")
+            arch_pattern_conf = cl.get("confidence") or classification.get("architecture_pattern_confidence")
+            arch_ev = cl.get("evidence") or classification.get("architecture_evidence", [])
+            primary_framework = cl.get("primary_framework") or primary_framework
+            arch_mode = (arch_pattern or arch_mode or "unknown").lower()
+            if cl.get("purpose") and (not readme_summary or "cp .env" in readme_summary.lower()):
+                readme_summary = cl["purpose"]
+
+            # Build strictly categorized stack map from canonical evidence
+            _CAT_LABELS = {
+                "frontend_framework": "Frontend Framework",
+                "backend_framework": "Backend Framework",
+                "ui_library": "UI Library",
+                "validation_library": "Validation Library",
+                "workflow_orchestration": "Workflow Orchestration",
+                "database_engine": "Database Engine",
+                "orm": "ORM",
+                "cache": "Cache (Configured/Active)",
+                "message_broker": "Message Broker",
+                "ai_provider": "AI / LLM Provider",
+                "external_service": "External Service",
+                "testing_framework": "Testing Framework",
+                "build_tool": "Build Tool",
+                "dev_tool": "Dev Tool",
+            }
+            canonical_stack: dict[str, list[dict]] = {}
+            for t in ci.get("technologies", []):
+                # Do not present CONFIGURED_DEFAULT (unused URL string) as an installed active framework
+                if t["usage_status"] == "CONFIGURED_DEFAULT":
+                    continue
+                lbl = _CAT_LABELS.get(t["category"], t["category"].replace("_", " ").title())
+                ev_strs = [f"{e['file']}:{e.get('line', 1)}" for e in (t.get("evidence") or [])[:3]]
+                canonical_stack.setdefault(lbl, []).append({
+                    "name": t["name"],
+                    "status": t["verification_status"],
+                    "usage_status": t["usage_status"],
+                    "category": t["category"],
+                    "confidence": 1.0 if t["verification_status"] == "STATIC_VERIFIED" else 0.5,
+                    "evidence": ev_strs,
+                    "method": "canonical_evidence",
+                })
+            if canonical_stack:
+                stack = canonical_stack
+
+            # Sync repository.detected_frameworks if stale (e.g. pydantic -> FastAPI)
+            if primary_framework and repo.detected_frameworks != primary_framework:
+                repo.detected_frameworks = primary_framework
+                try:
+                    self.db.commit()
+                except Exception:
+                    self.db.rollback()
+
+            # Use canonical programming languages (excl. Markdown/SVG) + expose nonCodeBreakdown
+            if cm.get("programming_languages"):
+                languages = [{"name": l["name"], "count": l["count"], "percentage": l["percentage"]} for l in cm["programming_languages"]]
+
+            return {
+                "totalFiles": cm["discovered_files"],
+                "totalRepositoryFiles": cm["discovered_files"],
+                "analyzedSourceFiles": cm["source_files"],
+                "excludedFiles": cm["excluded_files"],
+                "failedFiles": cm["failed_files"],
+                "excludedFilesDetails": excluded_files_list,
+                "symbolCount": cm["symbols"],
+                "edgeCount": cm["graph_edges"],
+                "embeddedChunks": cm["embedded_chunks"],
+                "testFiles": cm["test_files"],
+                "docFiles": cm["doc_files"],
+                "dataFiles": cm["data_files"],
+                "logFiles": cm["log_files"],
+                "debugFiles": cm["debug_files"],
+                "languages": languages,
+                "nonCodeBreakdown": cm.get("non_code_breakdown", {}),
+                "summary": readme_summary,
+                "purpose": readme_summary,
+                "dependencies": dependency_breakdown,
+                "repoType": repo_type,
+                "repoTypeConfidence": repo_type_conf,
+                "architecturePattern": arch_pattern,
+                "architecturePatternConfidence": arch_pattern_conf,
+                "architectureEvidence": arch_ev,
+                "stack": dict(stack),
+                "primaryFramework": primary_framework,
+                "architectureMode": arch_mode,
+                "analysisState": analysis_state,
+                "analysisComplete": analysis_complete,
+                "analysisConfidence": analysis_confidence,
+                "completeness": self._derive_completeness(total_files, analyzed_files, symbol_count),
+                "schemaVersion": ci["schema_version"],
+                "commitSha": ci["commit_sha"],
+                "snapshotId": ci["snapshot_id"],
+                "limitations": ci.get("limitations", []),
+                "routesSummary": ci["routes"]["counts"],
+            }
+
+        # Build final response (fallback when canonical intelligence unavailable)
         return {
             "totalFiles": total_files,
             "totalRepositoryFiles": total_files + (len(excluded_rows) if excluded_rows else 0),

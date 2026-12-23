@@ -115,12 +115,37 @@ class PythonParser:
                 return ".".join(current_module_parts)
             return current_function
 
-        # Regex patterns for route decorators
+        # Pre-scan FastAPI/APIRouter/Flask/Blueprint bindings & mock imports so
+        # unittest.mock.patch / mock.patch decorators are never treated as HTTP PATCH routes.
+        route_receivers: dict[str, tuple[str, str]] = {}  # var -> (framework, prefix)
+        mock_patch_names: set[str] = set()
+        for _n in ast.walk(tree):
+            if isinstance(_n, ast.ImportFrom) and _n.module and ("mock" in _n.module):
+                for _al in _n.names:
+                    if _al.name == "patch":
+                        mock_patch_names.add(_al.asname or _al.name)
+            elif isinstance(_n, ast.Assign) and len(_n.targets) == 1 and isinstance(_n.targets[0], ast.Name) and isinstance(_n.value, ast.Call):
+                _v = _n.targets[0].id
+                _fn = _n.value.func.id if isinstance(_n.value.func, ast.Name) else (_n.value.func.attr if isinstance(_n.value.func, ast.Attribute) else "")
+                if _fn in ("FastAPI", "APIRouter"):
+                    _pref = ""
+                    for _kw in _n.value.keywords:
+                        if _kw.arg == "prefix" and isinstance(_kw.value, ast.Constant) and isinstance(_kw.value.value, str):
+                            _pref = _kw.value.value
+                    route_receivers[_v] = ("FastAPI", _pref)
+                elif _fn in ("Flask", "Blueprint"):
+                    _pref = ""
+                    for _kw in _n.value.keywords:
+                        if _kw.arg == "url_prefix" and isinstance(_kw.value, ast.Constant) and isinstance(_kw.value.value, str):
+                            _pref = _kw.value.value
+                    route_receivers[_v] = ("Flask", _pref)
+
+        # Regex patterns for route decorators (only matched on AST Attribute calls with non-mock receiver)
         _FASTAPI_ROUTE_PATTERNS = [
-            (r'(?:app|router|api)\.(get|post|put|delete|patch|options|head)\s*\(\s*["\']([^"\']+)["\']', "FastAPI"),
+            (r'^([A-Za-z_]\w*)\.(get|post|put|delete|patch|options|head)\s*\(\s*["\']([^"\']+)["\']', "FastAPI"),
         ]
         _FLASK_ROUTE_PATTERNS = [
-            (r'(?:app|bp|blueprint)\.route\s*\(\s*["\']([^"\']+)["\']\s*(?:,\s*methods\s*=\s*\[([^\]]+)\])?', "Flask"),
+            (r'^([A-Za-z_]\w*)\.route\s*\(\s*["\']([^"\']+)["\']\s*(?:,\s*methods\s*=\s*\[([^\]]+)\])?', "Flask"),
         ]
         _DJANGO_ROUTE_PATTERNS = [
             (r'(?:path|re_path)\s*\(\s*r?["\']([^"\']+)["\']', "Django"),
@@ -173,66 +198,68 @@ class PythonParser:
                     }
                 )
 
-            # Detect route decorators for both FunctionDef and AsyncFunctionDef
+            # Detect route decorators using AST receivers (never matching @patch / mock.patch)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                # Check decorators for route patterns
                 for decorator in node.decorator_list:
+                    if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
+                        continue
+                    if not isinstance(decorator.func.value, ast.Name):
+                        continue
+                    recv_name = decorator.func.value.id
+                    attr_name = decorator.func.attr
+                    if recv_name in ("mock", "unittest", "mocker", "monkeypatch") or recv_name in mock_patch_names:
+                        continue
+                    recv_info = route_receivers.get(recv_name)
+                    # Accept known router/app bindings or standard receiver variable names
+                    if recv_info is None and recv_name not in ("app", "router", "api_router", "api", "bp", "blueprint"):
+                        continue
+                    # Extract first string path argument safely from AST
+                    path_arg = None
+                    if decorator.args and isinstance(decorator.args[0], ast.Constant) and isinstance(decorator.args[0].value, str):
+                        path_arg = decorator.args[0].value
+                    else:
+                        for _kw in decorator.keywords:
+                            if _kw.arg == "path" and isinstance(_kw.value, ast.Constant) and isinstance(_kw.value.value, str):
+                                path_arg = _kw.value.value
+                                break
+                    if not path_arg or not path_arg.startswith("/"):
+                        continue
                     deco_source = ast.unparse(decorator) if hasattr(ast, 'unparse') else ""
-                    
-                    # FastAPI patterns
-                    for pattern, framework in _FASTAPI_ROUTE_PATTERNS:
-                        match = re.search(pattern, deco_source)
-                        if match:
-                            if len(match.groups()) >= 2:
-                                method = match.group(1).upper()
-                                path = match.group(2)
-                            else:
-                                method = match.group(1).upper() if match.group(1).isalpha() else "GET"
-                                path = "/"  # fallback
+                    prefix = recv_info[1] if recv_info else ""
+                    full_path = (prefix.rstrip("/") + "/" + path_arg.lstrip("/")) if prefix else path_arg
+                    if full_path != "/" and full_path.endswith("/"):
+                        full_path = full_path.rstrip("/")
+                    if attr_name in ("get", "post", "put", "delete", "patch", "options", "head") and (recv_info is None or recv_info[0] == "FastAPI"):
+                        route_decorators.append({
+                            "handler_name": node.name,
+                            "handler_qualified": qual_name,
+                            "method": attr_name.upper(),
+                            "path": full_path,
+                            "framework": recv_info[0] if recv_info else "FastAPI",
+                            "line": node.lineno,
+                            "decorator_source": deco_source.strip(),
+                        })
+                    elif attr_name == "route":
+                        methods_list = ["GET"]
+                        for _kw in decorator.keywords:
+                            if _kw.arg == "methods" and isinstance(_kw.value, (ast.List, ast.Tuple)):
+                                parsed_m = [
+                                    str(el.value).upper()
+                                    for el in _kw.value.elts
+                                    if isinstance(el, ast.Constant) and isinstance(el.value, str)
+                                ]
+                                if parsed_m:
+                                    methods_list = parsed_m
+                        for m_item in methods_list:
                             route_decorators.append({
                                 "handler_name": node.name,
                                 "handler_qualified": qual_name,
-                                "method": method,
-                                "path": path,
-                                "framework": framework,
+                                "method": m_item,
+                                "path": full_path,
+                                "framework": recv_info[0] if recv_info else "Flask",
                                 "line": node.lineno,
                                 "decorator_source": deco_source.strip(),
                             })
-                            break
-                    
-                    # Flask patterns
-                    for pattern, framework in _FLASK_ROUTE_PATTERNS:
-                        match = re.search(pattern, deco_source)
-                        if match:
-                            if len(match.groups()) >= 2:
-                                path = match.group(1)
-                                methods = match.group(2) if len(match.groups()) > 2 else None
-                                if methods:
-                                    # Parse methods from list like ['GET', 'POST']
-                                    method = methods.strip().strip("'\"")
-                                else:
-                                    method = "GET"
-                            else:
-                                method = "GET"
-                                path = match.group(1) if match.group(1) else "/"
-                            route_decorators.append({
-                                "handler_name": node.name,
-                                "handler_qualified": qual_name,
-                                "method": method.upper(),
-                                "path": path,
-                                "framework": framework,
-                                "line": node.lineno,
-                                "decorator_source": deco_source.strip(),
-                            })
-                            break
-                        
-                    # Django patterns (in decorators, rare)
-                    for pattern, framework in _DJANGO_ROUTE_PATTERNS:
-                        match = re.search(pattern, deco_source)
-                        if match:
-                            # Django path() or re_path() - typically in urlpatterns list
-                            # We'll handle this differently - mark the function as a route handler
-                            pass
 
             elif isinstance(node, ast.ClassDef):
                 local_class_names.add(node.name)
@@ -328,66 +355,7 @@ class PythonParser:
                         }
                     )
 
-            # Detect route decorators for HANDLES edges
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                # Check decorators for route patterns
-                for decorator in node.decorator_list:
-                    deco_source = ast.unparse(decorator) if hasattr(ast, 'unparse') else ""
-                    
-                    # FastAPI patterns
-                    for pattern, framework in _FASTAPI_ROUTE_PATTERNS:
-                        match = re.search(pattern, deco_source)
-                        if match:
-                            if len(match.groups()) >= 2:
-                                method = match.group(1).upper()
-                                path = match.group(2)
-                            else:
-                                method = match.group(1).upper() if match.group(1).isalpha() else "GET"
-                                path = "/"  # fallback
-                            route_decorators.append({
-                                "handler_name": node.name,
-                                "handler_qualified": get_qualified_name(node, node.name, "function"),
-                                "method": method,
-                                "path": path,
-                                "framework": framework,
-                                "line": node.lineno,
-                                "decorator_source": deco_source.strip(),
-                            })
-                            break
-                    
-                    # Flask patterns
-                    for pattern, framework in _FLASK_ROUTE_PATTERNS:
-                        match = re.search(pattern, deco_source)
-                        if match:
-                            if len(match.groups()) >= 2:
-                                path = match.group(1)
-                                methods = match.group(2) if len(match.groups()) > 2 else None
-                                if methods:
-                                    # Parse methods from list like ['GET', 'POST']
-                                    method = methods.strip().strip("'\"")
-                                else:
-                                    method = "GET"
-                            else:
-                                method = "GET"
-                                path = match.group(1) if match.group(1) else "/"
-                            route_decorators.append({
-                                "handler_name": node.name,
-                                "handler_qualified": get_qualified_name(node, node.name, "function"),
-                                "method": method.upper(),
-                                "path": path,
-                                "framework": framework,
-                                "line": node.lineno,
-                                "decorator_source": deco_source.strip(),
-                            })
-                            break
-                    
-                    # Django patterns (in decorators, rare)
-                    for pattern, framework in _DJANGO_ROUTE_PATTERNS:
-                        match = re.search(pattern, deco_source)
-                        if match:
-                            # Django path() or re_path() - typically in urlpatterns list
-                            # We'll handle this differently - mark the function as a route handler
-                            pass
+            # Route decorators are extracted once in the AST decorator block above.
 
         # Also detect Django urlpatterns list in module-level assignments
         for node in ast.walk(tree):
@@ -958,8 +926,9 @@ class PythonParser:
             dependencies.append({
                 "edge_type": "HANDLES",
                 "source_symbol": f"{route['method']} {route['path']}",  # route as source
+                "source_ref": route["method"],
                 "target_symbol": route["handler_name"],  # handler function name
-                "target_qualified": handler_qualified,
+                "target_qualified": f"{route['framework']}: {route['method']} {route['path']} -> {handler_qualified}",
                 "target_ref": route["handler_name"],
                 "receiver": None,
                 "source_line": route["line"],

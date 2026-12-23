@@ -189,6 +189,20 @@ export type AskRepoResponse = {
     href?: string | null;
   }>;
   ambiguous_symbol?: boolean;
+  endpoint_inventory?: {
+    routes?: Array<any>;
+    backend_routes?: Array<any>;
+    frontend_proxy_routes?: Array<any>;
+    frontend_api_routes?: Array<any>;
+    logical_operations?: Array<any>;
+    counts?: {
+      total_declarations: number;
+      backend_routes: number;
+      frontend_proxy_routes: number;
+      frontend_api_routes: number;
+      distinct_logical_operations: number;
+    };
+  } | null;
   // New: answer confidence and evidence breakdown
   answer_confidence?: "high" | "medium" | "low" | null;
   evidence_breakdown?: {

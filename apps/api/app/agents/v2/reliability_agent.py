@@ -14,6 +14,7 @@ Runtime checks (build, test execution) are marked SANDBOX_UNAVAILABLE.
 """
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import re
@@ -24,16 +25,60 @@ from sqlalchemy.orm import Session
 from app.agents.v2.evidence import Evidence, Finding, count_by_severity
 from app.db.models.file import File
 from app.db.models.repository import Repository
+from app.parsers.file_classifier import classify_source_role
 
 logger = logging.getLogger(__name__)
 
-_SILENT_EXCEPT_PATTERNS = [
-    (re.compile(r"^\s*except\s*:\s*$", re.MULTILINE), "Bare `except:` with no handling"),
-    (re.compile(r"^\s*except\s+\w+\s*:\s*\n\s*pass\s*$", re.MULTILINE), "`except X: pass` — silently swallows exception"),
-    (re.compile(r"catch\s*\(\s*\)\s*\{?\s*\}", re.MULTILINE), "Empty catch block `catch() {}`"),
-    (re.compile(r"catch\s*\([^)]+\)\s*\{?\s*\}", re.MULTILINE), "Empty catch block"),
-    (re.compile(r"\.catch\(\s*\(\s*\)\s*=>\s*\{\s*\}\s*\)", re.MULTILINE), "Empty .catch() handler"),
+_NON_PY_EMPTY_CATCH_PATTERNS = [
+    (re.compile(r"\bcatch\s*\(\s*\)\s*\{\s*\}"), "Empty catch block `catch() {}`"),
+    (re.compile(r"\bcatch\s*\([^)]+\)\s*\{\s*\}"), "Empty catch block `catch(e) {}`"),
+    (re.compile(r"\.catch\s*\(\s*\([^)]*\)\s*=>\s*\{\s*\}\s*\)"), "Empty `.catch()` handler"),
 ]
+
+
+def _detect_python_silent_excepts(content: str, file_path: str) -> list[dict]:
+    """Use Python AST to distinguish silent exception handlers from logged/re-raised ones."""
+    results: list[dict] = []
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return results
+
+    lines = content.splitlines()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ExceptHandler):
+            continue
+        body = node.body or []
+        ln = getattr(node, "lineno", 1)
+        snippet = lines[ln - 1].strip()[:120] if 1 <= ln <= len(lines) else "except:"
+        is_bare = node.type is None
+
+        # Determine if body is strictly silent (pass / Ellipsis / continue / bare return None)
+        is_silent = True
+        for stmt in body:
+            if isinstance(stmt, ast.Pass):
+                continue
+            if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis:
+                continue
+            if isinstance(stmt, ast.Continue):
+                continue
+            if isinstance(stmt, ast.Return) and (stmt.value is None or (isinstance(stmt.value, ast.Constant) and stmt.value.value is None)):
+                continue
+            is_silent = False
+            break
+
+        if is_silent:
+            results.append({
+                "file": file_path,
+                "line": ln,
+                "description": (
+                    f"Bare silent `except:` ({snippet})"
+                    if is_bare
+                    else f"Silent exception handler ({snippet})"
+                ),
+                "severity": "high" if is_bare else "medium",
+            })
+    return results
 
 _DEPENDENCY_FILES = [
     ("requirements.txt", "pip"),
@@ -97,17 +142,26 @@ class ReliabilityAgent:
         checks: list[dict] = []
         findings: list[Finding] = []
 
-        # ── Check 1: Test files ────────────────────────────────────────────────
-        test_files = [f for f in files if f.is_test or any(p.search(f.path) for p in _TEST_FILE_PATTERNS)]
-        non_test_code = [f for f in files if not f.is_test and f.language in ("Python", "JavaScript", "TypeScript", "Java", "Go")]
-        test_ratio = len(test_files) / max(len(non_test_code), 1)
+        # ── Check 1: Test files discovered (NOT test execution / coverage) ──────
+        test_files = [f for f in files if classify_source_role(f.path) == "test"]
+        non_test_code = [
+            f for f in files
+            if classify_source_role(f.path) == "production"
+            and f.language in ("Python", "JavaScript", "TypeScript", "Java", "Go", "Ruby", "Rust", "C#", "PHP")
+        ]
 
         if test_files:
             checks.append({
-                "name": "Test files present",
-                "status": "PASS",
-                "evidence": f"{len(test_files)} test file(s) found",
+                "name": "Test files discovered",
+                "status": "INFO",
+                "evidence": f"{len(test_files)} test file(s) discovered (execution: NOT RUN; coverage: NOT MEASURED)",
                 "example": test_files[0].path if test_files else None,
+            })
+        else:
+            checks.append({
+                "name": "Test files discovered",
+                "status": "WARN",
+                "evidence": "0 test files discovered (execution: NOT RUN; coverage: NOT MEASURED)",
             })
 
         # ── Check 2: Dependency files ────────────────────────────────────────────
@@ -141,36 +195,47 @@ class ReliabilityAgent:
                 "evidence": "No CI/CD configuration detected",
             })
 
-        # ── Check 4: Silent exception handlers ───────────────────────────────────
+        # ── Check 4: Silent exception handlers (production code only, AST for Python) ──
         silent_handlers = []
         for f in files:
             if not f.content:
                 continue
-            for i, line in enumerate(f.content.splitlines(), 1):
-                for pattern, desc in _SILENT_EXCEPT_PATTERNS:
-                    if pattern.search(line):
-                        silent_handlers.append({
-                            "file": f.path,
-                            "line": i,
-                            "description": desc,
-                        })
-                        break
+            if classify_source_role(f.path) != "production":
+                continue
+            if f.extension == ".py":
+                silent_handlers.extend(_detect_python_silent_excepts(f.content, f.path))
+            elif f.extension in {".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".cs", ".php"}:
+                for i, line in enumerate(f.content.splitlines(), 1):
+                    s = line.lstrip()
+                    if s.startswith(("//", "/*", "*")):
+                        continue
+                    for pattern, desc in _NON_PY_EMPTY_CATCH_PATTERNS:
+                        if pattern.search(line):
+                            silent_handlers.append({
+                                "file": f.path,
+                                "line": i,
+                                "description": desc,
+                                "severity": "medium",
+                            })
+                            break
         if silent_handlers:
             checks.append({
                 "name": "Silent exception handlers detected",
                 "status": "WARN",
-                "evidence": f"{len(silent_handlers)} silent handler(s) found",
+                "evidence": f"{len(silent_handlers)} silent handler(s) found in production code",
             })
 
-        # ── Check 5: Config file validity ────────────────────────────────────────
+        # ── Check 5: Config file validity (only actual config/build manifests) ───
         invalid_configs = []
         import yaml
         import tomllib
         for f in files:
             if not f.content:
                 continue
+            if classify_source_role(f.path) not in ("config", "build"):
+                continue
             bn = f.path.rsplit("/", 1)[-1]
-            if bn.endswith(".json"):
+            if bn.endswith(".json") and "tsconfig" not in bn:
                 try:
                     json.loads(f.content)
                 except Exception as e:
@@ -207,17 +272,17 @@ class ReliabilityAgent:
             deterministic_findings.append(Finding(
                 agent=self.AGENT_NAME,
                 finding=f"Silent exception swallowed in `{sh['file'].rsplit('/', 1)[-1]}`",
-                severity="high",
+                severity=sh.get("severity", "medium"),
                 evidence=[Evidence(
                     file=sh["file"],
                     start_line=sh["line"],
                     end_line=sh["line"],
                     source_excerpt=sh["description"],
-                    reason=f"Silent exception handler at line {sh['line']}.",
+                    reason=f"AST/static detection of silent exception handler in production source at line {sh['line']}.",
                 )],
-                impact="Exceptions are caught and ignored, masking critical failures and making debugging difficult.",
-                recommendation="Add error logging or re-raise the exception after handling.",
-                tags=["reliability", "error-handling", "silent-failure"],
+                impact="Exceptions caught silently can mask failures and hinder debugging.",
+                recommendation="Log the exception with context or re-raise after cleanup.",
+                tags=["reliability", "error-handling", "silent-failure", "static-verified"],
             ))
 
         for ic in invalid_configs[:3]:
@@ -315,15 +380,20 @@ class ReliabilityAgent:
             self.AGENT_NAME, system_prompt, data_context, repo_id, fallback_findings=deterministic_findings
         )
 
-        # ── Runtime checks (SANDBOX_UNAVAILABLE) ─────────────────────────────
+        # ── Runtime checks (explicitly NOT_RUN / NOT_MEASURED) ────────────────
         for check_name in ["Build", "Tests (execution)", "Lint", "Type check", "API smoke test"]:
             checks.append({
                 "name": check_name,
-                "status": "SANDBOX_UNAVAILABLE",
-                "evidence": "Requires sandboxed execution environment — not available in static analysis mode",
+                "status": "NOT_RUN",
+                "evidence": "Not executed in static analysis mode (SANDBOX_UNAVAILABLE)",
             })
+        checks.append({
+            "name": "Code coverage",
+            "status": "NOT_MEASURED",
+            "evidence": "Coverage is not measured without running the test suite in an isolated sandbox",
+        })
 
-        # ── Overall assessment ─────────────────────────────────────────────────
+        # ── Overall assessment (never report HEALTHY when runtime checks are NOT_RUN) ──
         fail_count = sum(1 for c in checks if c["status"] == "FAIL")
         warn_count = sum(1 for c in checks if c["status"] == "WARN")
         pass_count = sum(1 for c in checks if c["status"] == "PASS")
@@ -333,7 +403,7 @@ class ReliabilityAgent:
         elif fail_count >= 1 or warn_count >= 3:
             overall = "DEGRADED"
         else:
-            overall = "HEALTHY"
+            overall = "STATIC_ONLY_OK"
 
         return {
             "status": "completed",
@@ -347,8 +417,13 @@ class ReliabilityAgent:
                 "pass": pass_count,
                 "warn": warn_count,
                 "fail": fail_count,
-                "sandbox_unavailable": sum(1 for c in checks if c["status"] == "SANDBOX_UNAVAILABLE"),
+                "not_run": sum(1 for c in checks if c["status"] == "NOT_RUN"),
+                "not_measured": sum(1 for c in checks if c["status"] == "NOT_MEASURED"),
+                "sandbox_unavailable": sum(1 for c in checks if c["status"] == "NOT_RUN"),
+                "tests_discovered": len(test_files),
                 "test_files": len(test_files),
+                "tests_executed": "NOT_RUN",
+                "coverage": "NOT_MEASURED",
                 "silent_exception_count": len(silent_handlers),
             },
         }

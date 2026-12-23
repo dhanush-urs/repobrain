@@ -104,6 +104,7 @@ export function normalizeAskRepoResponse(data: any): AskRepoResponse {
         }))
       : [],
     ambiguous_symbol: Boolean(data?.ambiguous_symbol),
+    endpoint_inventory: data?.endpoint_inventory ?? null,
   };
 }
 

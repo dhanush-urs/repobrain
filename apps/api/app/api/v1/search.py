@@ -294,7 +294,72 @@ def ask_repository(
     history = _ask_session_store[session_id].copy()
 
     try:
-        # Use new v2 multi-agent system
+        # 1. Deterministic canonical structured answers FIRST (routes, stack, DB/ORM, Redis).
+        #    Zero [None], zero circular summaries, exact claim-level file:line citations, works offline.
+        import time as _time
+        from app.services.ask_repo_pipeline import AskRepoPipeline
+        canonical_res = AskRepoPipeline(db)._try_canonical_structured_answer(
+            repo_id=repo_id,
+            query=question,
+            resolved_query=question,
+            started_at=_time.time(),
+        )
+        if canonical_res is not None:
+            canon_citations = [
+                {
+                    "file_id": None,
+                    "file_path": c.get("file") or c.get("file_path") or c.get("path") or "",
+                    "start_line": c.get("start_line") or c.get("line"),
+                    "end_line": c.get("end_line") or c.get("start_line") or c.get("line"),
+                    "chunk_id": (c.get("file") or c.get("file_path") or "source").split("/")[-1],
+                }
+                for c in (canonical_res.get("citations") or [])
+                if (c.get("file") or c.get("file_path") or c.get("path"))
+            ]
+            canon_claims = [
+                {
+                    "text": cl.get("text", ""),
+                    "verified": bool(cl.get("verified", cl.get("state") in ("VERIFIED", "STATIC_VERIFIED", "FACT", "DIRECT_FACT"))),
+                    "confidence": float(cl.get("confidence", 0.95 if cl.get("verified", True) else 0.5)),
+                    "evidence": [
+                        {
+                            "file": ev.get("file") or "",
+                            "line": ev.get("line") or ev.get("start_line"),
+                            "start_line": ev.get("start_line") or ev.get("line"),
+                            "end_line": ev.get("end_line") or ev.get("start_line") or ev.get("line"),
+                            "type": ev.get("type") or "source",
+                            "excerpt": ev.get("excerpt") or "",
+                        }
+                        for ev in (cl.get("evidence") or [])
+                    ],
+                }
+                for cl in (canonical_res.get("claims") or [])
+            ]
+            final_answer = canonical_res.get("answer") or "Not found in repository context"
+            _ask_session_store[session_id].append({"role": "user", "content": question})
+            _ask_session_store[session_id].append({"role": "assistant", "content": final_answer, "sources": canon_citations})
+            if len(_ask_session_store[session_id]) > 20:
+                _ask_session_store[session_id] = _ask_session_store[session_id][-20:]
+            return AskRepoResponse(
+                question=question,
+                answer=final_answer,
+                session_id=session_id,
+                claims=canon_claims,
+                citations=canon_citations,
+                mode=canonical_res.get("mode", "canonical_structured"),
+                llm_model=canonical_res.get("llm_model") or "deterministic-canonical",
+                confidence=canonical_res.get("confidence_label", "high"),
+                notes=canonical_res.get("notes", []),
+                query_type=canonical_res.get("query_type", "structured"),
+                answer_mode=canonical_res.get("answer_mode", "canonical"),
+                snippet_found=bool(canon_citations),
+                evidence=canonical_res.get("evidence"),
+                endpoint_inventory=canonical_res.get("endpoint_inventory"),
+                generation_source=canonical_res.get("generation_source", "deterministic_canonical"),
+                response_state=canonical_res.get("response_state", "SUCCESS"),
+            )
+
+        # 2. Fall through to v2 multi-agent system for open-ended questions
         result = run_ask_agents(
             repo_id=repo_id,
             question=question,

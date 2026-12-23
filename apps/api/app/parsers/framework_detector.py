@@ -290,13 +290,20 @@ def _extract_from_cargo_toml(content: str) -> list:
     return results
 
 
+_DETECTOR_VERSION = "2026.12.v6"
+
+
 def detect_frameworks(repo_root: Path, current_state: dict = None) -> tuple:
     """
     Confidence-based framework detection.
     Only surfaces named frameworks from _REAL_FRAMEWORKS — never raw tokens,
     CLI flags, version strings, hashes, or CI tooling.
     """
-    if current_state and current_state.get("locked"):
+    if (
+        current_state
+        and current_state.get("locked")
+        and current_state.get("detector_version") == _DETECTOR_VERSION
+    ):
         return [current_state.get("candidate")], current_state
 
     try:
@@ -346,6 +353,7 @@ def detect_frameworks(repo_root: Path, current_state: dict = None) -> tuple:
 
     # Architecture detection from file signals
     arch_scores: dict = {
+        "Fullstack Web Application": 0.0,
         "Backend Platform": 0.0,
         "Web Framework": 0.0,
         "HTTP Client Library": 0.0,
@@ -355,10 +363,24 @@ def detect_frameworks(repo_root: Path, current_state: dict = None) -> tuple:
         "Distributed System": 0.0,
     }
 
+    has_backend_fw = any(
+        fw in tech_stack for fw in [
+            "Flask", "Django", "FastAPI", "Express", "Spring Boot",
+            "Ruby on Rails", "Laravel", "Gin", "Fiber", "NestJS",
+        ]
+    )
+    has_frontend_fw = any(
+        fw in tech_stack for fw in [
+            "React", "Next.js", "Vue.js", "Svelte", "Angular",
+            "Gatsby", "Astro", "Remix", "Nuxt.js",
+        ]
+    )
+    has_frontend_dir = any("frontend" in str(p).lower().split("/") for p in all_files)
+    has_backend_dir = any("backend" in str(p).lower().split("/") for p in all_files)
+
     if any(ext in extensions for ext in {".go", ".java", ".py", ".rb", ".php"}):
         arch_scores["Backend Platform"] += 0.3
-    if any(fw in tech_stack for fw in ["Flask", "Django", "FastAPI", "Express", "Spring Boot",
-                                         "Ruby on Rails", "Laravel", "Gin", "Fiber", "NestJS"]):
+    if has_backend_fw:
         arch_scores["Web Framework"] += 0.9
 
     if any(fw in tech_stack for fw in ["Requests", "HTTPX"]):
@@ -369,9 +391,13 @@ def detect_frameworks(repo_root: Path, current_state: dict = None) -> tuple:
 
     if any(ext in extensions for ext in {".tsx", ".jsx", ".vue", ".svelte", ".astro"}):
         arch_scores["Frontend SPA"] += 0.6
-    if any(fw in tech_stack for fw in ["React", "Next.js", "Vue.js", "Svelte", "Angular",
-                                         "Gatsby", "Astro", "Remix", "Nuxt.js"]):
+    if has_frontend_fw:
         arch_scores["Frontend SPA"] += 0.5
+
+    if (has_frontend_fw or has_frontend_dir) and (has_backend_fw or has_backend_dir) and any(
+        ext in extensions for ext in {".py", ".go", ".java", ".rb", ".php"}
+    ):
+        arch_scores["Fullstack Web Application"] += 1.4
 
     sys_exts = {".c", ".cpp", ".h", ".hpp", ".rs", ".S", ".asm"}
     web_exts = {".html", ".css", ".js", ".ts"}
@@ -396,6 +422,7 @@ def detect_frameworks(repo_root: Path, current_state: dict = None) -> tuple:
             "confidence": round(min(max_conf, 1.0), 2),
             "evidence_sources": ["Manifest Analysis"],
             "locked": max_conf >= 1.0,
+            "detector_version": _DETECTOR_VERSION,
         }
 
     return tech_stack[:6], {}

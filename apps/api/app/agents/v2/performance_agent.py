@@ -16,6 +16,7 @@ Patterns detected:
 """
 from __future__ import annotations
 
+import ast
 import logging
 import re
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.v2.evidence import Evidence, Finding, count_by_severity
 from app.db.models.file import File
+from app.parsers.file_classifier import classify_source_role
 
 logger = logging.getLogger(__name__)
 
@@ -45,69 +47,25 @@ class PerfPattern:
 
 
 _PERF_PATTERNS: list[PerfPattern] = [
-    # ── High: N+1 query patterns ──────────────────────────────────────────────
-    PerfPattern(
-        name="ORM query in loop body",
-        pattern=re.compile(
-            r'(?:\.query\(|\.filter\(|\.get\(|\.find\(|\.findOne\(|await\s+\w+\.find)',
-            re.IGNORECASE,
-        ),
-        severity="high",
-        reason="Database query inside a loop — N+1 problem",
-        impact="Each loop iteration makes a separate DB round-trip. For N items this is O(N) queries.",
-        recommendation="Batch the query before the loop: fetch all needed records in one query, then iterate",
-        tags=["performance", "n+1", "database"],
-        context_pattern=re.compile(r'^\s*for\s+|^\s*while\s+', re.MULTILINE),
-    ),
-    PerfPattern(
-        name="Synchronous HTTP call in async handler",
-        pattern=re.compile(r'requests\.(get|post|put|delete|patch)\s*\(', re.IGNORECASE),
-        severity="high",
-        reason="`requests` is synchronous — blocks the event loop in async code",
-        impact="Every external HTTP call blocks all other requests during the call duration",
-        recommendation="Replace with `httpx.AsyncClient` or `aiohttp` for async HTTP",
-        tags=["performance", "blocking-io", "async"],
-    ),
-    PerfPattern(
-        name="time.sleep() in potential async context",
-        pattern=re.compile(r'time\.sleep\s*\('),
-        severity="high",
-        reason="`time.sleep()` blocks the event loop",
-        impact="Pauses the entire async event loop — all concurrent requests stall",
-        recommendation="Use `await asyncio.sleep()` instead",
-        tags=["performance", "blocking-io", "async", "sleep"],
-    ),
-
-    # ── Medium: Query issues ───────────────────────────────────────────────────
+    # ── Medium: Query issues (ORM-specific receivers only) ────────────────────
     PerfPattern(
         name="Unbounded query (.all() without .limit())",
-        pattern=re.compile(r'\.all\(\)', re.IGNORECASE),
+        pattern=re.compile(r'\b(?:session|db|self\.db|self\.session|query|objects)\b.*\.all\(\)', re.IGNORECASE),
         severity="medium",
-        reason="Fetches all matching rows with no upper bound",
-        impact="In production with large tables, this loads millions of rows into memory",
+        reason="ORM query fetches all matching rows with no visible .limit() (static inference)",
+        impact="With large tables, unbounded result sets can consume excessive memory",
         recommendation="Add `.limit(page_size).offset(page * page_size)` for paginated responses",
-        tags=["performance", "unbounded-query", "database"],
+        tags=["performance", "unbounded-query", "database", "static-inferred"],
     ),
     PerfPattern(
         name="SELECT * query",
-        pattern=re.compile(r'SELECT\s+\*\s+FROM', re.IGNORECASE),
+        pattern=re.compile(r'SELECT\s+\*\s+FROM\s+[`"\']?\w+', re.IGNORECASE),
         severity="low",
-        reason="Fetches all columns, including unused ones",
+        reason="Fetches all columns, including potentially unused ones",
         impact="Increases network transfer, memory usage, and query time",
-        recommendation="Select only needed columns: `SELECT id, name FROM users`",
-        tags=["performance", "select-star", "database"],
+        recommendation="Select only needed columns explicitly",
+        tags=["performance", "select-star", "database", "static-inferred"],
     ),
-    PerfPattern(
-        name="Large list accumulation in loop",
-        pattern=re.compile(r'\.append\s*\(', re.IGNORECASE),
-        severity="low",
-        reason="List built incrementally in a loop — may accumulate very large data structures",
-        impact="For large datasets, unbounded list growth can exhaust memory",
-        recommendation="Consider using generators or streaming if the result set can be large",
-        tags=["performance", "memory", "list-accumulation"],
-        context_pattern=re.compile(r'^\s*for\s+|^\s*while\s+', re.MULTILINE),
-    ),
-
     # ── Medium: Missing pagination ─────────────────────────────────────────────
     PerfPattern(
         name="List endpoint without pagination parameters",
@@ -115,37 +73,193 @@ _PERF_PATTERNS: list[PerfPattern] = [
             r'@(?:app|router|blueprint)\.(get)\s*\(["\'][^"\']*(?:list|all|users|items|records|entries)[^"\']*["\']',
             re.IGNORECASE,
         ),
-        severity="medium",
-        reason="GET endpoint returning a list — check if pagination parameters (limit/offset/page) are present",
-        impact="Without pagination, the endpoint may return unbounded result sets",
-        recommendation="Add `limit: int = 20, offset: int = 0` query parameters",
-        tags=["performance", "pagination", "api"],
-    ),
-
-    # ── Medium: Repeated expensive computation ────────────────────────────────
-    PerfPattern(
-        name="Repeated function call with same args in loop",
-        pattern=re.compile(r'(?:len|str|int|float|sorted|json\.dumps)\s*\([^)]+\)'),
         severity="info",
-        reason="Potentially repeated computation — verify this is not called on an unchanged value in a loop",
-        impact="Minor CPU overhead if called repeatedly with identical arguments",
-        recommendation="Cache the result before the loop: `n = len(items)` rather than calling `len()` each iteration",
-        tags=["performance", "repeated-computation"],
-        context_pattern=re.compile(r'^\s*for\s+|^\s*while\s+', re.MULTILINE),
-        skip_tests=False,
-    ),
-
-    # ── High: Sync I/O in async ───────────────────────────────────────────────
-    PerfPattern(
-        name="open() file I/O in potential async context",
-        pattern=re.compile(r'(?:^|\s)open\s*\([^)]+\)', re.MULTILINE),
-        severity="medium",
-        reason="Synchronous file I/O blocks the event loop in async applications",
-        impact="File reads/writes block all concurrent requests",
-        recommendation="Use `aiofiles.open()` for async file operations",
-        tags=["performance", "blocking-io", "file-io"],
+        reason="GET endpoint returning a collection — verify whether pagination parameters (limit/offset/page) are needed",
+        impact="Without pagination, large collections may return unbounded result sets",
+        recommendation="Add `limit` and `offset` / cursor parameters if the collection can grow unboundedly",
+        tags=["performance", "pagination", "api", "static-inferred"],
     ),
 ]
+
+_PY_ORM_IMPORT_RE = re.compile(
+    r'(?:^|\n)\s*(?:from|import)\s+(?:sqlalchemy|sqlmodel|django\.db|peewee|tortoise|aiosqlite|sqlite3|psycopg|psycopg2|asyncpg|pymongo|motor)\b'
+)
+_DB_RECEIVER_RE = re.compile(
+    r'(?:^|\.)(?:session|async_session|db|db_session|conn|connection|cursor|tx|trx|collection|objects|engine)$',
+    re.IGNORECASE,
+)
+_DB_EXEC_METHODS = {"execute", "scalars", "scalar", "fetchall", "fetchone", "fetchmany", "query", "find_one", "find", "filter", "filter_by", "get"}
+_NON_DB_RECEIVER_TOKENS = (
+    "os.environ", "environ", "headers", "params", "config", "settings", "cache",
+    "requests", "httpx", "aiohttp", "urllib", "client", "router", "model_router",
+    "tavily", "search", "llm", "openai", "ollama", "gemini", "groq", "nvidia",
+    "openrouter", "re", "json", "state", "context", "meta", "metadata", "data",
+    "result", "results", "response", "resp", "payload", "item", "row", "doc",
+    "self.state", "self.cache", "self.config", "self.settings", "self._cache",
+    "dict", "kwargs", "args", "registry", "store",
+)
+_JS_DB_LOOP_RE = re.compile(
+    r'\b(?:prisma\.\w+|mongoose|sequelize|knex|pool|db|collection|repository)\.(?:find|findOne|findUnique|findMany|query|execute)\s*\(',
+    re.IGNORECASE,
+)
+
+
+def _attr_chain(node: ast.AST) -> str:
+    parts: list[str] = []
+    cur = node
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if isinstance(cur, ast.Name):
+        parts.append(cur.id)
+    elif isinstance(cur, ast.Call):
+        inner = _attr_chain(cur.func)
+        if inner:
+            parts.append(inner)
+    return ".".join(reversed(parts))
+
+
+def _is_real_db_call_in_python(call: ast.Call, has_orm_import: bool, db_var_names: set[str]) -> tuple[bool, str]:
+    if not isinstance(call.func, ast.Attribute):
+        return False, ""
+    method = call.func.attr
+    if method not in _DB_EXEC_METHODS:
+        return False, ""
+    receiver = _attr_chain(call.func.value)
+    if not receiver:
+        return False, ""
+    rec_lower = receiver.lower()
+    if any(tok == rec_lower or rec_lower.startswith(tok + ".") for tok in _NON_DB_RECEIVER_TOKENS):
+        return False, ""
+    # Explicit DB/ORM receiver match (works even if receiver passed in as argument)
+    if _DB_RECEIVER_RE.search(rec_lower) or rec_lower.split(".")[-1] in db_var_names:
+        # Exclude generic .get() unless file actually imports ORM/DB AND var is clearly a session/db
+        if method == "get" and not has_orm_import:
+            return False, ""
+        if method in ("execute", "scalars", "scalar", "fetchall", "fetchone", "fetchmany", "query", "find_one", "filter", "filter_by"):
+            return True, f"{receiver}.{method}()"
+        if method == "get" and (rec_lower.endswith(("session", "db", "objects")) or rec_lower in db_var_names):
+            return True, f"{receiver}.{method}()"
+    # sqlalchemy-style session.query(...) chained with .filter(...) or .first()
+    if has_orm_import and method in ("filter", "filter_by", "query", "scalars", "scalar") and any(k in rec_lower for k in ("session", "db", "query", "objects")):
+        return True, f"{receiver}.{method}()"
+    return False, ""
+
+
+def _analyze_python_perf_ast(content: str, file_path: str) -> list[Finding]:
+    """AST-based Python performance analyzer: ORM N+1 in real loop bodies & blocking calls in async def."""
+    findings: list[Finding] = []
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return findings
+
+    has_orm_import = bool(_PY_ORM_IMPORT_RE.search(content))
+    db_var_names: set[str] = set()
+    # Track variables annotated or assigned as Session / AsyncSession / Connection / Cursor
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and node.annotation:
+            ann = ast.unparse(node.annotation).lower() if hasattr(ast, "unparse") else ""
+            if any(k in ann for k in ("session", "connection", "cursor", "database")):
+                db_var_names.add(node.arg.lower())
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.annotation:
+            ann = ast.unparse(node.annotation).lower() if hasattr(ast, "unparse") else ""
+            if any(k in ann for k in ("session", "connection", "cursor", "database")):
+                db_var_names.add(node.target.id.lower())
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            fn = _attr_chain(node.value.func).lower()
+            if any(k in fn for k in ("sessionmaker", "async_session", "get_session", "get_db", "cursor", "connect")):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        db_var_names.add(t.id.lower())
+
+    def _walk_calls_in_loop(stmts: list[ast.stmt], loop_line: int) -> None:
+        stack: list[ast.AST] = list(stmts)
+        while stack:
+            node = stack.pop()
+            # Do not descend into nested function/class definitions
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(node, ast.Call):
+                is_db, label = _is_real_db_call_in_python(node, has_orm_import, db_var_names)
+                if is_db:
+                    call_line = getattr(node, "lineno", loop_line)
+                    findings.append(Finding(
+                        agent="performance",
+                        finding=f"Potential ORM/DB query in loop (`{label}`) in `{file_path.rsplit('/', 1)[-1]}`",
+                        severity="high",
+                        evidence=[
+                            Evidence(
+                                file=file_path,
+                                start_line=call_line,
+                                end_line=call_line,
+                                source_excerpt=_get_snippet(content, call_line),
+                                reason=f"Static AST match: ORM/DB receiver call `{label}` inside loop body (potential N+1; not runtime-confirmed).",
+                            ),
+                            Evidence(
+                                file=file_path,
+                                start_line=loop_line,
+                                end_line=loop_line,
+                                source_excerpt=_get_snippet(content, loop_line),
+                                reason="Enclosing loop statement",
+                            ),
+                        ],
+                        impact="Each loop iteration may issue a separate database round-trip (potential O(N) queries — verify at runtime).",
+                        recommendation="Batch the query before the loop (e.g., `WHERE id IN (...)`, eager loading via `selectinload`/`joinedload`).",
+                        tags=["performance", "n+1", "database", "static-inferred"],
+                    ))
+            stack.extend(ast.iter_child_nodes(node))
+
+    def _walk_async_blocking(stmts: list[ast.stmt]) -> None:
+        stack: list[ast.AST] = list(stmts)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(node, ast.Call):
+                chain = _attr_chain(node.func)
+                ln = getattr(node, "lineno", 1)
+                if chain == "time.sleep":
+                    findings.append(Finding(
+                        agent="performance",
+                        finding=f"Blocking `time.sleep()` inside async function in `{file_path.rsplit('/', 1)[-1]}`",
+                        severity="high",
+                        evidence=[Evidence(
+                            file=file_path,
+                            start_line=ln,
+                            end_line=ln,
+                            source_excerpt=_get_snippet(content, ln),
+                            reason="Static AST match: synchronous `time.sleep()` inside `async def` blocks the event loop.",
+                        )],
+                        impact="Pauses the async event loop — concurrent requests stall during sleep.",
+                        recommendation="Replace with `await asyncio.sleep(...)`.",
+                        tags=["performance", "blocking-io", "async", "sleep", "static-inferred"],
+                    ))
+                elif re.match(r'^requests\.(?:get|post|put|delete|patch)$', chain):
+                    findings.append(Finding(
+                        agent="performance",
+                        finding=f"Blocking `{chain}()` inside async function in `{file_path.rsplit('/', 1)[-1]}`",
+                        severity="high",
+                        evidence=[Evidence(
+                            file=file_path,
+                            start_line=ln,
+                            end_line=ln,
+                            source_excerpt=_get_snippet(content, ln),
+                            reason=f"Static AST match: synchronous `{chain}()` inside `async def` blocks the event loop.",
+                        )],
+                        impact="External HTTP call blocks all other coroutines on the event loop.",
+                        recommendation="Replace with `httpx.AsyncClient` or `aiohttp`, or run inside `asyncio.to_thread`.",
+                        tags=["performance", "blocking-io", "async", "static-inferred"],
+                    ))
+            stack.extend(ast.iter_child_nodes(node))
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            _walk_calls_in_loop(node.body, getattr(node, "lineno", 1))
+        elif isinstance(node, ast.AsyncFunctionDef):
+            _walk_async_blocking(node.body)
+
+    return findings
 
 
 def _check_loop_context(content: str, match_line: int, window: int = 15) -> int | None:
@@ -212,8 +326,35 @@ class PerformanceAgent:
                 break
             if not f.content:
                 continue
+            role = classify_source_role(f.path)
+            if role != "production":
+                continue
             scan_count += 1
             lines = f.content.splitlines()
+
+            # AST-based analysis for Python files (zero dict.get() / search() false positives)
+            if f.extension == ".py":
+                findings.extend(_analyze_python_perf_ast(f.content, f.path))
+            elif f.extension in {".js", ".ts", ".tsx", ".jsx"}:
+                for i, line in enumerate(lines, 1):
+                    if _JS_DB_LOOP_RE.search(line):
+                        loop_line = _check_loop_context(f.content, i, window=10)
+                        if loop_line:
+                            findings.append(Finding(
+                                agent=self.AGENT_NAME,
+                                finding=f"Potential DB query in loop in `{f.path.rsplit('/', 1)[-1]}`",
+                                severity="high",
+                                evidence=[Evidence(
+                                    file=f.path,
+                                    start_line=i,
+                                    end_line=i,
+                                    source_excerpt=_get_snippet(f.content, i),
+                                    reason="Static match: DB/ORM call inside loop body (potential N+1; not runtime-confirmed).",
+                                )],
+                                impact="Each iteration may trigger a separate database round-trip.",
+                                recommendation="Batch DB queries before the loop.",
+                                tags=["performance", "n+1", "database", "static-inferred"],
+                            ))
 
             for pp in _PERF_PATTERNS:
                 if pp.skip_tests and f.is_test:
@@ -222,6 +363,8 @@ class PerformanceAgent:
                 for i, line in enumerate(lines, 1):
                     m = pp.pattern.search(line)
                     if not m:
+                        continue
+                    if pp.name == "Unbounded query (.all() without .limit())" and ".limit(" in line:
                         continue
 
                     # If pattern requires loop context, check for nearby loop
@@ -263,17 +406,25 @@ class PerformanceAgent:
                         tags=pp.tags,
                     ))
 
-        # Deduplicate: max 3 instances of same pattern per file
+        # Deduplicate strictly by (file, rule, line), capping at 3 per rule per file
         deduped: list[Finding] = []
-        seen: dict[tuple[str, str], int] = {}
+        seen_exact: set[tuple[str, str, int]] = set()
+        seen_per_rule: dict[tuple[str, str], int] = {}
         for fnd in findings:
             if not fnd.evidence:
                 continue
-            key = (fnd.evidence[0].file, fnd.finding.split(" in `")[0])
-            count = seen.get(key, 0)
+            fp = fnd.evidence[0].file
+            ln = fnd.evidence[0].start_line
+            rule = fnd.finding.split(" in `")[0]
+            exact_key = (fp, rule, ln)
+            if exact_key in seen_exact:
+                continue
+            rule_key = (fp, rule)
+            count = seen_per_rule.get(rule_key, 0)
             if count < 3:
+                seen_exact.add(exact_key)
+                seen_per_rule[rule_key] = count + 1
                 deduped.append(fnd)
-                seen[key] = count + 1
 
         if not deduped and files:
             first_path = files[0].path if files else ""
@@ -329,6 +480,7 @@ class PerformanceAgent:
             "severity_counts": severity_counts,
             "scan_stats": {
                 "files_scanned": scan_count,
-                "patterns_checked": len(_PERF_PATTERNS),
+                "patterns_checked": len(_PERF_PATTERNS) + 1,
+                "verification_scope": "static_ast_and_pattern_analysis_not_runtime_confirmed",
             },
         }

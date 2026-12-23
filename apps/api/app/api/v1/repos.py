@@ -77,7 +77,9 @@ def create_repo(payload: RepoCreateRequest, db: Session = Depends(get_db)):
     # Trigger initial indexing task immediately without BackgroundTasks
     try:
         from app.services.ask_repo_pipeline import invalidate_ask_cache
+        from app.services.canonical_intelligence import invalidate_canonical_intelligence
         invalidate_ask_cache(repo_id)
+        invalidate_canonical_intelligence(repo_id)
     except Exception:
         pass
 
@@ -520,7 +522,9 @@ def delete_repo(repo_id: str, db: Session = Depends(get_db)):
     # 4b. Invalidate in-process Ask Repo cache for this repository
     try:
         from app.services.ask_repo_pipeline import invalidate_ask_cache
+        from app.services.canonical_intelligence import invalidate_canonical_intelligence
         invalidate_ask_cache(repo_id)
+        invalidate_canonical_intelligence(repo_id)
     except Exception:
         pass
 
@@ -608,7 +612,9 @@ def reindex_repo(repo_id: str, background_tasks: BackgroundTasks, db: Session = 
 
     try:
         from app.services.ask_repo_pipeline import invalidate_ask_cache
+        from app.services.canonical_intelligence import invalidate_canonical_intelligence
         invalidate_ask_cache(repo_id)
+        invalidate_canonical_intelligence(repo_id)
     except Exception:
         pass
 
@@ -788,6 +794,20 @@ def _classify_file_role_server(
         return "entrypoint", 0.50  # high outgoing, low incoming = likely entry
 
     return "unknown", 0.40
+
+
+@router.get("/{repo_id}/canonical-intelligence")
+def get_canonical_intelligence(
+    repo_id: str,
+    refresh: bool = False,
+    db: Session = Depends(get_db),
+):
+    """Return authoritative, snapshot-scoped canonical repository intelligence."""
+    from app.services.canonical_intelligence import build_canonical_intelligence
+    repository_service = RepositoryService(db)
+    if not repository_service.get_repository(repo_id):
+        raise HTTPException(status_code=404, detail="Repository not found")
+    return build_canonical_intelligence(db, repo_id, force_refresh=refresh)
 
 
 @router.get("/{repo_id}/intelligence")

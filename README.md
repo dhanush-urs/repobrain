@@ -15,16 +15,18 @@ RepoBrain is a local-first, evidence-backed repository intelligence platform. It
 
 ## Interfaces (10 Pages per Repository)
 
-1. **Overview** — File/language breakdown, canonical README summary, static manifest dependency categorization (`direct`, `optional`, `dev`, `build`, `testing_frameworks`), and repository actions (reindex, safe delete).
-2. **Graph** — Interactive file and symbol dependency graph with `STATIC_VERIFIED`, `STATIC_INFERRED`, and `DYNAMIC_POSSIBLE` provenance badges.
-3. **Agents** — Background multi-agent analysis with scheduling, progress reporting, cancellation, retry, timeout recovery, and user-defined objectives.
+All ten pages share a single versioned, snapshot-scoped canonical intelligence layer (`canonical_intelligence.py`, schema `2026.12.v6`) and framework-aware route inventory (`route_inventory.py`), preventing cross-page contradictions and circular summary verification.
+
+1. **Overview** — Canonical classification/architecture pattern, language breakdown (programming languages separated from non-code assets), recursive manifest dependency categorization (`direct`, `optional`, `dev`, `build`, `testing_frameworks`), active-only databases, and safe repository actions (reindex, delete).
+2. **Graph** — Interactive file and symbol dependency graph sharing the canonical route inventory, with `STATIC_VERIFIED`, `STATIC_INFERRED`, and `DYNAMIC_POSSIBLE` provenance badges.
+3. **Agents** — Background multi-agent analysis V2 with shared source-role filtering (`production`/`config`/`build`/`script` vs. `data`/`log`/`doc`/`test`), Python AST N+1 detection, context-aware MD5/SHA1 classification (benign content hashing vs. password hashing) with secret redaction, AST silent-exception analysis, cycle validation (`len >= 3`, no self-loops), and LangGraph `StateGraph` workflow extraction.
 4. **Impact** — Inheritance-aware impact analysis distinguishing statically verified calls/overrides from possible dynamic dispatch.
-5. **Flows** — Execution path tracing supporting bare, exact, and qualified symbol names (e.g., `app.handle`).
+5. **Flows** — Execution path tracing anchored to production entrypoints (excluding logs, run JSONs, and debug scripts) plus statically extracted LangGraph workflow graphs.
 6. **Files** — Repository file browser with syntax highlighting, sticky header, and direct `?path=&line=` deep linking.
 7. **Search** — Combined symbol, file-path, and content search scoped per repository.
-8. **Ask Repo** — Deterministic symbol-location fast-path (works even with the LLM offline), contradiction guarding against overload stubs, clickable source references, ambiguity detection, and uncertainty fallbacks.
-9. **Blueprint** — PostgreSQL-persisted architectural reconstruction scoped to repository ID, commit SHA, and analysis version, with stale invalidation on reindex and honest `0%` confidence when no section evidence exists.
-10. **Guided Demo** — Walkthrough generation grounded in repository structure and honest test-detection vs. coverage-not-measured reporting.
+8. **Ask Repo** — Deterministic canonical structured fast-path for API endpoint inventories, frontend/backend stack, database/ORM, and Redis questions (works even with the LLM offline), exact symbol-location resolution, claim-level source evidence (no circular pseudo-file verification), compact endpoint tables, escaped Markdown rendering, and clickable `file:line` citations.
+9. **Blueprint** — PostgreSQL-persisted architectural reconstruction (`BLUEPRINT_ANALYSIS_VERSION = "6"`) scoped to repository ID, commit SHA, and analysis version, with stale invalidation on reindex, zero fabricated databases/Docker/health checks, and consistent confidence indicators.
+10. **Guided Demo** — Walkthrough generation grounded in verified classification (e.g., multi-agent AI orchestration vs. ML training), real production entrypoints, real route files, and honest test-discovery vs. coverage-not-measured reporting.
 
 ## Architecture & Tech Stack
 
@@ -103,9 +105,10 @@ docker compose -f infra/compose/docker-compose.dev.yml exec api alembic upgrade 
 ## Running Tests & Builds
 
 ```bash
-# Backend acceptance & regression tests
+# Backend acceptance & semantic regression tests
 docker compose -f infra/compose/docker-compose.dev.yml exec -e PYTHONPATH=/app api \
   pytest -q --import-mode=importlib \
+  tests/test_semantic_remediation.py \
   tests/test_acceptance_regressions.py \
   tests/test_phase2_acceptance.py \
   tests/test_v3_acceptance.py \
@@ -126,14 +129,13 @@ docker compose -f infra/compose/docker-compose.dev.yml exec web \
 
 ## Final Validation Summary
 
-All checks below were freshly executed against the release codebase:
+All checks below were freshly executed against the remediated codebase (`remediation/semantic-accuracy`, schema `2026.12.v6`):
 
-- **80-check pinned acceptance matrix** (`flask`, `requests`, `click`, `express`, `fastapi`, `gin`, `zod`, `gson` × 10 interfaces): **80/80 PASS** (`60/60` on original six, `20/20` on `zod`/`gson`, zero bad citations, zero leaks, `not_found` negative check passed, Blueprint restart persistence verified).
-- **Unseen generalization repositories:** `pallets/itsdangerous` (`Python`, 60 files) and `vercel/ms` (`TypeScript`, 23 files) ingested, verified (`deterministic_verified` Ask Repo, Blueprint, Guided Demo), and cleanly deleted (`neo4j_cleaned: true`, `files_removed: true`).
-- **Automated backend tests (`pytest`):** **77/77 PASS** across `test_acceptance_regressions.py`, `test_phase2_acceptance.py`, `test_v3_acceptance.py`, and `test_v4_acceptance.py`.
-- **Frontend verification:** `npx tsc --noEmit` and `NODE_ENV=production pnpm build` succeeded cleanly (21 routes). Playwright 80-page audit returned **80/80 HTTP 200** (`0` page errors, `0` 4xx/5xx; 1 hydration warning on `fastapi/Files`). Interactive browser checks passed Ask Repo → Files deep-link (`line=1010`), XSS escaping (`0` injected tags), and UI delete flow (`404` post-delete, redirect to `/repos`).
-- **Isolated clean Docker install:** Built fresh images on isolated volumes (`APP_ENV=production`), initialized PostgreSQL exclusively via `alembic upgrade head` (39 tables, `pgvector 1.0.0`), verified Celery + Ollama `gemma3:4b` + `/health/ready`, ingested `pallets/itsdangerous`, verified all 10 API endpoints, and verified restart persistence across `postgres`/`api`/`worker`.
-- **Security & deletion races:** 79 API endpoints scanned (`0` high or low leak findings), `7/7` URL/branch rejections, `5/5` path-traversal blocks, `2/2` cross-repo isolation checks, `5/5` SSRF host blocks, `http.followRedirects=false`, clone timeout + 500 MB size limit, embedded README/comment prompt-injection probe treated as data (`leaked_dsn: false`), and deletion during both active ingestion and active agent execution left `0` orphan rows (`not_recreated: true`).
+- **Semantic accuracy benchmark** (9 indexed repos: `Research_Assistant` + `flask`, `requests`, `click`, `express`, `fastapi`, `gin`, `zod`, `gson`): **9/9 PASS**, `1.0000` precision/recall/F1 on repository classification (`9/9`), active database detection, active technology checks, entrypoint detection, and route extraction, plus **9/9** cross-page type consistency (`canonical` ≡ `overview` ≡ `blueprint`).
+- **Automated backend tests (`pytest`):** **116/117** passed inside the API container (`77/77` prior acceptance suites + `39/40` semantic remediation fixtures, `1` frontend-file test skipped inside API container and **passed** on host = **117/117 verified**).
+- **Frontend verification:** `npx tsc --noEmit` passed (`0` errors); ESLint passed (`0` errors, 16 pre-existing warnings).
+- **Security & isolation audit (`run_v3_security_audit.py`):** 79 API endpoints scanned (`0` high or low leak findings), `7/7` URL/branch rejections, `5/5` path-traversal blocks, `2/2` cross-repo isolation checks, embedded README/comment prompt-injection probe passed (`overall_security_pass: true`).
+- **Earlier release baseline (commit `753d93f`):** 80/80 pinned acceptance matrix, unseen repos `pallets/itsdangerous` and `vercel/ms`, isolated clean Docker install (39 Alembic tables, `pgvector 1.0.0`), and restart/deletion-race tests passed; clean Docker re-run status is tracked in the remediation report.
 
 ## Known Technical Limitations
 

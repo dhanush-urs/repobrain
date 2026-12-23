@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.v2.evidence import Evidence, Finding, count_by_severity
 from app.db.models.file import File
+from app.parsers.file_classifier import classify_source_role
 
 logger = logging.getLogger(__name__)
 
@@ -49,41 +50,54 @@ _SECURITY_PATTERNS: list[SecurityPattern] = [
     SecurityPattern(
         name="Hardcoded password",
         pattern=re.compile(
-            r'(?:password|passwd|pwd)\s*=\s*["\'][^"\']{4,}["\']',
+            r'\b(?:password|passwd|pwd)\s*=\s*["\']([^"\']{6,})["\']',
             re.IGNORECASE,
         ),
         severity="critical",
-        reason="Password literal assigned to a variable",
+        reason="Password literal assigned to a variable (static inference — verify if placeholder or real credential)",
         recommendation="Move to environment variable: `os.environ.get('DB_PASSWORD')` or a secrets manager",
         impact="Credential exposure in version control — attackers can access the system with this password",
-        tags=["security", "hardcoded-secret", "credential"],
-        allowlist_patterns=["os.environ", "getenv", "SECRET", "placeholder", "example", "test"],
+        tags=["security", "hardcoded-secret", "credential", "static-inferred"],
+        allowlist_patterns=[
+            "os.environ", "getenv", "process.env", "settings.", "config.",
+            "placeholder", "example", "changeme", "your_", "dummy", "fake",
+            "mock", "field(", ": str =", "<", "${", "none", "null", "test",
+            "secret_key", "env(",
+        ],
     ),
     SecurityPattern(
         name="Hardcoded API key",
         pattern=re.compile(
-            r'(?:api_key|apikey|api_secret|secret_key|access_token|auth_token)\s*=\s*["\'][A-Za-z0-9+/=_\-]{10,}["\']',
+            r'\b(?:api_key|apikey|api_secret|secret_key|access_token|auth_token)\s*=\s*["\']([A-Za-z0-9+/=_\-]{12,})["\']',
             re.IGNORECASE,
         ),
         severity="critical",
-        reason="API key or secret literal assigned to a variable",
+        reason="API key or secret literal assigned to a variable (static inference — verify if real secret)",
         recommendation="Use environment variables or a secrets manager. Never commit API keys to version control.",
         impact="Full API access for any attacker who reads this file from the repository",
-        tags=["security", "hardcoded-secret", "api-key"],
-        allowlist_patterns=["os.environ", "getenv", "process.env", "your_", "YOUR_", "placeholder", "example"],
+        tags=["security", "hardcoded-secret", "api-key", "static-inferred"],
+        allowlist_patterns=[
+            "os.environ", "getenv", "process.env", "settings.", "config.",
+            "your_", "YOUR_", "placeholder", "example", "changeme", "dummy",
+            "fake", "mock", "field(", ": str =", "replace_", "enter_", "xxx",
+            "sk-...", "sk_test", "pk_test",
+        ],
     ),
     SecurityPattern(
         name="Hardcoded JWT secret",
         pattern=re.compile(
-            r'(?:jwt_secret|jwt_key|jwt_private_key|SECRET_KEY)\s*=\s*["\'][^"\']{8,}["\']',
+            r'\b(?:jwt_secret|jwt_key|jwt_private_key|SECRET_KEY)\s*=\s*["\']([^"\']{8,})["\']',
             re.IGNORECASE,
         ),
         severity="critical",
-        reason="JWT signing secret hardcoded — all tokens can be forged",
+        reason="JWT signing secret hardcoded — all tokens can be forged (static inference)",
         recommendation="Load from environment: `SECRET_KEY = os.environ['JWT_SECRET']`",
         impact="An attacker can forge any JWT token and impersonate any user",
-        tags=["security", "hardcoded-secret", "jwt"],
-        allowlist_patterns=["os.environ", "getenv", "process.env", "settings.", "config."],
+        tags=["security", "hardcoded-secret", "jwt", "static-inferred"],
+        allowlist_patterns=[
+            "os.environ", "getenv", "process.env", "settings.", "config.",
+            "placeholder", "example", "changeme", "your_", "dummy", "field(",
+        ],
     ),
 
     # ── High: Auth/authz issues ───────────────────────────────────────────────
@@ -156,22 +170,27 @@ _SECURITY_PATTERNS: list[SecurityPattern] = [
     ),
     SecurityPattern(
         name="Insecure hash (MD5/SHA1 for passwords)",
-        pattern=re.compile(r'hashlib\.(md5|sha1)\s*\(|md5\(|sha1\('),
+        pattern=re.compile(r'hashlib\.(md5|sha1)\s*\(|\b(?:md5|sha1)\s*\('),
         severity="medium",
         reason="MD5/SHA1 are cryptographically broken and unsuitable for password hashing",
-        recommendation="Use `bcrypt`, `argon2`, or `hashlib.sha256` for security-sensitive hashing",
-        impact="Hashed passwords can be reversed with rainbow tables",
-        tags=["security", "weak-hash", "crypto"],
+        recommendation="Use `bcrypt`, `argon2`, or `scrypt` for password hashing; SHA-256 for security integrity checks.",
+        impact="Hashed passwords can be reversed rapidly with rainbow tables or GPU cracking",
+        tags=["security", "weak-hash", "crypto", "password-hashing"],
     ),
     SecurityPattern(
         name="Sensitive data in URL",
-        pattern=re.compile(r'(?:password|token|secret|key|api_key)=[^&\s]{4,}', re.IGNORECASE),
+        pattern=re.compile(r'(?:password|token|secret|api_key|apikey)=[A-Za-z0-9_\-./+]{8,}', re.IGNORECASE),
         severity="medium",
-        reason="Sensitive data included in URL — appears in server logs and browser history",
+        reason="Literal sensitive parameter value appears in a URL — may leak in server logs and browser history",
         recommendation="Use request headers or POST body for sensitive data, never URL parameters",
         impact="Credentials leak into access logs, browser history, and referrer headers",
-        tags=["security", "sensitive-url", "credential-leak"],
-        require_patterns=["http", "https", "requests.", "axios", "fetch", "urllib", "url"],
+        tags=["security", "sensitive-url", "credential-leak", "static-inferred"],
+        require_patterns=["http://", "https://"],
+        allowlist_patterns=[
+            "{", "}", "${", "%s", "%(", "example", "placeholder", "your_", "YOUR_",
+            "xxx", "<", ">", "localhost", "127.0.0.1", "dummy", "sample", "key=",
+            "key=your", "api_key=your", "token=your",
+        ],
     ),
 
     # ── Low: Information exposure ──────────────────────────────────────────────
@@ -202,12 +221,66 @@ _SECURITY_PATTERNS: list[SecurityPattern] = [
 ]
 
 
+_PASSWORD_CONTEXT_RE = re.compile(
+    r'\b(?:password|passwd|pwd|passphrase|credential|auth_hash|user_hash|pbkdf|login|signin|salt)\b',
+    re.IGNORECASE,
+)
+_BENIGN_HASH_CONTEXT_RE = re.compile(
+    r'\b(?:content_hash|contenthash|checksum|etag|cache_key|cachekey|dedup|dedupe|'
+    r'fingerprint|file_hash|snippet|url_hash|doc_hash|id_hash|hash_id|digest|'
+    r'hexdigest|content_snippet|norm_url|blob_hash|chunk_hash|key_hash|slug|cache)\b',
+    re.IGNORECASE,
+)
+_REDACT_SECRET_RE = re.compile(
+    r'((?:password|passwd|pwd|api_key|apikey|api_secret|secret_key|access_token|'
+    r'auth_token|jwt_secret|jwt_key|jwt_private_key|SECRET_KEY)\s*=\s*["\'])([^"\']+)(["\'])',
+    re.IGNORECASE,
+)
+_REDACT_URL_SECRET_RE = re.compile(
+    r'((?:password|token|secret|api_key|apikey)=)([^&\s"\']+)',
+    re.IGNORECASE,
+)
+
+
+def _redact_excerpt(text: str) -> str:
+    redacted = _REDACT_SECRET_RE.sub(r'\1<REDACTED>\3', text)
+    redacted = _REDACT_URL_SECRET_RE.sub(r'\1<REDACTED>', redacted)
+    return redacted
+
+
 def _get_snippet(content: str, line_num: int, context: int = 1) -> str:
-    """Extract a snippet around line_num (1-indexed) with context lines."""
+    """Extract a redacted snippet around line_num (1-indexed) with context lines."""
     lines = content.splitlines()
     start = max(0, line_num - context - 1)
     end = min(len(lines), line_num + context)
-    return "\n".join(lines[start:end])[:300]
+    return _redact_excerpt("\n".join(lines[start:end])[:300])
+
+
+def _get_context_window(lines: list[str], line_num: int, radius: int = 3) -> str:
+    start = max(0, line_num - radius - 1)
+    end = min(len(lines), line_num + radius)
+    return "\n".join(lines[start:end])
+
+
+def _is_comment_line(line: str, ext: str) -> bool:
+    s = line.lstrip()
+    if ext in {".py", ".sh", ".rb", ".toml", ".yml", ".yaml", ".env"}:
+        return s.startswith("#")
+    return s.startswith("//") or s.startswith("/*") or s.startswith("*")
+
+
+def _is_url_literal_secret(line: str) -> bool:
+    """Reject schema/placeholder/variable-concatenation lines that merely mention key= or token=."""
+    if re.search(r'(?:os\.environ|os\.getenv|process\.env|settings\.|config\.|self\.|params\[|kwargs)', line, re.I):
+        return False
+    if re.search(r'^\s*["\']?(?:https?://[^\s"\']*?\b(?:password|token|secret|api_key|apikey)=[A-Za-z0-9_\-]{10,})', line, re.I):
+        return True
+    # Also catch URL string literals assigned or passed inside quotes
+    m = re.search(r'["\'](https?://[^"\']+)["\']', line, re.I)
+    if not m:
+        return False
+    url = m.group(1)
+    return bool(re.search(r'\b(?:password|token|secret|api_key|apikey)=[A-Za-z0-9_\-]{10,}', url, re.I))
 
 
 class SecurityAgent:
@@ -252,6 +325,7 @@ class SecurityAgent:
         findings: list[Finding] = []
         scan_count = 0
         skipped_count = 0
+        benign_hash_skipped = 0
 
         for f in files:
             # Time-budget check (don't lock up for more than 8 seconds)
@@ -261,7 +335,20 @@ class SecurityAgent:
             if not f.content:
                 skipped_count += 1
                 continue
-            
+
+            # Only scan executable production source, config, build, and scripts.
+            # Never scan docs, logs, data/run JSON artifacts, examples, or fixtures.
+            role = classify_source_role(f.path)
+            if role not in ("production", "config", "build", "script"):
+                skipped_count += 1
+                continue
+            if role in ("config", "build") and f.extension in {".json", ".toml", ".yml", ".yaml"}:
+                # Only scan secret assignments in config files, never arbitrary data JSONs
+                bn = f.path.rsplit("/", 1)[-1].lower()
+                if f.extension == ".json" and not any(k in bn for k in ("config", "settings", "env", "secret", "cred")):
+                    skipped_count += 1
+                    continue
+
             # Skip lock files or minified bundles
             if f.path.endswith((".lock", ".min.js", ".min.css", ".map")):
                 skipped_count += 1
@@ -271,10 +358,13 @@ class SecurityAgent:
             lines = f.content.splitlines()
 
             for sp in _SECURITY_PATTERNS:
-                if sp.skip_tests and f.is_test:
+                if sp.skip_tests and (f.is_test or role == "test"):
                     continue
 
                 for i, line in enumerate(lines, 1):
+                    if _is_comment_line(line, f.extension or ""):
+                        continue
+
                     # Check allowlist
                     if sp.allowlist_patterns:
                         if any(al.lower() in line.lower() for al in sp.allowlist_patterns):
@@ -286,28 +376,66 @@ class SecurityAgent:
                     if sp.min_match_len and len(m.group(0)) < sp.min_match_len:
                         continue
 
+                    # Special handling for MD5/SHA1: distinguish password hashing vs benign content hashing
+                    effective_name = sp.name
+                    effective_severity = sp.severity
+                    effective_reason = sp.reason
+                    effective_tags = list(sp.tags)
+                    if sp.name == "Insecure hash (MD5/SHA1 for passwords)":
+                        ctx = _get_context_window(lines, i, radius=3)
+                        fn_name = f.path.rsplit("/", 1)[-1].lower()
+                        has_pw_ctx = bool(_PASSWORD_CONTEXT_RE.search(ctx)) or any(
+                            k in fn_name for k in ("auth", "login", "pass", "cred", "user_service")
+                        )
+                        has_benign_ctx = bool(_BENIGN_HASH_CONTEXT_RE.search(ctx))
+                        if has_benign_ctx and not has_pw_ctx:
+                            benign_hash_skipped += 1
+                            continue
+                        if not has_pw_ctx:
+                            effective_name = "Weak hash algorithm (MD5/SHA1) — verify purpose"
+                            effective_severity = "info"
+                            effective_reason = (
+                                "MD5/SHA1 usage detected without password/authentication context. "
+                                "Verify whether it is used for benign checksums/deduplication or security-sensitive hashing."
+                            )
+                            effective_tags = ["security", "weak-hash", "crypto", "static-inferred", "verify-purpose"]
+
+                    if sp.name == "Sensitive data in URL" and not _is_url_literal_secret(line):
+                        continue
+
+                    # Skip harmless non-literal URL/base_url field definitions for credential rules
+                    if sp.name in ("Hardcoded password", "Hardcoded API key", "Hardcoded JWT secret"):
+                        val = m.group(1) if m.lastindex else ""
+                        if val.startswith(("http://", "https://", "/", "{", "$", "<")):
+                            continue
+                        if re.search(r"^[a-z_]+(?:_[a-z_]+)+$", val) and not val.startswith(("sk_", "sk-", "pk_", "ghp_", "xox")):
+                            # Likely a placeholder slug or field key (e.g. "your_api_key_here" or "default_token_name")
+                            continue
+
                     source_excerpt = _get_snippet(f.content, i)
 
-                    # Check require_patterns within the context of the snippet
+                    # Check require_patterns within the raw snippet (before redaction)
                     if sp.require_patterns:
-                        snippet_lower = source_excerpt.lower()
-                        if not any(req.lower() in snippet_lower for req in sp.require_patterns):
+                        raw_start = max(0, i - 2)
+                        raw_end = min(len(lines), i + 1)
+                        raw_excerpt_lower = "\n".join(lines[raw_start:raw_end]).lower()
+                        if not any(req.lower() in raw_excerpt_lower for req in sp.require_patterns):
                             continue
 
                     findings.append(Finding(
                         agent=self.AGENT_NAME,
-                        finding=f"{sp.name} in `{f.path.rsplit('/',1)[-1]}`",
-                        severity=sp.severity,
+                        finding=f"{effective_name} in `{f.path.rsplit('/',1)[-1]}`",
+                        severity=effective_severity,
                         evidence=[Evidence(
                             file=f.path,
                             start_line=i,
                             end_line=i,
                             source_excerpt=source_excerpt,
-                            reason=sp.reason,
+                            reason=effective_reason,
                         )],
-                        impact=sp.impact,
+                        impact=sp.impact if effective_severity != "info" else "Low risk if strictly used for non-cryptographic checksums or cache keys.",
                         recommendation=sp.recommendation,
-                        tags=sp.tags,
+                        tags=effective_tags,
                     ))
 
         # Deduplicate: if the same pattern fires many times in the same file,
@@ -377,6 +505,8 @@ class SecurityAgent:
             "scan_stats": {
                 "files_scanned": scan_count,
                 "files_skipped": skipped_count,
+                "benign_hash_skipped": benign_hash_skipped,
                 "patterns_checked": len(_SECURITY_PATTERNS),
+                "verification_scope": "static_source_only_exploitability_not_confirmed",
             },
         }

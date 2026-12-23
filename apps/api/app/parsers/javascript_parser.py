@@ -402,21 +402,8 @@ class JavaScriptTreeSitterParser:
                                         current_class, source_bytes, source_lines,
                                         pending_controller_path)
             
-            # Class declarations - unified handler for both context and symbol
-            if node.type == "class_declaration":
-                for child in node.children:
-                    if child.type == "type_identifier":
-                        class_name = get_text(child)
-                        symbols.append({
-                            "name": class_name,
-                            "qualified_name": class_name,
-                            "symbol_type": "class",
-                            "signature": f"class {class_name}",
-                            "start_line": node.start_point[0] + 1,
-                            "end_line": node.end_point[0] + 1,
-                        })
-                        export_names.add(class_name)
-                        local_class_names.add(class_name)
+            # Class declaration symbols are already emitted in the class-context handler above
+            # (avoiding duplicate class symbols for TypeScript `class_declaration` nodes).
             
             # Function declarations
             elif node.type == "function_declaration":
@@ -437,12 +424,11 @@ class JavaScriptTreeSitterParser:
                     export_names.add(func_name)
                     local_function_names.add(func_name)
                 
-                # Next.js App Router detection: export async function GET/POST/PUT/DELETE/PATCH in app/api/**/route.ts
+                # Next.js App Router detection: export async function GET/POST/PUT/DELETE/PATCH in app/api/**/route.{ts,tsx,js,jsx}
                 nextjs_methods = {"get", "post", "put", "delete", "patch", "head", "options"}
                 if func_name and func_name.lower() in nextjs_methods:
                     rel_path_check = rel_path if rel_path else file_path.name
-                    # Handle both with and without leading slash
-                    if ("/app/api/" in rel_path_check or "app/api/" in rel_path_check) and (rel_path_check.endswith("/route.ts") or rel_path_check.endswith("/route.tsx")):
+                    if ("/app/api/" in rel_path_check or "app/api/" in rel_path_check) and rel_path_check.endswith(("/route.ts", "/route.tsx", "/route.js", "/route.jsx")):
                         route_path = self._extract_nextjs_app_route_path(rel_path_check)
                         if route_path:
                             source_symbol = f"{func_name.upper()} {route_path}"
@@ -452,6 +438,7 @@ class JavaScriptTreeSitterParser:
                             dependencies.append({
                                 "edge_type": "HANDLES",
                                 "source_symbol": source_symbol,
+                                "source_ref": func_name.upper(),
                                 "target_symbol": target_symbol,
                                 "target_qualified": target_qualified,
                                 "target_ref": func_name.upper(),
@@ -1629,68 +1616,67 @@ class JavaScriptTreeSitterParser:
         return queries
 
     def _extract_nextjs_app_route_path(self, rel_path: str) -> str | None:
-        """Extract Next.js App Router route path from file path.
+        """Extract Next.js App Router route path from file path, preserving /api prefix.
         
         e.g., app/api/users/route.ts -> /api/users
-              app/api/users/[id]/route.ts -> /api/users/:id
+              frontend/app/api/sessions/[id]/route.ts -> /api/sessions/:id
         """
-        if "/app/api/" not in rel_path and "app/api/" not in rel_path:
+        norm = rel_path.replace("\\", "/")
+        if "/app/api/" not in norm and not norm.startswith("app/api/"):
             return None
-        if not rel_path.endswith("/route.ts") and not rel_path.endswith("/route.tsx"):
+        suffix = next((s for s in ("/route.ts", "/route.tsx", "/route.js", "/route.jsx") if norm.endswith(s)), None)
+        if not suffix:
             return None
         
-        # Extract path between /app/api/ or app/api/ and /route.ts
-        prefix = "/app/api/" if "/app/api/" in rel_path else "app/api/"
-        suffix = "/route.ts"
-        if rel_path.endswith("/route.tsx"):
-            suffix = "/route.tsx"
-        
-        start = rel_path.find(prefix)
+        prefix = "/app/api/" if "/app/api/" in norm else "app/api/"
+        start = norm.find(prefix)
         if start == -1:
             return None
         start += len(prefix)
-        end = rel_path.rfind(suffix)
+        end = norm.rfind(suffix)
         if end == -1:
             return None
         
-        path = rel_path[start:end]
-        # Convert [param] to :param
+        sub = norm[start:end].strip("/")
         import re
-        path = re.sub(r'\[([^\]]+)\]', r':\1', path)
-        return "/" + path if path else "/"
+        sub = re.sub(r'\[([^\]]+)\]', r':\1', sub)
+        return f"/api/{sub}" if sub else "/api"
 
     def _extract_nextjs_pages_route_path(self, rel_path: str) -> str | None:
-        """Extract Next.js Pages Router route path from file path.
+        """Extract Next.js Pages Router route path from file path, preserving /api prefix.
         
         e.g., pages/api/users.ts -> /api/users
               pages/api/users/[id].ts -> /api/users/:id
         """
-        if "/pages/api/" not in rel_path and "pages/api/" not in rel_path:
+        norm = rel_path.replace("\\", "/")
+        if "/pages/api/" not in norm and not norm.startswith("pages/api/"):
             return None
-        if not rel_path.endswith(".ts") and not rel_path.endswith(".js") and not rel_path.endswith(".tsx") and not rel_path.endswith(".jsx"):
+        if not norm.endswith((".ts", ".js", ".tsx", ".jsx")):
             return None
         
-        prefix = "/pages/api/" if "/pages/api/" in rel_path else "pages/api/"
-        start = rel_path.find(prefix)
+        prefix = "/pages/api/" if "/pages/api/" in norm else "pages/api/"
+        start = norm.find(prefix)
         if start == -1:
             return None
         start += len(prefix)
         
         # Remove extension
-        path = rel_path[start:]
-        if path.endswith(".ts") or path.endswith(".js"):
+        path = norm[start:]
+        if path.endswith((".ts", ".js")):
             path = path[:-3]
-        elif path.endswith(".tsx") or path.endswith(".jsx"):
+        elif path.endswith((".tsx", ".jsx")):
             path = path[:-4]
         
         # Remove index file
-        if path.endswith("/index"):
+        if path == "index":
+            path = ""
+        elif path.endswith("/index"):
             path = path[:-6]
         
-        # Convert [param] to :param
+        path = path.strip("/")
         import re
         path = re.sub(r'\[([^\]]+)\]', r':\1', path)
-        return "/" + path if path else "/"
+        return f"/api/{path}" if path else "/api"
 
     def _line_number_from_index(self, source: str, index: int) -> int:
         return source.count("\n", 0, index) + 1

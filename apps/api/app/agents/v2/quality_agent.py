@@ -24,6 +24,7 @@ from app.agents.v2.evidence import Evidence, Finding, count_by_severity
 from app.db.models.dependency_edge import DependencyEdge
 from app.db.models.file import File
 from app.db.models.repository import Repository
+from app.parsers.file_classifier import classify_source_role
 
 logger = logging.getLogger(__name__)
 
@@ -116,16 +117,32 @@ class QualityAgent:
             if tgt:
                 inbound_count[tgt.path] += 1
 
-        # ── Source files (for quality analysis) ─────────────────────────────────
+        # ── Source & test files (via shared source role classification) ──────────
         valid_code_exts = {".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".go", ".rb", ".rs", ".php", ".cs"}
         source_files = [
             f for f in files
-            if not f.is_test and not f.is_vendor and not f.is_config
+            if classify_source_role(f.path) == "production"
             and (
                 f.language in ("Python", "JavaScript", "TypeScript", "Java", "Go", "Ruby", "Rust")
                 or f.extension in valid_code_exts
             )
         ]
+        discovered_test_files = [f for f in files if classify_source_role(f.path) == "test"]
+        test_frameworks: set[str] = set()
+        for tf in discovered_test_files:
+            content = tf.content or ""
+            if "import pytest" in content or "from pytest" in content:
+                test_frameworks.add("pytest")
+            if "import unittest" in content or "from unittest" in content:
+                test_frameworks.add("unittest")
+            if "from 'vitest'" in content or 'from "vitest"' in content:
+                test_frameworks.add("vitest")
+            if "@playwright/test" in content:
+                test_frameworks.add("Playwright")
+            if "org.junit" in content:
+                test_frameworks.add("JUnit")
+            if "jest" in content and ("describe(" in content or "test(" in content):
+                test_frameworks.add("Jest")
 
         # ── Dead code candidates (0 inbound edges) ──────────────────────────────
         # Start with files having zero inbound edges as candidates
@@ -170,10 +187,10 @@ class QualityAgent:
 
         findings: list[Finding] = []
 
-        # ── Finding type 1: Source files with no test coverage ─────────────────
+        # ── Test-file discovery proximity (NOT code coverage measurement) ────────
         test_files_set = {
             f.path.rsplit("/", 1)[-1].lower()
-            for f in files if f.is_test or _TEST_PATTERNS.search(f.path)
+            for f in discovered_test_files
         }
 
         # For each source file, look for a corresponding test file
@@ -244,17 +261,20 @@ class QualityAgent:
         for sf in untested_service_files[:3]:
             deterministic_findings.append(Finding(
                 agent=self.AGENT_NAME,
-                finding=f"Untested high-value module: `{sf.path.rsplit('/', 1)[-1]}`",
-                severity="high",
+                finding=f"No adjacent test file matched for `{sf.path.rsplit('/', 1)[-1]}`",
+                severity="info",
                 evidence=[Evidence(
                     file=sf.path,
                     start_line=1,
                     end_line=1,
-                    reason="Critical service/API file has no matching unit or integration test.",
+                    reason=(
+                        "No test file matched this module's basename by convention. "
+                        "Code coverage is NOT MEASURED — integration or E2E tests may still cover this module."
+                    ),
                 )],
-                impact="Business logic regressions and breaking changes in this service cannot be caught before deployment.",
-                recommendation="Create automated unit tests targeting the public methods and edge cases of this module.",
-                tags=["quality", "untested-code", "testing"],
+                impact="Unknown — test coverage cannot be inferred from filenames alone.",
+                recommendation="Run the test suite with coverage tooling to verify actual coverage.",
+                tags=["quality", "test-discovery", "coverage-not-measured"],
             ))
 
         for f in sorted(source_files, key=lambda x: -(x.line_count or 0))[:2]:
@@ -329,7 +349,11 @@ class QualityAgent:
             "severity_counts": severity_counts,
             "stats": {
                 "source_files_analyzed": len(source_files),
-                "untested_high_value_files": len(untested_service_files),
+                "tests_discovered": len(discovered_test_files),
+                "test_frameworks_detected": sorted(test_frameworks),
+                "tests_executed": "NOT_RUN",
+                "coverage": "NOT_MEASURED",
+                "modules_without_adjacent_test": len(untested_service_files),
                 "dead_code_candidates": len(dead_candidates),
                 "large_files": sum(1 for f in source_files if (f.line_count or 0) >= _LARGE_FILE_THRESHOLD),
             },

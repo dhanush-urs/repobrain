@@ -25,6 +25,9 @@ from app.agents.v2.evidence import Evidence, Finding, count_by_severity
 from app.db.models.dependency_edge import DependencyEdge
 from app.db.models.file import File
 from app.db.models.repository import Repository
+from app.parsers.file_classifier import classify_source_role
+from app.services.canonical_intelligence import build_canonical_intelligence
+from app.services.route_inventory import build_route_inventory, extract_langgraph_workflows
 
 logger = logging.getLogger(__name__)
 
@@ -97,44 +100,54 @@ class WorkflowAgentV2:
             select(DependencyEdge).where(DependencyEdge.repository_id == repo_id)
         ).scalars().all()
 
-        # ── Extract HTTP routes ────────────────────────────────────────────────
-        routes: list[dict] = []
-        for f in files:
-            if not f.content:
-                continue
-            for i, line in enumerate(f.content.splitlines(), 1):
-                for pat in _ROUTE_PATTERNS:
-                    m = pat.search(line)
-                    if m:
-                        method = m.group(1).upper()
-                        path_part = m.group(2) if m.lastindex >= 2 else "/"
-                        routes.append({
-                            "method": method,
-                            "path": path_part,
-                            "file": f.path,
-                            "line": i,
-                            "source_excerpt": line.strip()[:120],
-                        })
+        # ── Extract HTTP routes via canonical framework-aware route inventory ────
+        # Excludes tests, docs, examples, logs, data JSONs, and unittest.mock.patch.
+        rinv = build_route_inventory(db, repo_id)
+        routes: list[dict] = [
+            {
+                "method": r["method"],
+                "path": r["effective_path"],
+                "file": r["file_path"],
+                "line": r.get("start_line") or 1,
+                "category": r.get("category", "backend"),
+                "proxy_target": r.get("proxy_target"),
+                "source_excerpt": f"{r['method']} {r['effective_path']} ({r.get('category', 'backend')})",
+            }
+            for r in (rinv.get("routes") or [])
+        ]
 
-        # ── Detect entrypoint files ────────────────────────────────────────────
-        entrypoints: list[File] = []
-        for f in files:
-            if not f.content:
-                continue
-            for pat in _ENTRY_PATTERNS:
-                if pat.search(f.content):
-                    entrypoints.append(f)
-                    break
-        # Also treat route files as entrypoints for workflow tracing
-        route_files = list({r["file"] for r in routes})
+        # ── Detect production entrypoints via canonical intelligence ─────────────
+        intel = build_canonical_intelligence(db, repo_id)
+        ep_bundle = intel.get("entrypoints") or {}
+        ep_paths: set[str] = set()
+        if isinstance(ep_bundle, dict):
+            prim = ep_bundle.get("primary_entrypoint")
+            if isinstance(prim, dict) and prim.get("path"):
+                ep_paths.add(prim["path"])
+            for grp in ("backend_entrypoints", "frontend_entrypoints"):
+                for item in (ep_bundle.get(grp) or []):
+                    if isinstance(item, dict) and item.get("path"):
+                        ep_paths.add(item["path"])
+        entrypoints: list[File] = [path_to_file[p] for p in sorted(ep_paths) if p in path_to_file]
+        if not entrypoints:
+            for f in files:
+                if not f.content or classify_source_role(f.path) != "production":
+                    continue
+                for pat in _ENTRY_PATTERNS:
+                    if pat.search(f.content):
+                        entrypoints.append(f)
+                        break
 
-        # ── Build forward dep graph ────────────────────────────────────────────
+        # ── Build forward dep graph (production files only) ──────────────────────
         fwd: dict[str, list[tuple[str, DependencyEdge]]] = defaultdict(list)
         for edge in edges:
             src = file_map.get(edge.source_file_id or "")
             tgt = file_map.get(edge.target_file_id or "")
-            if src and tgt:
-                fwd[src.path].append((tgt.path, edge))
+            if not src or not tgt or src.path == tgt.path:
+                continue
+            if classify_source_role(src.path) != "production" or classify_source_role(tgt.path) != "production":
+                continue
+            fwd[src.path].append((tgt.path, edge))
 
         # ── Build workflows from routes ────────────────────────────────────────
         # Group routes by file, then trace each route file's dependency chain
@@ -143,7 +156,7 @@ class WorkflowAgentV2:
 
         for route in routes[:30]:  # cap at 30 route workflows
             route_file = route["file"]
-            wf_key = f"{route['method']}:{route['path']}"
+            wf_key = f"{route.get('category', 'backend')}:{route['method']}:{route['path']}"
             if wf_key in seen_workflow_keys:
                 continue
             seen_workflow_keys.add(wf_key)
@@ -229,6 +242,45 @@ class WorkflowAgentV2:
                     "confidence_basis": conf_basis,
                     "evidence_note": "Traced from application entrypoint via static import graph.",
                 })
+
+        # ── Append statically extracted LangGraph orchestration workflows ────────
+        lg_workflows = extract_langgraph_workflows(db, repo_id)
+        for lg in lg_workflows:
+            fpath = lg.get("file_path") or ""
+            lg_steps = [
+                {
+                    "step": idx,
+                    "file": fpath,
+                    "symbol": f"{e['source']} -> {e['target']}",
+                    "line": e.get("line") or 1,
+                    "evidence_type": "WORKFLOW_TRANSITION",
+                    "source_excerpt": "add_edge (STATIC_VERIFIED)",
+                }
+                for idx, e in enumerate(lg.get("edges") or [], 1)
+            ]
+            cond_edges = lg.get("conditional_edges") or []
+            for ce in cond_edges:
+                lg_steps.append({
+                    "step": len(lg_steps) + 1,
+                    "file": fpath,
+                    "symbol": f"{ce.get('source')} -> {ce.get('router_fn') or 'dynamic'}",
+                    "line": ce.get("line") or 1,
+                    "evidence_type": "DYNAMIC_POSSIBLE",
+                    "source_excerpt": "add_conditional_edges (DYNAMIC_POSSIBLE)",
+                })
+            workflows.append({
+                "id": f"langgraph_{fpath.replace('/', '_')}",
+                "name": f"LangGraph StateGraph ({fpath.rsplit('/', 1)[-1]})",
+                "type": "langgraph_workflow",
+                "nodes": lg.get("nodes") or [],
+                "steps": lg_steps[:25],
+                "confidence": "medium" if cond_edges else "high",
+                "confidence_basis": "static_stategraph_extraction",
+                "evidence_note": (
+                    "Nodes and unconditional edges are STATIC_VERIFIED from StateGraph registration. "
+                    "Conditional edges are DYNAMIC_POSSIBLE (exact runtime branch is unknown statically)."
+                ),
+            })
 
         # ── Deterministic Findings (Grounded Evidence) ────────────────────────
         deterministic_findings: list[Finding] = []

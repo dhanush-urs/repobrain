@@ -1271,117 +1271,25 @@ class GraphService:
         ).all())
 
     def get_api_routes(self, repository_id: str) -> list[dict]:
-        """Get all API routes detected in the repository."""
-        from app.db.models.dependency_edge import DependencyEdge
-        from app.db.models.symbol_edge import SymbolEdge
-        from app.db.models.file import File
-        from app.db.models.symbol import Symbol
-        
-        routes = []
-        
-        # Exclude test, example, tutorial, and documentation paths so libraries/frameworks
-        # do not present example/test routes as deployed application endpoints.
-        _NON_APP_ROUTE_SEGMENTS = ("/tests/", "/test/", "/__tests__/", "/examples/", "/example/", "/docs/", "/docs_src/", "/benchmarks/")
+        """Get all verified API routes via the canonical framework-aware route inventory."""
+        from app.services.route_inventory import build_route_inventory
 
-        def _is_non_app_path(p: str) -> bool:
-            pl = f"/{(p or '').lower().lstrip('/')}"
-            base = pl.rsplit("/", 1)[-1]
-            return any(seg in pl for seg in _NON_APP_ROUTE_SEGMENTS) or base.startswith("test_") or base.endswith(".test.js")
-
-        # First, try to find routes from DependencyEdge (route decorators)
-        dep_edges = self.db.scalars(
-            select(DependencyEdge).where(
-                DependencyEdge.repository_id == repository_id,
-                DependencyEdge.edge_type.in_(["route", "api_route"]),
-                DependencyEdge.verified == True,
-            )
-        ).all()
-        
-        for edge in dep_edges:
-            source_file = self.db.get(File, edge.source_file_id)
-            if source_file and not _is_non_app_path(source_file.path):
-                routes.append({
-                    "method": edge.http_method or edge.source_ref or "GET",
-                    "path": edge.target_ref or "/",
-                    "handler": edge.source_symbol or edge.source_ref,
-                    "file": source_file.path,
-                    "file_path": source_file.path,
-                })
-        
-        # Also find routes from HANDLES DependencyEdges (API endpoint -> handler)
-        handles_edges = self.db.scalars(
-            select(DependencyEdge).where(
-                DependencyEdge.repository_id == repository_id,
-                DependencyEdge.edge_type == "HANDLES",
-                DependencyEdge.verified == True,
-            )
-        ).all()
-        
-        for edge in handles_edges:
-            source_file = self.db.get(File, edge.source_file_id)
-            if source_file and edge.target_ref and not _is_non_app_path(source_file.path):
-                # Parse HTTP method + route path from source_symbol (e.g., "GET /users")
-                ss = (edge.source_symbol or "").strip()
-                parts = ss.split(" ", 1)
-                if len(parts) == 2 and parts[0].upper() in {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "WS", "WEBSOCKET", "USE"}:
-                    method, route_path = parts[0].upper(), parts[1]
-                    if method == "USE":
-                        continue  # Express middleware registration is not an endpoint
-                else:
-                    method = (edge.http_method or "GET").upper()
-                    route_path = edge.target_ref or "/"
-                # Get the handler symbol details
-                handler_symbol_id = None
-                handler_name = edge.target_ref
-                handler_line = edge.source_line
-                if edge.target_ref:
-                    handler_symbols = self.db.scalars(
-                        select(Symbol).where(
-                            Symbol.repository_id == repository_id,
-                            Symbol.name == edge.target_ref,
-                            Symbol.file_id == source_file.id,
-                        )
-                    ).all()
-                    if handler_symbols:
-                        handler_symbol_id = handler_symbols[0].id
-                        handler_name = handler_symbols[0].name
-                        handler_line = handler_symbols[0].start_line
-                
-                routes.append({
-                    "method": method,
-                    "path": route_path,
-                    "handler": handler_name,
-                    "file": source_file.path,
-                    "file_path": source_file.path,
-                    "handler_symbol_id": handler_symbol_id,
-                    "handler_line": handler_line,
-                })
-        
-        # Also find routes from HANDLES SymbolEdges (API endpoint -> handler)
-        handles_edges_se = self.db.scalars(
-            select(SymbolEdge).where(
-                SymbolEdge.repository_id == repository_id,
-                SymbolEdge.edge_type == "HANDLES",
-                SymbolEdge.verified == True,
-            )
-        ).all()
-        
-        for edge in handles_edges_se:
-            source_symbol = self.db.get(Symbol, edge.source_symbol_id)
-            target_symbol = self.db.get(Symbol, edge.target_symbol_id)
-            source_file = self.db.get(File, edge.source_file_id)
-            if source_symbol and target_symbol and source_file and not _is_non_app_path(source_file.path):
-                method = source_symbol.name.split()[0].upper() if " " in source_symbol.name else "GET"
-                if method == "USE":
-                    continue
-                routes.append({
-                    "method": method,
-                    "path": source_symbol.name.split(" ", 1)[1] if " " in source_symbol.name else "/",
-                    "handler": target_symbol.name,
-                    "file": source_file.path,
-                    "file_path": source_file.path,
-                })
-        
+        rinv = build_route_inventory(self.db, repository_id)
+        routes: list[dict] = []
+        for decl in (rinv.get("routes") or []):
+            routes.append({
+                "method": decl.get("method", "GET"),
+                "path": decl.get("effective_path") or decl.get("declared_path") or "/",
+                "declared_path": decl.get("declared_path") or decl.get("effective_path") or "/",
+                "handler": decl.get("handler"),
+                "file": decl.get("file_path"),
+                "file_path": decl.get("file_path"),
+                "handler_line": decl.get("start_line"),
+                "category": decl.get("category"),
+                "framework": decl.get("framework"),
+                "proxy_target": decl.get("proxy_target"),
+                "verification_status": decl.get("verification_status"),
+            })
         return routes
 
     def _resolve_api_endpoint(self, repository_id: str, endpoint: str) -> list[str]:

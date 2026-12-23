@@ -474,6 +474,7 @@ class BlueprintService:
         _EXCLUDED_SEGMENTS = {
             "example", "examples", "doc", "docs", "docs_src",
             "test", "tests", "__tests__", "fixture", "fixtures", "testdata",
+            "data", "logs", "log", "benchmarks", "benchmark",
         }
 
         result = []
@@ -535,7 +536,10 @@ class BlueprintService:
 
         return BlueprintDatabaseArchitecture(
             db_type=primary_db.name if primary_db else None,
-            db_paradigm="Relational" if primary_db and primary_db.type in ("postgresql", "mysql", "sqlite") else "Document",
+            db_paradigm=(
+                ("Relational" if (primary_db.type or "").lower() in ("postgresql", "mysql", "sqlite", "mariadb", "oracle", "mssql") else "Document")
+                if primary_db else None
+            ),
             orm=primary_db.orm if primary_db else (db_evidence.orms[0] if db_evidence.orms else None),
             tables=[{"name": t} for t in (primary_db.tables if primary_db else [])],
             collections=[{"name": c} for c in (primary_db.models if primary_db else [])],
@@ -976,56 +980,56 @@ class BlueprintService:
         steps = []
         n = 1
 
-        be = [item.name for item in tech.frameworks if item.category == "framework"][:2] or ["Python"]
+        be = [item.name for item in tech.frameworks if item.category in ("framework", "backend_framework")][:3]
         fe = [item.name for item in tech.frameworks if "frontend" in item.category.lower()] or []
-        dbs = [item.name for item in tech.databases] or ["PostgreSQL"]
+        dbs = [item.name for item in tech.databases]
         ai = [item.name for item in tech.ai_ml] or []
 
         steps.append(BlueprintBuildPlanStep(step=n, title="Project Scaffolding",
-            description=f"Initialize repo. Create folder structure for {len(domains)} domains: {', '.join(d.name for d in domains[:4])}.",
-            files_to_create=["README.md", "docker-compose.yml", ".env.example"]))
+            description=f"Initialize repo structure reflecting verified domains ({', '.join(d.name for d in domains[:4]) or 'core modules'}).",
+            files_to_create=["README.md", ".env.example"]))
         n += 1
 
         if be:
             steps.append(BlueprintBuildPlanStep(step=n, title=f"Backend Setup ({', '.join(be)})",
-                description=f"Initialize {', '.join(be)}. Add CORS, auth middleware, health endpoints.",
-                files_to_create=["app/main.py", "app/core/config.py"]))
+                description=f"Initialize {', '.join(be)} using the verified repository architecture and configuration variables.",
+                files_to_create=["main entrypoint", "configuration module"]))
             n += 1
 
         if dbs:
             steps.append(BlueprintBuildPlanStep(step=n, title=f"Database Layer ({', '.join(dbs)})",
-                description=f"Set up {', '.join(dbs)}. Create models for: {', '.join(d.name for d in domains[:4])}.",
-                files_to_create=["app/db/models.py", "app/db/session.py"]))
+                description=f"Set up verified persistence ({', '.join(dbs)}) and data models matching source evidence.",
+                files_to_create=["database session", "data models"]))
             n += 1
 
         if services:
             svc_names = ", ".join(s.name for s in services[:4])
             steps.append(BlueprintBuildPlanStep(step=n, title="Service Layer",
-                description=f"Implement: {svc_names}. Each service handles one domain.",
-                files_to_create=[f"app/services/{s.name}.py" for s in services[:3]]))
+                description=f"Implement verified modules/services: {svc_names}.",
+                files_to_create=[s.file for s in services[:3] if getattr(s, "file", None)] or ["service modules"]))
             n += 1
 
         if apis:
-            steps.append(BlueprintBuildPlanStep(step=n, title=f"API Layer ({len(apis)} endpoints)",
-                description=f"Implement all {len(apis)} endpoints with validation and error handling.",
-                files_to_create=["app/api/router.py"]))
+            steps.append(BlueprintBuildPlanStep(step=n, title=f"API Layer ({len(apis)} endpoint declarations)",
+                description=f"Implement the {len(apis)} verified endpoint declarations with matching methods, paths, and proxy targets.",
+                files_to_create=sorted({a.handler_file for a in apis if a.handler_file})[:4] or ["route modules"]))
             n += 1
 
         if ai:
-            steps.append(BlueprintBuildPlanStep(step=n, title=f"AI / ML Layer ({', '.join(ai)})",
-                description=f"Integrate {', '.join(ai)}. Implement embedding, retrieval, and agent pipelines.",
-                files_to_create=["app/services/llm_service.py"]))
+            steps.append(BlueprintBuildPlanStep(step=n, title=f"AI / Orchestration Layer ({', '.join(ai)})",
+                description=f"Integrate verified AI/orchestration packages: {', '.join(ai)}.",
+                files_to_create=["workflow / model routing modules"]))
             n += 1
 
         if fe:
             steps.append(BlueprintBuildPlanStep(step=n, title=f"Frontend ({', '.join(fe)})",
-                description=f"Initialize {', '.join(fe)}. Connect to all API endpoints.",
-                files_to_create=["package.json", "app/layout.tsx", "lib/api.ts"]))
+                description=f"Initialize {', '.join(fe)} and connect to backend endpoints.",
+                files_to_create=["package.json", "app layout/pages"]))
             n += 1
 
-        steps.append(BlueprintBuildPlanStep(step=n, title="Testing & Observability",
-            description="Write tests targeting coverage. Add logging and /health.",
-            files_to_create=["tests/conftest.py", "tests/test_api.py"]))
+        steps.append(BlueprintBuildPlanStep(step=n, title="Testing & Verification",
+            description="Mirror the repository's detected test framework conventions. Coverage measurement requires sandbox execution.",
+            files_to_create=["test suite matching repository conventions"]))
 
         return steps
 
@@ -1093,83 +1097,97 @@ class BlueprintService:
         env_vars: List[BlueprintEnvironmentVariable],
         llm_data: Dict,
     ) -> BlueprintRebuildPrompts:
-        be = ", ".join([item.name for item in tech.frameworks if item.category == "framework"][:2]) or "Python"
-        fe = ", ".join([item.name for item in tech.frameworks if "frontend" in item.category.lower()][:2])
-        db = ", ".join([item.name for item in tech.databases[:2]]) or "PostgreSQL"
-        ai = ", ".join([item.name for item in tech.ai_ml[:2]])
+        be = ", ".join([item.name for item in tech.frameworks if item.category in ("framework", "backend_framework")][:3])
+        fe = ", ".join([item.name for item in tech.frameworks if "frontend" in item.category.lower()][:3])
+        db = ", ".join([item.name for item in tech.databases[:3]])
+        ai = ", ".join([item.name for item in tech.ai_ml[:4]])
+        lang_list = ", ".join([item.name for item in tech.languages[:4]])
 
         top_domains = "\n".join(f"  - {d.name}: {d.description}" for d in domains[:6])
         top_services = "\n".join(f"  - {s.name}: {s.purpose}" for s in services[:8])
-        top_apis = "\n".join(f"  {a.method:6} {a.path}" for a in apis[:20])
+        top_apis = "\n".join(
+            f"  {a.method:6} {a.path} ({a.handler_file or 'file not resolved'}{':' + str(a.handler_line) if a.handler_line else ''})"
+            for a in apis[:30]
+        )
         top_tables = "\n".join(f"  - {t['name']}" for t in database.tables[:8])
-        top_env = "\n".join(f"  {e.name}=<{e.category}>" for e in env_vars[:15])
-        rebuild_summary = llm_data.get("rebuild_summary", f"Rebuild this {repo_overview.type or 'system'} with {be} backend.")
+        top_env = "\n".join(f"  {e.name}=<{e.category}>" for e in env_vars[:20])
+        rebuild_summary = llm_data.get(
+            "rebuild_summary",
+            f"Rebuild this {repo_overview.type or 'repository'} using its verified components and architecture.",
+        )
 
-        schema_section = f"## Database Schema\n{top_tables}" if top_tables else ""
-        api_section = f"## API Endpoints\n```\n{top_apis}\n```" if apis else ""
+        schema_section = f"## Observed Persistence / Tables\n{top_tables}" if top_tables else ""
+        api_section = f"## Observed API Endpoint Declarations\n```\n{top_apis}\n```" if apis else ""
+        env_section = f"## Environment Variable Names (Values Redacted)\n```\n{top_env}\n```" if env_vars else ""
 
-        steps = [f"1. Set up project scaffold with {be}"]
+        steps = [f"1. Set up project scaffold ({lang_list or be or 'matching repository language'})"]
         step_num = 2
         if db:
-            steps.append(f"{step_num}. Configure database ({db}) and run migrations")
+            steps.append(f"{step_num}. Configure verified persistence ({db})")
             step_num += 1
         if services:
-            steps.append(f"{step_num}. Implement service layer: {', '.join(s.name for s in services[:4])}")
+            steps.append(f"{step_num}. Implement core modules/services: {', '.join(s.name for s in services[:4])}")
             step_num += 1
         if apis:
-            steps.append(f"{step_num}. Implement API endpoints (see above)")
+            steps.append(f"{step_num}. Implement verified API endpoint declarations ({len(apis)} observed)")
             step_num += 1
         if fe:
             steps.append(f"{step_num}. Build frontend with {fe}")
             step_num += 1
         if env_vars:
-            steps.append(f"{step_num}. Configure environment variables")
+            steps.append(f"{step_num}. Configure required environment variables (do not commit values)")
             step_num += 1
-        steps.append(f"{step_num}. Containerize with Docker")
+        steps.append(f"{step_num}. Add automated tests matching the repository's existing test framework")
+
+        stack_lines = [
+            f"- Languages: {lang_list}" if lang_list else "",
+            f"- Backend / Core: {be}" if be else "",
+            f"- Frontend: {fe}" if fe else "",
+            f"- Database (verified active): {db}" if db else "- Database: None statically verified",
+            f"- AI / Orchestration: {ai}" if ai else "",
+        ]
+        criteria_lines = [
+            f"- All {len(apis)} observed API endpoint declarations behave according to source contracts" if apis else "",
+            f"- Persistence layer matches verified {db} usage" if db else "",
+            "- Frontend builds and connects to backend endpoints" if fe else "",
+            "- Relevant automated tests pass" if services else "",
+        ]
 
         base_prompt = f"""# Rebuild Prompt: {repo_overview.repository_url.split('/')[-1] if repo_overview.repository_url else 'this system'}
 
 ## System Type
-{repo_overview.type} — {repo_overview.description or ''}
+{repo_overview.type or 'Unknown'} — {repo_overview.description or 'Description not available from static evidence'}
 
 ## Architecture Pattern
-{arch.primary_pattern}: {arch.description or ''}
+{arch.primary_pattern or 'Unknown'}: {arch.description or ''}
 
-## Technology Stack
-- Backend: {be}
-{f'- Frontend: {fe}' if fe else ''}
-{f'- Database: {db}' if db else ''}
-{f'- AI/ML: {ai}' if ai else ''}
+## Verified Technology Stack
+{chr(10).join(line for line in stack_lines if line)}
 
-## Business Domains
-{top_domains}
+## Domains / Modules
+{top_domains or '  - Not resolved from static evidence'}
 
-## Services to Implement
-{top_services}
+## Observed Services / Components
+{top_services or '  - Not resolved from static evidence'}
 
 {api_section}
 
 {schema_section}
 
-## Environment Variables
-```
-{top_env}
-```
+{env_section}
 
-## Implementation Summary
+## Implementation Summary (Observed)
 {rebuild_summary}
 
 ## Steps
 {chr(10).join(steps)}
 
 ## Acceptance Criteria
-{chr(10).join([
-    f"- All {len(apis)} API endpoints respond correctly" if apis else "",
-    "- Database schema matches entity model" if db else "",
-    "- Frontend builds and calls APIs" if fe else "",
-    "- All service tests pass" if services else "",
-    "- Health check returns 200"
-])}
+{chr(10).join(line for line in criteria_lines if line) or '- Implementation matches verified repository contracts'}
+
+## Static Analysis Limitations
+- Optional or environment-specific services not configured in source are marked unknown rather than assumed.
+- Runtime deployment details (Docker, cloud targets, health checks) are only included when observed in repository manifests.
 """
 
         import re

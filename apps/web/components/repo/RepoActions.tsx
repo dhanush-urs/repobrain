@@ -26,7 +26,7 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
 
   const isProcessing = useMemo(() => {
     const s = (currentStatus || "").toLowerCase();
-    return ["queued", "running", "parsing", "indexing", "embedding", "processing"].includes(s);
+    return ["queued", "cloning", "scanning", "running", "parsing", "indexing", "embedding", "finalizing", "processing"].includes(s);
   }, [currentStatus]);
 
   useEffect(() => {

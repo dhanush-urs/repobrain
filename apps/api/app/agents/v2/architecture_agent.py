@@ -20,8 +20,15 @@ from app.agents.v2.evidence import Evidence, Finding, count_by_severity
 from app.db.models.dependency_edge import DependencyEdge
 from app.db.models.file import File
 from app.db.models.repository import Repository
+from app.parsers.file_classifier import classify_source_role
 
 logger = logging.getLogger(__name__)
+
+_EXPECTED_CENTRAL_NAMES = {
+    "config", "settings", "models", "schema", "schemas", "types",
+    "constants", "exceptions", "errors", "plugin", "registry",
+    "utils", "helpers", "common", "shared", "__init__", "index",
+}
 
 # Layer assignment from path segments (used ONLY as a starting point —
 # actual layer violations require dependency evidence)
@@ -73,10 +80,12 @@ def _detect_cycles(adj: dict[str, set[str]]) -> list[list[str]]:
             if neighbor not in visited:
                 dfs(neighbor, path + [neighbor])
             elif neighbor in rec_stack:
-                # Found a cycle — extract the cycle portion
-                idx = path.index(neighbor) if neighbor in path else 0
+                # Found a cycle — extract the cycle portion (len >= 3 excludes self-loops a->a)
+                idx = path.index(neighbor) if neighbor in path else -1
+                if idx < 0:
+                    continue
                 cycle = path[idx:] + [neighbor]
-                if len(cycle) >= 2:
+                if len(cycle) >= 3 and all(cycle[k + 1] in adj.get(cycle[k], set()) for k in range(len(cycle) - 1)):
                     cycles.append(cycle[:6])  # cap cycle length for readability
         rec_stack.discard(node)
 
@@ -162,14 +171,17 @@ class ArchitectureAgentV2:
         for edge in edges:
             src = file_map.get(edge.source_file_id or "")
             tgt = file_map.get(edge.target_file_id or "")
-            if not src or not tgt:
+            if not src or not tgt or src.path == tgt.path:
+                continue
+            if classify_source_role(src.path) != "production" or classify_source_role(tgt.path) != "production":
                 continue
             src_path = src.path
             tgt_path = tgt.path
-            adj[src_path].add(tgt_path)
-            fan_out[src_path] += 1
-            fan_in[tgt_path] += 1
-            edge_details.append((src_path, tgt_path, edge))
+            if tgt_path not in adj[src_path]:
+                adj[src_path].add(tgt_path)
+                fan_out[src_path] += 1
+                fan_in[tgt_path] += 1
+                edge_details.append((src_path, tgt_path, edge))
 
         # ── Cycle Detection ──────────────────────────────────────────────────
         cycles = _detect_cycles(adj)
@@ -212,19 +224,29 @@ class ArchitectureAgentV2:
 
         for path, count in sorted(fan_in.items(), key=lambda x: -x[1])[:3]:
             if count >= 8:
+                stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
+                is_expected_hub = stem in _EXPECTED_CENTRAL_NAMES
                 deterministic_findings.append(Finding(
                     agent=self.AGENT_NAME,
-                    finding=f"Architectural hub module in `{path.rsplit('/', 1)[-1]}`",
-                    severity="low",
+                    finding=(
+                        f"Central shared module: `{path.rsplit('/', 1)[-1]}` (expected high fan-in)"
+                        if is_expected_hub
+                        else f"Architectural hub module in `{path.rsplit('/', 1)[-1]}`"
+                    ),
+                    severity="info" if is_expected_hub else "low",
                     evidence=[Evidence(
                         file=path,
                         start_line=1,
                         end_line=1,
-                        reason=f"{count} files depend directly on this module.",
+                        reason=(
+                            f"{count} production files reference this shared module. "
+                            + ("Central config/schema/registry modules legitimately have high fan-in."
+                               if is_expected_hub else "High fan-in alone does not prove poor architecture.")
+                        ),
                     )],
-                    impact=f"Wide blast radius: breaking changes here impact {count} dependent files.",
-                    recommendation="Maintain strict backward compatibility, comprehensive test suites, and stable public APIs.",
-                    tags=["architecture", "hub-module", "blast-radius"],
+                    impact=f"Breaking changes to its public interface affect {count} dependent files.",
+                    recommendation="Maintain backward compatibility and stable contracts for public exports.",
+                    tags=["architecture", "hub-module", "static-verified"],
                 ))
 
         if not deterministic_findings and layers:

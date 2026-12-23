@@ -26,10 +26,51 @@ type Message = {
   content: string;
   claims?: Array<{
     text: string;
+    state?: string;
     verified: boolean;
     confidence: number;
-    evidence: Array<{ file: string }>;
+    evidence: Array<{
+      file: string;
+      start_line?: number;
+      end_line?: number;
+      type?: string;
+      excerpt?: string;
+    }>;
   }>;
+  endpoint_inventory?: {
+    backend_routes?: Array<{
+      method: string;
+      effective_path: string;
+      framework?: string;
+      handler?: string;
+      file_path: string;
+      start_line: number;
+      verification_status?: string;
+    }>;
+    frontend_proxy_routes?: Array<{
+      method: string;
+      effective_path: string;
+      framework?: string;
+      proxy_target?: string | null;
+      file_path: string;
+      start_line: number;
+      verification_status?: string;
+    }>;
+    frontend_api_routes?: Array<{
+      method: string;
+      effective_path: string;
+      framework?: string;
+      file_path: string;
+      start_line: number;
+    }>;
+    counts?: {
+      total_declarations: number;
+      backend_routes: number;
+      frontend_proxy_routes: number;
+      frontend_api_routes: number;
+      distinct_logical_operations: number;
+    };
+  } | null;
   symbol_definitions?: Array<{
     qualified_name: string;
     name: string;
@@ -190,15 +231,25 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
     );
   }
 
-  const allSources: Array<{ path: string; score?: number | null }> = [
-    ...(msg.citations ?? []).map(c => ({
-      path: c.file ?? c.file_path ?? c.path ?? "",
-      score: c.score,
-    })),
-    ...(msg.sources ?? []).filter(
-      s => !msg.citations?.some(c => (c.file ?? c.file_path ?? c.path) === s.path)
-    ),
-  ].filter(s => s.path);
+  const allSources: Array<{ path: string; line?: number | null; score?: number | null; isPseudo?: boolean }> = [];
+  const seenSrcKeys = new Set<string>();
+  const pushSource = (rawPath: string, line?: number | null, score?: number | null) => {
+    const p = (rawPath || "").trim();
+    if (!p) return;
+    const key = `${p}:${line ?? ""}`;
+    if (seenSrcKeys.has(key)) return;
+    seenSrcKeys.add(key);
+    const isPseudo = p.startsWith("[") || p.endsWith("]") || (!p.includes("/") && !p.includes("."));
+    allSources.push({ path: p, line: line ?? null, score, isPseudo });
+  };
+  for (const c of msg.citations ?? []) {
+    const p = c.file ?? c.file_path ?? c.path ?? "";
+    const ln = (c as any).line ?? (c as any).start_line ?? null;
+    pushSource(p, ln, c.score);
+  }
+  for (const s of msg.sources ?? []) {
+    pushSource(s.path, (s as any).line ?? (s as any).start_line ?? null, s.score);
+  }
 
   const hasEvidence = allSources.length > 0 || msg.brain_used || msg.mode;
   if (!hasEvidence) return null;
@@ -274,24 +325,37 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
           <p className="text-[9px] font-bold uppercase tracking-widest text-tertiary mb-1.5">
             Sources
           </p>
-          {allSources.slice(0, 8).map((src, i) => (
-            <a
-              key={i}
-              href={`/repos/${repoId}/files?path=${encodeURIComponent(src.path)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center justify-between gap-2 py-0.5 group"
-            >
-              <span className="text-[10px] font-mono text-info/70 hover:text-info truncate transition-colors flex items-center gap-1">
-                <ExternalLink size={8} className="shrink-0 opacity-0 group-hover:opacity-100" />
-                {src.path}
-              </span>
-              {src.score != null && (
-                <span className="text-[9px] text-muted tabular-nums shrink-0">
-                  {Math.round((src.score as number) * 100)}%
+          {allSources.slice(0, 10).map((src, i) => (
+            src.isPseudo ? (
+              <div key={i} className="flex items-center justify-between gap-2 py-0.5">
+                <span className="text-[10px] font-mono text-muted/80 truncate">{src.path}</span>
+                {src.score != null && (
+                  <span className="text-[9px] text-muted tabular-nums shrink-0">
+                    {Math.round((src.score as number) * 100)}%
+                  </span>
+                )}
+              </div>
+            ) : (
+              <a
+                key={i}
+                href={
+                  src.line != null && src.line > 0
+                    ? `/repos/${repoId}/files?path=${encodeURIComponent(src.path)}&line=${encodeURIComponent(String(src.line))}`
+                    : `/repos/${repoId}/files?path=${encodeURIComponent(src.path)}`
+                }
+                className="flex items-center justify-between gap-2 py-0.5 group"
+              >
+                <span className="text-[10px] font-mono text-info/70 hover:text-info truncate transition-colors flex items-center gap-1">
+                  <ExternalLink size={8} className="shrink-0 opacity-0 group-hover:opacity-100" />
+                  {src.line != null && src.line > 0 ? `${src.path}:${src.line}` : src.path}
                 </span>
-              )}
-            </a>
+                {src.score != null && (
+                  <span className="text-[9px] text-muted tabular-nums shrink-0">
+                    {Math.round((src.score as number) * 100)}%
+                  </span>
+                )}
+              </a>
+            )
           ))}
           {msg.brain_context_types && msg.brain_context_types.length > 0 && (
             <div className="pt-1.5 flex items-center gap-1.5 flex-wrap">
@@ -323,16 +387,212 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function renderInlineMarkdown(raw: string, repoId?: string): string {
+  // Strip accidental literal "[None]" placeholders before escaping
+  const cleaned = (raw || "").replace(/\s*\[None\]/g, "").replace(/\bNone\b(?=\s*$)/g, "");
+  return escapeHtml(cleaned)
+    .replace(/`([^`]+)`/g, (_match, p1) => {
+      const isFile =
+        repoId &&
+        !p1.includes("$") &&
+        !p1.includes("{") &&
+        !p1.includes(" ") &&
+        !p1.startsWith("/") &&
+        (/^[\w\-\.\/\[\]]+\.[a-zA-Z0-9]+(?::\d+)?$/.test(p1) || p1.includes("/"));
+      if (isFile) {
+        const [fp, ln] = p1.split(":");
+        const href = ln
+          ? `/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(fp)}&line=${encodeURIComponent(ln)}`
+          : `/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(fp)}`;
+        return `<a href="${href}" class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px] text-info hover:underline break-all">${p1}</a>`;
+      }
+      return `<code class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px] break-all">${p1}</code>`;
+    })
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, '<em class="opacity-80">$1</em>')
+    .replace(/(^|\s)_([^_]+)_(\s|$|[.,;:])/g, '$1<em class="opacity-80">$2</em>$3');
+}
+
+function ClaimsSection({ claims, repoId }: { claims: NonNullable<Message["claims"]>; repoId?: string }) {
+  // Filter out intro headings ending in ":" so they never render as verification cards
+  const substantive = claims.filter((c) => {
+    const t = (c.text || "").trim();
+    return t.length > 0 && !t.endsWith(":");
+  });
+  const [expanded, setExpanded] = useState(substantive.length <= 3);
+  if (substantive.length === 0) return null;
+
+  const verifiedCount = substantive.filter((c) => c.verified).length;
+  const inferredCount = substantive.length - verifiedCount;
+  const heading =
+    inferredCount === 0
+      ? "Static Evidence-Backed Claims"
+      : verifiedCount === 0
+      ? "Inferred / Unverified Claims"
+      : "Claim Evidence Breakdown";
+
+  return (
+    <div className="mt-3 border-t border-border/20 pt-2.5">
+      <button
+        type="button"
+        onClick={() => setExpanded((e) => !e)}
+        className="flex w-full items-center justify-between text-left"
+      >
+        <span className="text-[10px] font-bold uppercase tracking-widest text-tertiary">
+          {heading}{" "}
+          <span className="font-normal normal-case tracking-normal text-muted">
+            ({verifiedCount} supported{inferredCount > 0 ? ` · ${inferredCount} inferred/unverified` : ""})
+          </span>
+        </span>
+        {expanded ? <ChevronUp size={11} className="text-muted" /> : <ChevronDown size={11} className="text-muted" />}
+      </button>
+      {expanded && (
+        <div className="mt-2 space-y-1.5">
+          {substantive.map((claim, idx) => {
+            const uniqueEvidence = Array.from(
+              new Map(
+                (claim.evidence || [])
+                  .filter((ev) => ev && ev.file)
+                  .map((ev) => [`${ev.file}:${ev.start_line ?? ""}`, ev])
+              ).values()
+            ).slice(0, 4);
+            return (
+              <div key={idx} className="flex flex-col gap-1 rounded bg-black/15 px-2.5 py-2 border border-border/15">
+                <div className="flex items-start gap-2">
+                  {claim.verified ? (
+                    <Check size={12} className="text-success mt-0.5 shrink-0" />
+                  ) : (
+                    <AlertCircle size={12} className="text-warning/80 mt-0.5 shrink-0" />
+                  )}
+                  <span
+                    className="text-[11px] text-foreground/90 leading-snug break-words min-w-0"
+                    dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(claim.text, repoId) }}
+                  />
+                </div>
+                {uniqueEvidence.length > 0 && (
+                  <div className="pl-5 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[9px] text-muted">Evidence:</span>
+                    {uniqueEvidence.map((ev, eIdx) => {
+                      const isPseudo = ev.file.startsWith("[") && ev.file.endsWith("]");
+                      const label = ev.start_line ? `${ev.file}:${ev.start_line}` : ev.file;
+                      if (isPseudo || !repoId) {
+                        return (
+                          <span key={eIdx} className="text-[9px] font-mono bg-white/[0.04] px-1.5 py-0.5 rounded text-muted max-w-full truncate">
+                            {label}
+                          </span>
+                        );
+                      }
+                      const href = `/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(ev.file)}${ev.start_line ? `&line=${ev.start_line}` : ""}`;
+                      return (
+                        <a
+                          key={eIdx}
+                          href={href}
+                          className="text-[9px] font-mono bg-info/[0.08] hover:bg-info/[0.16] px-1.5 py-0.5 rounded text-info/90 hover:text-info max-w-full truncate transition-colors"
+                          title={ev.excerpt || label}
+                        >
+                          {label}
+                        </a>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EndpointTable({
+  inventory,
+  repoId,
+}: {
+  inventory: NonNullable<Message["endpoint_inventory"]>;
+  repoId?: string;
+}) {
+  const backend = inventory.backend_routes || [];
+  const proxies = [...(inventory.frontend_proxy_routes || []), ...(inventory.frontend_api_routes || [])];
+  if (backend.length === 0 && proxies.length === 0) return null;
+  const counts = inventory.counts;
+  return (
+    <div className="mt-3 space-y-2 border-t border-border/20 pt-2.5">
+      <div className="flex items-center justify-between flex-wrap gap-1">
+        <p className="text-[10px] font-bold uppercase tracking-widest text-info/80">
+          Verified Route Inventory
+        </p>
+        {counts && (
+          <span className="text-[10px] text-muted">
+            {counts.distinct_logical_operations} logical op{counts.distinct_logical_operations === 1 ? "" : "s"} · {counts.backend_routes} backend · {counts.frontend_proxy_routes} proxy
+          </span>
+        )}
+      </div>
+      <div className="overflow-x-auto rounded border border-border/25">
+        <table className="w-full text-left text-[10px]">
+          <thead className="bg-white/[0.03] text-muted uppercase tracking-wider">
+            <tr>
+              <th className="px-2 py-1.5">Method</th>
+              <th className="px-2 py-1.5">Path</th>
+              <th className="px-2 py-1.5">Role / Framework</th>
+              <th className="px-2 py-1.5">Handler / Target</th>
+              <th className="px-2 py-1.5">Source</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/15 font-mono">
+            {backend.map((r, i) => (
+              <tr key={`be-${i}`} className="hover:bg-white/[0.02]">
+                <td className="px-2 py-1.5 text-emerald-400 font-semibold whitespace-nowrap">{r.method}</td>
+                <td className="px-2 py-1.5 text-foreground break-all">{r.effective_path}</td>
+                <td className="px-2 py-1.5 font-sans text-muted whitespace-nowrap">Backend · {r.framework || "HTTP"}</td>
+                <td className="px-2 py-1.5 text-foreground/80 break-all">{r.handler || "Handler not resolved"}</td>
+                <td className="px-2 py-1.5 whitespace-nowrap">
+                  {repoId ? (
+                    <a className="text-info hover:underline" href={`/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(r.file_path)}&line=${r.start_line}`}>
+                      {r.file_path}:{r.start_line}
+                    </a>
+                  ) : (
+                    `${r.file_path}:${r.start_line}`
+                  )}
+                </td>
+              </tr>
+            ))}
+            {proxies.map((r, i) => (
+              <tr key={`px-${i}`} className="hover:bg-white/[0.02]">
+                <td className="px-2 py-1.5 text-sky-400 font-semibold whitespace-nowrap">{r.method}</td>
+                <td className="px-2 py-1.5 text-foreground break-all">{r.effective_path}</td>
+                <td className="px-2 py-1.5 font-sans text-muted whitespace-nowrap">Proxy · {r.framework || "Frontend"}</td>
+                <td className="px-2 py-1.5 text-foreground/80 break-all">{"proxy_target" in r && r.proxy_target ? `→ ${r.proxy_target}` : "Frontend handler"}</td>
+                <td className="px-2 py-1.5 whitespace-nowrap">
+                  {repoId ? (
+                    <a className="text-info hover:underline" href={`/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(r.file_path)}&line=${r.start_line}`}>
+                      {r.file_path}:{r.start_line}
+                    </a>
+                  ) : (
+                    `${r.file_path}:${r.start_line}`
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function MessageBody({
   content,
   claims,
   symbolDefinitions,
+  endpointInventory,
   ambiguousSymbol,
   repoId,
 }: {
   content: string;
   claims?: Message["claims"];
   symbolDefinitions?: Message["symbol_definitions"];
+  endpointInventory?: Message["endpoint_inventory"];
   ambiguousSymbol?: boolean;
   repoId?: string;
 }) {
@@ -361,18 +621,7 @@ function MessageBody({
     } else if (inCode) {
       codeLines.push(line);
     } else {
-      const safeLine = escapeHtml(line);
-      const rendered = safeLine
-        .replace(/`([^`]+)`/g, (match, p1) => {
-          const isFile = repoId && (/^[\w\-\.\/]+\.[a-zA-Z0-9]+$/.test(p1) || p1.includes('/'));
-          if (isFile) {
-            return `<a href="/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(p1)}" class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px] text-info hover:underline">${p1}</a>`;
-          }
-          return `<code class="px-1 py-0.5 rounded bg-black/20 font-mono text-[11px]">${p1}</code>`;
-        })
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/\*([^*]+)\*/g, '<em class="opacity-80">$1</em>')
-        .replace(/(^|\s)_([^_]+)_(\s|$|[.,;:])/g, '$1<em class="opacity-80">$2</em>$3');
+      const rendered = renderInlineMarkdown(line, repoId);
 
       if (line.startsWith("**") && line.endsWith("**") && line.length < 80) {
         nodes.push(
@@ -445,34 +694,11 @@ function MessageBody({
           })}
         </div>
       )}
+      {endpointInventory && (
+        <EndpointTable inventory={endpointInventory} repoId={repoId} />
+      )}
       {claims && claims.length > 0 && (
-        <div className="mt-4 space-y-2 border-t border-border/20 pt-3">
-          <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary">
-            {claims.every(c => c.verified) ? "Verified Claims" : "Key Claims"}
-          </p>
-          {claims.map((claim, idx) => (
-            <div key={idx} className="flex flex-col gap-1 rounded bg-black/10 p-2 border border-border/10">
-              <div className="flex items-start gap-2">
-                {claim.verified ? (
-                  <Check size={12} className="text-success mt-0.5 shrink-0" />
-                ) : (
-                  <AlertCircle size={12} className="text-muted mt-0.5 shrink-0" />
-                )}
-                <span className="text-[11px] text-foreground/90">{claim.text}</span>
-              </div>
-              {claim.evidence && claim.evidence.length > 0 && (
-                <div className="pl-5 flex items-center gap-2 flex-wrap">
-                  <span className="text-[9px] text-muted">Evidence:</span>
-                  {Array.from(new Set(claim.evidence.map((ev) => ev.file).filter(Boolean))).slice(0, 6).map((ef, eIdx) => (
-                    <span key={eIdx} className="text-[9px] font-mono bg-white/[0.05] px-1 py-0.5 rounded text-info/80">
-                      {ef}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
+        <ClaimsSection claims={claims} repoId={repoId} />
       )}
     </div>
   );
@@ -484,10 +710,21 @@ export function AskRepoChat({ repoId }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const userScrolledUpRef = useRef(false);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    userScrolledUpRef.current = distanceFromBottom > 120;
+  }, []);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (!userScrolledUpRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
   }, [messages]);
 
   const submit = useCallback(
@@ -513,6 +750,7 @@ export function AskRepoChat({ repoId }: Props) {
             content: result.answer || "No answer available.",
             claims: responseState === "SUCCESS" ? result.claims : [],
             symbol_definitions: (result as any).symbol_definitions ?? [],
+            endpoint_inventory: (result as any).endpoint_inventory ?? null,
             ambiguous_symbol: Boolean((result as any).ambiguous_symbol),
             mode: result.mode,
             confidence_label: responseState === "SUCCESS" ? result.confidence_label ?? null : "none",
@@ -556,7 +794,7 @@ export function AskRepoChat({ repoId }: Props) {
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3 min-h-[calc(100vh-190px)]">
       {/* Suggestion chips — only before first message */}
       {messages.length === 0 && (
         <div className="space-y-3">
@@ -564,10 +802,10 @@ export function AskRepoChat({ repoId }: Props) {
             <Brain size={24} className="text-info/40" />
             <p className="text-[13px] font-medium text-foreground">Ask the Repository Brain</p>
             <p className="text-[11px] text-muted/60">
-              Powered by Graph-RAG fusion — intent routing, dependency graph, and AI synthesis
+              Powered by canonical intelligence, Graph-RAG fusion, and claim-level evidence verification
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             {SUGGESTIONS.map((s, i) => (
               <button
                 key={i}
@@ -583,7 +821,11 @@ export function AskRepoChat({ repoId }: Props) {
       )}
 
       {/* Message thread */}
-      <div className="min-h-[200px] max-h-[560px] overflow-y-auto space-y-4 pr-1">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 min-h-[160px] max-h-[calc(100vh-260px)] overflow-y-auto space-y-4 pr-1"
+      >
         {messages.map((msg, idx) => (
           <div
             key={msg.id}
@@ -611,6 +853,7 @@ export function AskRepoChat({ repoId }: Props) {
                 content={msg.content}
                 claims={msg.claims}
                 symbolDefinitions={msg.symbol_definitions}
+                endpointInventory={msg.endpoint_inventory}
                 ambiguousSymbol={msg.ambiguous_symbol}
                 repoId={repoId}
               />

@@ -649,6 +649,9 @@ class IngestionService:
             f.path: f for f in self.db.query(File).filter(File.repository_id == repo_id).all()
         }
         seen_paths = set()
+        parser_version = "2026.12.v6"
+        repo_metrics = repository.analysis_metrics if isinstance(repository.analysis_metrics, dict) else {}
+        force_reparse = repo_metrics.get("parser_version") != parser_version
 
         for path in iter_repo_files(repo_root):
             try:
@@ -667,20 +670,32 @@ class IngestionService:
                 except Exception:
                     checksum = None
 
+                file_meta = classify_file(relative_path, repo_root=repo_root)
                 existing_file = existing_files.get(relative_path_str)
+                meta_changed = bool(
+                    existing_file and (
+                        existing_file.file_kind != file_meta["file_kind"]
+                        or bool(existing_file.is_generated) != bool(file_meta["is_generated"])
+                        or bool(existing_file.is_test) != bool(file_meta["is_test"])
+                        or bool(existing_file.is_config) != bool(file_meta["is_config"])
+                        or bool(existing_file.is_doc) != bool(file_meta["is_doc"])
+                        or bool(existing_file.is_vendor) != bool(file_meta["is_vendor"])
+                    )
+                )
                 if (
                     existing_file
+                    and not force_reparse
+                    and not meta_changed
                     and existing_file.checksum == checksum
                     and checksum is not None
                     and existing_file.parse_status != "content_extracted"
                     and not (existing_file.parse_status or "").startswith("failed")
                 ):
-                    # File hasn't changed and is already processed, skip re-ingestion
+                    # File hasn't changed and classification matches current rules
                     total_files += 1
                     continue
 
                 suffix = path.suffix.lower() or None
-                file_meta = classify_file(relative_path, repo_root=repo_root)
                 is_text = is_probably_text_file(path)
                 language = None
                 text = ""

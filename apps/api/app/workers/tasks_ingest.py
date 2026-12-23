@@ -310,6 +310,7 @@ def stage_ast_discovery_and_parse(self, prev_result: dict) -> dict:
                         symbols_extracted += parse_result["total_symbols"]
                         if repository.analysis_metrics is None: repository.analysis_metrics = {}
                         repository.analysis_metrics["semantic_enabled"] = True
+                        repository.analysis_metrics["parser_version"] = "2026.12.v6"
                         flag_modified(repository, "analysis_metrics")
                     except Exception as e:
                         _log("error", repository_id, "parse_batch_failed", f"Failed to parse batch of {batch_size} files: {e}")
@@ -748,9 +749,13 @@ def stage_finalize_indexing(self, prev_result: dict) -> dict:
                     job.status = "completed"
                 try:
                     from app.api.v1.blueprint import invalidate_blueprint
+                    from app.services.ask_repo_pipeline import invalidate_ask_cache
+                    from app.services.canonical_intelligence import invalidate_canonical_intelligence
                     invalidate_blueprint(db, repository_id)
+                    invalidate_ask_cache(repository_id)
+                    invalidate_canonical_intelligence(repository_id)
                 except Exception:
-                    logger.debug("[finalize] blueprint invalidation skipped for repo=%s", repository_id)
+                    logger.debug("[finalize] cache invalidation skipped for repo=%s", repository_id)
                 logger.info("[finalize] pipeline ready for repo=%s", repository_id)
             else:
                 _log("error", repository_id, "finalize_failed", "Repository not ready - missing required artifacts", elapsed_ms=(time.monotonic() - t0) * 1000)

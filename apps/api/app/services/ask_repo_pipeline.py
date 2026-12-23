@@ -35,7 +35,7 @@ from app.parsers.treesitter_base import TreeSitterParser, get_node_text, get_lin
 logger = logging.getLogger(__name__)
 
 # Versioned Ask Repo cache keyed by (repo_id, commit_sha, analysis_version, normalized_query)
-_ASK_CACHE_VERSION = "v4"
+_ASK_CACHE_VERSION = "v6"
 _ASK_CACHE_TTL_SEC = 300.0
 _ASK_CACHE_MAX_ENTRIES = 256
 _ASK_CACHE: Dict[tuple[str, str, str, str, int], tuple[float, Dict[str, Any]]] = {}
@@ -148,6 +148,15 @@ class AskRepoPipeline:
                     _ASK_CACHE.pop(next(iter(_ASK_CACHE)), None)
                 _ASK_CACHE[cache_key] = (time.time(), resp)
             return resp
+
+        # 2d. Deterministic canonical structured-intent handlers (routes, frontend/backend stack, database)
+        structured_resp = self._try_canonical_structured_answer(repo_id, query, resolved_query, t0)
+        if structured_resp is not None:
+            if not history:
+                if len(_ASK_CACHE) >= _ASK_CACHE_MAX_ENTRIES:
+                    _ASK_CACHE.pop(next(iter(_ASK_CACHE)), None)
+                _ASK_CACHE[cache_key] = (time.time(), structured_resp)
+            return structured_resp
 
         # 3. Multi-Source Retrieval
         t1 = time.time()
@@ -320,6 +329,351 @@ class AskRepoPipeline:
                 _ASK_CACHE.pop(next(iter(_ASK_CACHE)), None)
             _ASK_CACHE[cache_key] = (time.time(), result_payload)
         return result_payload
+
+    def _try_canonical_structured_answer(
+        self,
+        repo_id: str,
+        query: str,
+        resolved_query: str,
+        started_at: float,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Deterministically answer structured questions (API endpoints, frontend/backend stack,
+        active database/ORM) directly from CanonicalIntelligenceService with per-claim source
+        evidence — zero [None], zero circular summaries, zero unrelated files, works offline.
+        """
+        ql = (resolved_query or "").strip().lower()
+        is_route_q = bool(re.search(
+            r"\b(show|list|all|what|which)\b.*\b(api\s+endpoints?|endpoints?|routes?)\b|^(api\s+endpoints?|routes?)\??$",
+            ql,
+        )) and not any(k in ql for k in ("how does", "explain how", "why ", "trace "))
+        is_stack_q = bool(re.search(
+            r"\b(frontend\s+and\s+backend|backend\s+and\s+frontend|tech\s+stack|technology\s+stack|what\s+is\s+the\s+(frontend|backend)|frameworks?\s+used)\b",
+            ql,
+        ))
+        is_db_q = bool(re.search(
+            r"\b(what|which)\s+(database|db|orm)\b|\bdatabase\s+is\s+used\b|\b(?:is|does)\b.*\bredis\b|\bredis\s+used\b",
+            ql,
+        ))
+
+        if not (is_route_q or is_stack_q or is_db_q):
+            return None
+
+        try:
+            from app.services.canonical_intelligence import build_canonical_intelligence
+            ci = build_canonical_intelligence(self.db, repo_id)
+        except Exception as exc:
+            logger.warning("Canonical structured answer skipped: %s", exc)
+            return None
+
+        elapsed_ms = int((time.time() - started_at) * 1000)
+        sha = ci.get("commit_sha")
+        snap_id = ci.get("snapshot_id")
+
+        # ── A. API Endpoints Inventory ─────────────────────────────────────────
+        if is_route_q:
+            rinv = ci["routes"]
+            counts = rinv["counts"]
+            be = rinv["backend_routes"]
+            px = rinv["frontend_proxy_routes"]
+            other_fe = rinv["frontend_api_routes"]
+
+            if counts["total_declarations"] == 0:
+                ans = (
+                    f"No concrete application API endpoint declarations were found in production source for `{ci['repository_name']}`. "
+                    "Libraries and frameworks that implement routing primitives rather than deployed routes report 0 concrete endpoints."
+                )
+                return {
+                    "question": query,
+                    "answer": ans,
+                    "mode": "grounded",
+                    "response_state": "SUCCESS",
+                    "confidence": 0.9,
+                    "confidence_label": "high",
+                    "claims": [],
+                    "citations": [],
+                    "sources": [],
+                    "endpoint_inventory": rinv,
+                    "generation_source": "deterministic_verified",
+                    "llm_model": None,
+                    "provider": "canonical_intelligence",
+                    "brain_used": True,
+                    "brain_context_types": ["canonical_routes"],
+                    "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
+                }
+
+            lines = [
+                f"Detected **{counts['total_declarations']} route declarations** representing **{counts['distinct_logical_operations']} distinct logical operation(s)** "
+                f"({counts['backend_routes']} backend route(s), {counts['frontend_proxy_routes']} frontend proxy route(s)"
+                + (f", {counts['frontend_api_routes']} frontend API route(s)" if counts["frontend_api_routes"] else "")
+                + ").",
+                "",
+            ]
+            claims = []
+            citations_map: dict[str, dict] = {}
+
+            def _record_cite(fp: str, sl: int, el: int, excerpt: str) -> None:
+                citations_map.setdefault(f"{fp}:{sl}", {
+                    "file": fp,
+                    "path": fp,
+                    "start_line": sl,
+                    "end_line": el,
+                    "snippet": excerpt[:180],
+                    "score": 1.0,
+                })
+
+            if be:
+                lines.append("**Backend Endpoints**")
+                for r in be:
+                    handler = r.get("handler") or "Handler not resolved"
+                    fw = r.get("framework") or "HTTP"
+                    lines.append(f"- `{r['method']} {r['effective_path']}` — {fw}, handler `{handler}` (`{r['file_path']}:{r['start_line']}`)")
+                    ev_list = [
+                        {
+                            "file": ev["file"],
+                            "start_line": ev.get("start_line"),
+                            "end_line": ev.get("end_line"),
+                            "type": ev.get("type", "route_declaration"),
+                            "excerpt": (ev.get("excerpt") or "")[:160],
+                            "commit_sha": sha,
+                        }
+                        for ev in r.get("evidence", [])
+                        if ev.get("file")
+                    ]
+                    claims.append({
+                        "text": f"{r['method']} {r['effective_path']} ({fw}, handler {handler}) is declared at {r['file_path']}:{r['start_line']}",
+                        "state": "STATIC_VERIFIED",
+                        "verified": True,
+                        "confidence": 0.95,
+                        "evidence": ev_list,
+                    })
+                    _record_cite(r["file_path"], r["start_line"], r.get("end_line", r["start_line"]), (r["evidence"][0].get("excerpt") if r.get("evidence") else ""))
+                lines.append("")
+
+            if px or other_fe:
+                lines.append("**Frontend Proxy / API Routes**")
+                for r in px + other_fe:
+                    fw = r.get("framework") or "Frontend API"
+                    tgt = f" → proxies to `{r['proxy_target']}`" if r.get("proxy_target") else ""
+                    lines.append(f"- `{r['method']} {r['effective_path']}` — {fw}{tgt} (`{r['file_path']}:{r['start_line']}`)")
+                    ev_list = [
+                        {
+                            "file": ev["file"],
+                            "start_line": ev.get("start_line"),
+                            "end_line": ev.get("end_line"),
+                            "type": ev.get("type", "route_declaration"),
+                            "excerpt": (ev.get("excerpt") or "")[:160],
+                            "commit_sha": sha,
+                        }
+                        for ev in r.get("evidence", [])
+                        if ev.get("file")
+                    ]
+                    claims.append({
+                        "text": f"{r['method']} {r['effective_path']} ({fw}{' proxy' if r.get('proxy_target') else ''}) is declared at {r['file_path']}:{r['start_line']}" + (f" forwarding to {r['proxy_target']}" if r.get("proxy_target") else ""),
+                        "state": "STATIC_VERIFIED",
+                        "verified": True,
+                        "confidence": 0.95,
+                        "evidence": ev_list,
+                    })
+                    _record_cite(r["file_path"], r["start_line"], r.get("end_line", r["start_line"]), (r["evidence"][0].get("excerpt") if r.get("evidence") else ""))
+
+            return {
+                "question": query,
+                "answer": "\n".join(lines).strip(),
+                "mode": "grounded",
+                "response_state": "SUCCESS",
+                "confidence": 0.95,
+                "confidence_label": "high",
+                "claims": claims,
+                "citations": list(citations_map.values()),
+                "sources": [{"path": c["file"], "score": 1.0} for c in citations_map.values()],
+                "endpoint_inventory": rinv,
+                "generation_source": "deterministic_verified",
+                "llm_model": None,
+                "provider": "canonical_intelligence",
+                "brain_used": True,
+                "brain_context_types": ["canonical_routes"],
+                "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
+            }
+
+        # ── B. Database / ORM / Redis question ─────────────────────────────────
+        if is_db_q:
+            dbs = ci.get("databases", [])
+            tbc = ci.get("technologies_by_category", {})
+            orms = [t for t in tbc.get("orm", []) if t["usage_status"] == "ACTIVE_SOURCE"]
+            caches = tbc.get("cache", [])
+            lines = []
+            claims = []
+            citations_map: dict[str, dict] = {}
+
+            def _add_tech_claim(t: dict, desc: str) -> None:
+                evs = [
+                    {
+                        "file": e["file"],
+                        "start_line": e.get("line", 1),
+                        "end_line": e.get("line", 1),
+                        "type": "tech_evidence",
+                        "excerpt": (e.get("excerpt") or "")[:140],
+                        "commit_sha": sha,
+                    }
+                    for e in (t.get("evidence") or [])[:3] if e.get("file")
+                ]
+                verified = t["verification_status"] == "STATIC_VERIFIED"
+                claims.append({
+                    "text": desc,
+                    "state": t["verification_status"],
+                    "verified": verified,
+                    "confidence": 0.92 if verified else 0.5,
+                    "evidence": evs,
+                })
+                for ev in evs:
+                    citations_map.setdefault(f"{ev['file']}:{ev['start_line']}", {
+                        "file": ev["file"], "path": ev["file"],
+                        "start_line": ev["start_line"], "end_line": ev["end_line"],
+                        "snippet": ev["excerpt"], "score": 1.0,
+                    })
+
+            if dbs:
+                lines.append("**Verified Active Database Engine(s)**")
+                for d in dbs:
+                    orm_txt = f" (ORM: {d['orm']})" if d.get("orm") else ""
+                    tbl_txt = f", tables: {', '.join(d['tables'][:8])}" if d.get("tables") else ""
+                    lines.append(f"- **{d['name']}**{orm_txt} — active in production source{tbl_txt}")
+                    _add_tech_claim(d, f"{d['name']} is actively used in production source{orm_txt}")
+            else:
+                lines.append("No active database engine initialization was statically verified in production source.")
+
+            if orms:
+                lines.append("\n**ORM / Data Access Toolkit**")
+                for o in orms:
+                    lines.append(f"- **{o['name']}** (`ACTIVE_SOURCE` — ORM toolkit, not a database engine)")
+                    _add_tech_claim(o, f"{o['name']} is used as the ORM/database toolkit")
+
+            if caches:
+                lines.append("\n**Cache / Broker Status**")
+                for c in caches:
+                    if c["usage_status"] == "CONFIGURED_DEFAULT":
+                        lines.append(f"- **{c['name']}**: configuration URL default found (`CONFIGURED_DEFAULT`), but no driver package or active import was detected in production source.")
+                    else:
+                        lines.append(f"- **{c['name']}**: `{c['usage_status']}` ({c['verification_status']})")
+                    _add_tech_claim(c, f"{c['name']} status is {c['usage_status']} ({c['verification_status']})")
+            elif "redis" in ql:
+                lines.append("\n**Redis**: Not declared in manifests, not imported, and not configured in production source.")
+
+            return {
+                "question": query,
+                "answer": "\n".join(lines).strip(),
+                "mode": "grounded",
+                "response_state": "SUCCESS",
+                "confidence": 0.92 if dbs else 0.7,
+                "confidence_label": "high" if dbs else "medium",
+                "claims": claims,
+                "citations": list(citations_map.values()),
+                "sources": [{"path": c["file"], "score": 1.0} for c in citations_map.values()],
+                "generation_source": "deterministic_verified",
+                "llm_model": None,
+                "provider": "canonical_intelligence",
+                "brain_used": True,
+                "brain_context_types": ["canonical_database"],
+                "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
+            }
+
+        # ── C. Frontend & Backend Architecture / Stack Question ────────────────
+        if is_stack_q:
+            cl = ci["classification"]
+            tbc = ci.get("technologies_by_category", {})
+            m = ci["metrics"]
+            eps = ci["entrypoints"]
+            wfs = ci.get("workflows", [])
+            dbs = ci.get("databases", [])
+            lines = [
+                f"**{ci['repository_name']}** is classified as a **{cl['repository_type'].replace('_', ' ').title()}** ({cl['architecture_pattern']}).",
+                "",
+            ]
+            claims = []
+            citations_map: dict[str, dict] = {}
+
+            def _cat_names(cat: str, active_only: bool = True) -> list[dict]:
+                return [
+                    t for t in tbc.get(cat, [])
+                    if (t["usage_status"] in ("ACTIVE_SOURCE", "TEST_ONLY") if active_only else t["usage_status"] != "CONFIGURED_DEFAULT")
+                ]
+
+            def _emit_group(title: str, items: list[dict], label: str) -> None:
+                if not items:
+                    return
+                names = ", ".join(t["name"] for t in items)
+                lines.append(f"- **{title}:** {names}")
+                evs = []
+                for t in items[:3]:
+                    for e in (t.get("evidence") or [])[:1]:
+                        if e.get("file"):
+                            evs.append({"file": e["file"], "start_line": e.get("line", 1), "end_line": e.get("line", 1), "type": "tech_evidence", "excerpt": (e.get("excerpt") or "")[:120], "commit_sha": sha})
+                            citations_map.setdefault(f"{e['file']}:{e.get('line', 1)}", {"file": e["file"], "path": e["file"], "start_line": e.get("line", 1), "end_line": e.get("line", 1), "snippet": (e.get("excerpt") or "")[:120], "score": 1.0})
+                if evs:
+                    claims.append({
+                        "text": f"{label}: {names}",
+                        "state": "STATIC_VERIFIED",
+                        "verified": True,
+                        "confidence": 0.92,
+                        "evidence": evs,
+                    })
+
+            lines.append("**Frontend**")
+            fe_langs = [l["name"] for l in m["programming_languages"] if l["name"] in ("TypeScript", "JavaScript")]
+            if fe_langs:
+                lines.append(f"- **Language:** {', '.join(fe_langs)}")
+            _emit_group("Framework", _cat_names("frontend_framework"), "Frontend framework")
+            _emit_group("UI Libraries", _cat_names("ui_library", active_only=False), "UI libraries")
+            if eps.get("frontend_entrypoints"):
+                fe_ep_str = ", ".join("`" + e["path"] + "`" for e in eps["frontend_entrypoints"][:3])
+                lines.append(f"- **Entrypoints:** {fe_ep_str}")
+
+            lines.append("\n**Backend**")
+            be_langs = [l["name"] for l in m["programming_languages"] if l["name"] not in ("TypeScript", "JavaScript")]
+            if be_langs:
+                lines.append(f"- **Language:** {', '.join(be_langs)}")
+            _emit_group("Framework", _cat_names("backend_framework"), "Backend framework")
+            _emit_group("Validation Library", _cat_names("validation_library"), "Validation library")
+            _emit_group("Workflow Orchestration", _cat_names("workflow_orchestration"), "Workflow orchestration")
+            _emit_group("AI / LLM Providers", _cat_names("ai_provider"), "AI / LLM providers")
+            if eps.get("backend_entrypoints"):
+                be_ep_str = ", ".join("`" + e["path"] + "`" for e in eps["backend_entrypoints"][:3])
+                lines.append(f"- **Entrypoints:** {be_ep_str}")
+            if wfs:
+                lines.append(f"- **Workflow Graphs:** {len(wfs)} StateGraph definition(s) statically extracted")
+
+            lines.append("\n**Persistence & Testing**")
+            if dbs:
+                _emit_group("Active Database Engine", [t for t in tbc.get("database_engine", []) if t["usage_status"] == "ACTIVE_SOURCE"], "Active database engine")
+            else:
+                lines.append("- **Active Database Engine:** None statically verified")
+            _emit_group("ORM", _cat_names("orm"), "ORM")
+            _emit_group("Testing Frameworks", _cat_names("testing_framework"), "Testing frameworks")
+
+            cfg_only = [t for t in tbc.get("cache", []) + tbc.get("database_engine", []) if t["usage_status"] == "CONFIGURED_DEFAULT"]
+            if cfg_only:
+                lines.append(f"\n**Unconfirmed / Config-Default Only:** {', '.join(t['name'] for t in cfg_only)} (URL default present in config, no driver package or active import detected).")
+
+            return {
+                "question": query,
+                "answer": "\n".join(lines).strip(),
+                "mode": "grounded",
+                "response_state": "SUCCESS",
+                "confidence": 0.92,
+                "confidence_label": "high",
+                "claims": claims,
+                "citations": list(citations_map.values()),
+                "sources": [{"path": c["file"], "score": 1.0} for c in citations_map.values()],
+                "generation_source": "deterministic_verified",
+                "llm_model": None,
+                "provider": "canonical_intelligence",
+                "brain_used": True,
+                "brain_context_types": ["canonical_stack", "canonical_entrypoints", "canonical_workflows"],
+                "debug": {"latency_ms": elapsed_ms, "commit_sha": sha, "snapshot_id": snap_id},
+            }
+
+        return None
 
     def _build_deterministic_symbol_response(
         self,
@@ -1427,116 +1781,50 @@ class AskRepoPipeline:
         return evidence
 
     def _get_api_endpoints(self, repo_id: str) -> List[Evidence]:
-        evidence = []
-        source_files = self.db.execute(
-            select(File).where(File.repository_id == repo_id)
-        ).scalars().all()
-
-        # Scan real backend route definitions (FastAPI, Flask, Express, Spring, JAX-RS)
-        route_patterns = [
-            re.compile(r'@(?:router|app|bp|blueprint)\.(get|post|put|delete|patch|websocket|options|head|api_route)\(\s*["\']([^"\']*)["\']', re.IGNORECASE),
-            re.compile(r'(?:router|app)\.(get|post|put|delete|patch)\(\s*["\']([^"\']+)["\']', re.IGNORECASE),
-            re.compile(r'@(GetMapping|PostMapping|PutMapping|DeleteMapping|PatchMapping|RequestMapping)\(\s*(?:value\s*=\s*)?["\']([^"\']*)["\']'),
-        ]
-        # Scan frontend outgoing HTTP / WebSocket API calls
-        fe_call_pattern = re.compile(
-            r'(?:fetch|axios\.(?:get|post|put|delete|patch)|apiClient\.(?:get|post|put|delete|patch)|api\.(?:get|post|put|delete|patch)|new\s+WebSocket)\s*\(',
-            re.IGNORECASE,
-        )
-
-        routes: List[str] = []
-        routes_by_file: Dict[str, int] = {}
-        example_routes: List[str] = []
-        fe_calls: List[str] = []
-        fe_calls_by_file: Dict[str, int] = {}
-
-        for f in source_files:
-            content = f.content or ""
-            if not content:
-                continue
-            path_lower = f.path.lower()
-            is_test = bool(f.is_test) or "/test" in path_lower or path_lower.startswith("test")
-            if is_test:
-                continue
-            is_example_or_doc = (
-                path_lower.startswith(("docs/", "docs_src/", "examples/", "example/", "benchmarks/"))
-                or any(seg in path_lower for seg in ("/docs/", "/docs_src/", "/examples/", "/example/", "/benchmarks/"))
-            )
-            lines = content.splitlines()
-            for lineno, line in enumerate(lines, start=1):
-                for pat in route_patterns:
-                    m = pat.search(line)
-                    if m:
-                        method = m.group(1).upper().replace("MAPPING", "")
-                        route_path = m.group(2) or "/"
-                        if is_example_or_doc:
-                            example_routes.append(f"  {method} {route_path} ({f.path}:{lineno})")
-                        else:
-                            routes.append(f"  {method} {route_path} ({f.path}:{lineno})")
-                            routes_by_file[f.path] = routes_by_file.get(f.path, 0) + 1
-                        break
-                if not is_example_or_doc and path_lower.endswith((".ts", ".tsx", ".js", ".jsx")) and fe_call_pattern.search(line):
-                    snippet = line.strip()[:140]
-                    fe_calls.append(f"  {f.path}:{lineno}: {snippet}")
-                    fe_calls_by_file[f.path] = fe_calls_by_file.get(f.path, 0) + 1
-
-        if routes:
-            by_file_str = "\n".join(f"  - {p}: {c} route(s)" for p, c in sorted(routes_by_file.items(), key=lambda kv: -kv[1]))
-            summary = (
-                f"Backend API Endpoints Detected (direct source code scan, excluding tests/docs/examples): {len(routes)} total endpoints across {len(routes_by_file)} file(s).\n\n"
-                f"Per-file counts:\n{by_file_str}\n\n"
-                f"Endpoints list:\n" + "\n".join(routes[:120])
-            )
-            evidence.append(Evidence(
-                source="ast",
-                file="[API Endpoints Summary]",
-                content=summary,
-                retrieval_method="api_endpoint_scan",
-                score=1.0,
-                tier=1,
-            ))
-        elif example_routes:
-            evidence.append(Evidence(
-                source="ast",
-                file="[API Endpoints Summary]",
-                content=(
-                    f"No production/application API endpoints found in core source (excluding tests/docs/examples). "
-                    f"Found {len(example_routes)} example/documentation route snippet(s) only, e.g.:\n"
-                    + "\n".join(example_routes[:10])
-                ),
-                retrieval_method="api_endpoint_scan",
-                score=0.9,
-                tier=2,
-            ))
-
-        if fe_calls:
-            fe_by_file_str = "\n".join(f"  - {p}: {c} call(s)" for p, c in sorted(fe_calls_by_file.items(), key=lambda kv: -kv[1]))
-            fe_summary = (
-                f"Frontend Outgoing API / WebSocket Calls Detected (direct source code scan, excluding tests): {len(fe_calls)} total call site(s) across {len(fe_calls_by_file)} file(s).\n\n"
-                f"Per-file counts:\n{fe_by_file_str}\n\n"
-                f"Call sites:\n" + "\n".join(fe_calls[:80])
-            )
-            evidence.append(Evidence(
-                source="ast",
-                file="[Frontend API Calls Summary]",
-                content=fe_summary,
-                retrieval_method="api_endpoint_scan",
-                score=1.0,
-                tier=1,
-            ))
-
-        api_symbols = self.db.execute(
-            select(Symbol).where(
-                Symbol.repository_id == repo_id,
-                Symbol.name.ilike("%route%") | Symbol.name.ilike("%mapping%") | Symbol.name.ilike("%endpoint%")
-            ).limit(10)
-        ).scalars().all()
-        for s in api_symbols:
-            evidence.append(Evidence(source="ast", file=s.file.path if s.file else "unknown", content=f"API Endpoint Symbol: {s.name}", retrieval_method="api_detection", score=0.9, tier=2))
-
-        if not routes and not fe_calls and not api_symbols:
-            evidence.append(Evidence(source="ast", file="[API Analysis]", content="No HTTP/REST endpoint definitions or frontend API calls were detected in the scanned source files.", retrieval_method="api_detection", score=1.0, tier=1))
-
+        """Use Canonical Route Inventory (AST-backed, zero mock.patch false positives)."""
+        evidence: List[Evidence] = []
+        try:
+            from app.services.route_inventory import build_route_inventory
+            rinv = build_route_inventory(self.db, repo_id)
+            routes = rinv["routes"]
+            if routes:
+                lines = [
+                    f"Canonical Route Inventory: {rinv['counts']['total_declarations']} declarations "
+                    f"({rinv['counts']['distinct_logical_operations']} distinct logical operations; "
+                    f"{rinv['counts']['backend_routes']} backend, {rinv['counts']['frontend_proxy_routes']} frontend proxy)."
+                ]
+                for r in routes[:80]:
+                    px = f" -> proxies {r['proxy_target']}" if r.get("proxy_target") else ""
+                    lines.append(f"  [{r['route_category']}] {r['method']} {r['effective_path']} ({r['framework']}, handler={r['handler']}) @ {r['file_path']}:{r['start_line']}{px}")
+                # Attach real declaration files as evidence so claims cite actual source!
+                for r in routes[:15]:
+                    evidence.append(Evidence(
+                        source="ast",
+                        file=r["file_path"],
+                        content=f"Route declaration {r['method']} {r['effective_path']} [{r['route_category']}] ({r['framework']}, handler={r['handler']}) at line {r['start_line']}",
+                        retrieval_method="canonical_route_inventory",
+                        score=1.0,
+                        tier=1,
+                    ))
+                evidence.append(Evidence(
+                    source="metadata",
+                    file="[API Endpoints Summary]",
+                    content="\n".join(lines),
+                    retrieval_method="canonical_route_inventory",
+                    score=1.0,
+                    tier=1,
+                ))
+            else:
+                evidence.append(Evidence(
+                    source="ast",
+                    file="[API Analysis]",
+                    content="No concrete application HTTP/REST endpoint declarations were found in production source.",
+                    retrieval_method="canonical_route_inventory",
+                    score=1.0,
+                    tier=1,
+                ))
+        except Exception as exc:
+            logger.warning("Canonical route inventory lookup failed: %s", exc)
         return evidence
 
     def _rank_and_deduplicate(self, evidence: List[Evidence]) -> List[Evidence]:
@@ -1714,8 +2002,8 @@ CRITICAL RULES:
 
         for sent in _split_safe(text):
             sent = re.sub(r'^[-*•]\s+', '', sent).strip()
-            # Skip short markdown headings
-            if sent.endswith(":") and len(sent) < 60:
+            # Skip intro/heading sentences and markdown table borders
+            if sent.endswith(":") or sent.startswith("|") or re.fullmatch(r"[\s|:-]+", sent):
                 continue
             if len(sent) > 25:
                 claims.append({
@@ -1772,25 +2060,13 @@ CRITICAL RULES:
                 if ref.file:
                     cited_files.add(ref.file)
 
-        # Fallback to top evidence files if no explicit citations were tagged
+        # Exclude generated summary pseudo-files from public citation fallback
         if not cited_files:
-            for e in evidence[:5]:
-                if e.file and e.file != "unknown":
+            for e in evidence[:8]:
+                if e.file and e.file != "unknown" and not (e.file.startswith("[") and e.file.endswith("]")):
                     cited_files.add(e.file)
-
-        if not verified_claims and answer:
-            # Provide high confidence verified claim from synthesized answer
-            verified_claims.append({
-                "text": answer.split("\n")[0][:150],
-                "state": "FACT",
-                "verified": True,
-                "confidence": 0.95,
-                "evidence": [{"file": f} for f in list(cited_files)[:2]],
-                "provenance": "VERIFIED",
-                "reason": "Direct evidence-grounded answer",
-                "requires_relationship": False,
-                "relationship_verified": True
-            })
+                if len(cited_files) >= 5:
+                    break
 
         return answer, verified_claims, list(cited_files)
 
