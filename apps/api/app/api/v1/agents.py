@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["agents"])
 
+AGENT_ANALYSIS_VERSION = "2026.12.v8"
+
 # Active run registry (repo_id -> {"run_id", "cancel_event", "started_at", "objective", "anchors", "include_llm"})
 _ACTIVE_LOCK = threading.Lock()
 _ACTIVE_RUNS: dict[str, dict[str, Any]] = {}
@@ -172,6 +174,7 @@ def _run_analysis_worker(
 
         result["run_id"] = run_id
         result["include_llm"] = include_llm
+        result["analysis_version"] = AGENT_ANALYSIS_VERSION
         final_status = result.get("status", "failed")
         if cancel_event.is_set() and final_status not in ("cancelled",):
             final_status = "cancelled"
@@ -431,5 +434,15 @@ def get_agents(repo_id: str, db: Session = Depends(get_db)):
             record.generated_at = utc_now()
             db.commit()
 
-    merged = {"repo_id": repo_id, **_EMPTY_RESULT, **data, "status": record.status}
+    stored_ver = data.get("analysis_version")
+    is_stale = bool(record.status in ("completed", "partial") and stored_ver != AGENT_ANALYSIS_VERSION)
+    merged = {
+        "repo_id": repo_id,
+        **_EMPTY_RESULT,
+        **data,
+        "status": record.status,
+        "analysis_version": stored_ver,
+        "current_analysis_version": AGENT_ANALYSIS_VERSION,
+        "is_stale": is_stale,
+    }
     return _sanitize_payload(repo_id, merged)

@@ -461,7 +461,7 @@ class SecurityAgent:
             deduped.append(Finding(
                 agent=self.AGENT_NAME,
                 finding="Security baseline verified",
-                severity="low",
+                severity="info",
                 evidence=[Evidence(
                     file=first_path,
                     start_line=1,

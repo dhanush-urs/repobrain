@@ -26,9 +26,7 @@ class RepoCreateRequest(BaseModel):
         if v is None:
             return None
         br = str(v).strip()
-        if not br:
-            return None
-        if br.startswith("-") or ".." in br or "\x00" in br:
+        if not br or br.startswith("-") or ".." in br or "\x00" in br:
             raise ValueError("Invalid branch or tag name.")
         return br
 

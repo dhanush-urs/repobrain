@@ -177,9 +177,9 @@ class DependencyAgentV2:
                     finding=(
                         f"Central shared dependency: `{r['file'].rsplit('/', 1)[-1]}` (expected high fan-in)"
                         if is_expected_hub
-                        else f"High blast radius component: `{r['file'].rsplit('/', 1)[-1]}`"
+                        else f"Shared hub dependency: `{r['file'].rsplit('/', 1)[-1]}` (high fan-in observation)"
                     ),
-                    severity="info" if is_expected_hub else ("high" if r["transitive_dependents"] >= 15 else "medium"),
+                    severity="info",
                     evidence=[Evidence(
                         file=r["file"],
                         start_line=1,
@@ -187,12 +187,13 @@ class DependencyAgentV2:
                         reason=(
                             f"{r['transitive_dependents']} transitive dependents ({r['fan_in']} direct dependents). "
                             + ("Central config/schema/registry modules legitimately have high fan-in."
-                               if is_expected_hub else "Predicted static impact radius from directed imports.")
+                               if is_expected_hub
+                               else "High fan-in alone indicates a widely reused module, not a defect. Predicted static impact radius from directed imports.")
                         ),
                     )],
                     impact=f"Breaking interface changes in `{r['file']}` may affect {r['transitive_dependents']} downstream modules (static prediction).",
                     recommendation="Maintain backward compatibility and stable public contracts.",
-                    tags=["dependency", "blast-radius", "impact", "static-verified"],
+                    tags=["dependency", "blast-radius", "shared-hub", "informational", "static-verified"],
                 ))
 
         for cycle in cycles_found[:3]:
@@ -250,7 +251,7 @@ class DependencyAgentV2:
             deterministic_findings.append(Finding(
                 agent=self.AGENT_NAME,
                 finding="Dependency graph verified",
-                severity="low",
+                severity="info",
                 evidence=[Evidence(
                     file=first_path,
                     start_line=1,

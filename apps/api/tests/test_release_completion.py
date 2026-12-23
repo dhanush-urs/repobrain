@@ -24,12 +24,41 @@ from app.utils.git_utils import _classify_clone_error, resolve_default_branch
 # ── Task 1: Git default branch auto-detection ────────────────────────────────
 
 def test_repo_create_request_optional_branch():
+    from pydantic import ValidationError
+
     r1 = RepoCreateRequest(repo_url="https://github.com/pallets/flask.git")
     assert r1.branch is None
-    r2 = RepoCreateRequest(repo_url="https://github.com/pallets/flask.git", branch="   ")
-    assert r2.branch is None
     r3 = RepoCreateRequest(repo_url="https://github.com/pallets/flask.git", branch="develop")
     assert r3.branch == "develop"
+    with pytest.raises(ValidationError):
+        RepoCreateRequest(repo_url="https://github.com/pallets/flask.git", branch="")
+    with pytest.raises(ValidationError):
+        RepoCreateRequest(repo_url="https://github.com/pallets/flask.git", branch="   ")
+
+
+def test_ask_llm_for_json_respects_include_llm_false():
+    from app.agents.v2.llm_helper import ask_llm_for_json, clear_run_context, set_run_context
+
+    set_run_context("r-nollm", include_llm=False)
+    try:
+        with patch("app.agents.v2.llm_helper.get_chat_provider") as mock_prov:
+            res = ask_llm_for_json("repository_intelligence", "sys", "ctx", fallback={"ok": True}, repo_id="r-nollm")
+            assert res == {"ok": True}
+            mock_prov.assert_not_called()
+    finally:
+        clear_run_context("r-nollm")
+
+
+def test_analysis_versions_bumped_to_v8():
+    from app.api.v1.agents import AGENT_ANALYSIS_VERSION
+    from app.api.v1.blueprint import BLUEPRINT_ANALYSIS_VERSION
+    from app.services.ask_repo_pipeline import _ASK_CACHE_VERSION
+    from app.services.canonical_intelligence import SCHEMA_VERSION
+
+    assert SCHEMA_VERSION == "2026.12.v8"
+    assert AGENT_ANALYSIS_VERSION == "2026.12.v8"
+    assert _ASK_CACHE_VERSION == "v8"
+    assert BLUEPRINT_ANALYSIS_VERSION == "8"
 
 
 @pytest.mark.parametrize("expected_branch", ["main", "master", "develop", "release/v2.0"])

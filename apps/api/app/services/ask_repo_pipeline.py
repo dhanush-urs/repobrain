@@ -35,7 +35,7 @@ from app.parsers.treesitter_base import TreeSitterParser, get_node_text, get_lin
 logger = logging.getLogger(__name__)
 
 # Versioned Ask Repo cache keyed by (repo_id, commit_sha, analysis_version, normalized_query)
-_ASK_CACHE_VERSION = "v7"
+_ASK_CACHE_VERSION = "v8"
 _ASK_CACHE_TTL_SEC = 300.0
 _ASK_CACHE_MAX_ENTRIES = 256
 _ASK_CACHE: Dict[tuple[str, str, str, str, int], tuple[float, Dict[str, Any]]] = {}
@@ -897,9 +897,12 @@ class AskRepoPipeline:
                 want_cats = [c for c in ("security", "performance", "reliability", "quality", "dependency", "architecture") if c in ql]
                 if not want_cats:
                     want_cats = ["security", "performance", "reliability"]
-                lines = [f"**Persisted Multi-Agent Analysis Findings** (run status: `{ar.status}`):"]
+                lines = [f"**Persisted Multi-Agent Analysis Findings** (run status: `{ar.status}`" + (f", version: `{data.get('analysis_version')}`" if data.get("analysis_version") else "") + "):"]
                 citations = []
                 claims = []
+                total_all = sum(len((v or {}).get("findings") or []) for v in av2.values() if isinstance(v, dict))
+                shown_sev = sum(len((av2.get(c) or {}).get("findings") or []) for c in want_cats)
+                lines.append(f"_Showing {shown_sev} finding(s) across {', '.join(want_cats)} ({total_all} total across all agents)._")
                 for cat in want_cats:
                     fl = (av2.get(cat) or {}).get("findings") or []
                     lines.append(f"\n**{cat.title()} ({len(fl)} finding(s))**")

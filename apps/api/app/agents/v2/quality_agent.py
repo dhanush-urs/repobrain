@@ -317,7 +317,7 @@ class QualityAgent:
             deterministic_findings.append(Finding(
                 agent=self.AGENT_NAME,
                 finding="Code quality baseline verified",
-                severity="low",
+                severity="info",
                 evidence=[Evidence(
                     file=first_p,
                     start_line=1,

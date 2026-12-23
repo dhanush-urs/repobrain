@@ -435,7 +435,7 @@ class RepositoryIntelligenceAgent:
             "Keep the same nested object schemas for each list."
         )
         
-        refined_intel = ask_llm_for_json(self.AGENT_NAME, system_prompt, data_context)
+        refined_intel = ask_llm_for_json(self.AGENT_NAME, system_prompt, data_context, repo_id=repo_id)
         
         # ── Findings (Intelligence Evidence) ───────────────────────────────────
         repo_findings: list[Finding] = []

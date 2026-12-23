@@ -34,7 +34,7 @@ from app.db.models.symbol_edge import SymbolEdge
 from app.parsers.file_classifier import classify_source_role, is_debug_script
 from app.services.route_inventory import build_route_inventory, extract_langgraph_workflows
 
-SCHEMA_VERSION = "2026.12.v7"
+SCHEMA_VERSION = "2026.12.v8"
 
 _CACHE: dict[tuple[str, str, str, str], tuple[float, dict[str, Any]]] = {}
 _CACHE_TTL_S = 300.0

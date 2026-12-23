@@ -537,12 +537,25 @@ class CoordinatorAgent:
         cross_insights = self._build_cross_agent_insights(refined)
         narrative = self._build_narrative_verdict(refined)
 
+        # Respect run context (include_llm=False, cancel_event, deadline)
+        from app.agents.v2.llm_helper import _get_run_context
+        import time as _time
+        ctx = _get_run_context(repo_id)
+        cancel_ev = ctx.get("cancel_event")
+        deadline = ctx.get("deadline")
+        llm_allowed = ctx.get("include_llm") is not False and not (cancel_ev and cancel_ev.is_set())
+        if deadline is not None and (deadline - _time.monotonic()) < 8.0:
+            llm_allowed = False
+
         # Try LLM for summary/insights/recommendations
-        provider = get_chat_provider()
+        provider = get_chat_provider() if llm_allowed else None
         if provider is not None:
             try:
                 user_prompt = _build_user_prompt(arch, flow, risk, test)
-                raw = provider.answer(_SYSTEM_PROMPT, user_prompt)
+                call_timeout = 25.0
+                if deadline is not None:
+                    call_timeout = min(call_timeout, max(5.0, deadline - _time.monotonic() - 2.0))
+                raw = provider.answer(_SYSTEM_PROMPT, user_prompt, timeout=call_timeout)
                 raw = raw.strip()
                 if raw.startswith("```"):
                     lines = raw.split("\n")

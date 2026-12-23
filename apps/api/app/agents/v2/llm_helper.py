@@ -213,11 +213,26 @@ def ask_llm_for_json(
     system_prompt: str,
     data_context: str,
     fallback: dict | None = None,
+    *,
+    repo_id: str | None = None,
 ) -> dict:
     """
     Calls the configured LLM provider and expects an arbitrary JSON dictionary back.
-    Falls back to `fallback` if the LLM call fails or returns empty.
+    Falls back to `fallback` if LLM is disabled, cancelled, out of budget, fails, or returns empty.
     """
+    ctx = _get_run_context(repo_id)
+    if ctx.get("include_llm") is False:
+        logger.info(f"[{agent_name}] LLM disabled for this run. Returning fallback dict.")
+        return fallback or {}
+    cancel_event: threading.Event | None = ctx.get("cancel_event")
+    if cancel_event and cancel_event.is_set():
+        logger.info(f"[{agent_name}] Cancelled before LLM JSON call.")
+        return fallback or {}
+    deadline: float | None = ctx.get("deadline")
+    if deadline is not None and (deadline - time.monotonic()) < 10.0:
+        logger.info(f"[{agent_name}] Remaining budget too low for LLM JSON call.")
+        return fallback or {}
+
     provider = get_chat_provider()
     if not provider:
         logger.info(f"[{agent_name}] No LLM provider available. Returning fallback dict.")
@@ -225,18 +240,26 @@ def ask_llm_for_json(
 
     full_system_prompt = f"{system_prompt}\n\nYou must return your output as a valid JSON object. Do not wrap it in markdown blocks."
 
-    acquired = _LLM_SEMAPHORE.acquire(timeout=6.0)
+    wait_budget = 6.0
+    if deadline is not None:
+        wait_budget = max(0.0, min(wait_budget, deadline - time.monotonic() - 10.0))
+    acquired = _LLM_SEMAPHORE.acquire(timeout=wait_budget)
     if not acquired:
         logger.info(f"[{agent_name}] LLM slot busy. Returning fallback dict.")
         return fallback or {}
 
     try:
-        logger.info(f"[{agent_name}] Calling LLM for JSON analysis...")
+        if cancel_event and cancel_event.is_set():
+            return fallback or {}
+        call_timeout = 25.0
+        if deadline is not None:
+            call_timeout = min(call_timeout, max(5.0, deadline - time.monotonic() - 2.0))
+        logger.info(f"[{agent_name}] Calling LLM for JSON analysis (timeout={call_timeout:.1f}s)...")
         response_text = provider.answer(
             system_prompt=full_system_prompt,
             user_prompt=data_context[:14000],
             json_mode=True,
-            timeout=25.0,
+            timeout=call_timeout,
         )
 
         data = _clean_and_parse_json(response_text)
