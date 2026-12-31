@@ -5,6 +5,12 @@ import yaml
 from pathlib import PurePosixPath
 from dataclasses import dataclass
 
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps" / "api"))
+
 from apps.api.app.repo_intelligence.classifier import IntelligenceClassifier
 from apps.api.app.repo_intelligence.entities import EntityType
 from apps.api.app.repo_intelligence.source_roles import determine_source_role, SourceRole

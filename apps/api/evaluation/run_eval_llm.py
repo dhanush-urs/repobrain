@@ -148,7 +148,7 @@ def main(mode):
     from app.intelligence.repository_intelligence_orchestrator import RepositoryIntelligenceOrchestrator
     Base.metadata.create_all(bind=engine)
 
-    repos_file = Path("PHASE_4J_UNSEEN_REPOSITORIES.json")
+    repos_file = Path(__file__).resolve().with_name("PHASE_4J_UNSEEN_REPOSITORIES.json")
     with open(repos_file) as f:
         repos = json.load(f)
         

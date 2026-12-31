@@ -146,7 +146,7 @@ def index_repo_manually(db, repo_name, repo_dir):
     return repo.id
 
 def main():
-    repos_file = Path("PHASE_4J_UNSEEN_REPOSITORIES.json")
+    repos_file = Path(__file__).resolve().with_name("PHASE_4J_UNSEEN_REPOSITORIES.json")
     with open(repos_file) as f:
         repos = json.load(f)
         

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from collections import defaultdict
 
-sys.path.insert(0, '/Users/dhanushursmk/Documents/Repo/repobrain/apps/api')
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'apps' / 'api'))
 
 from app.parsers.java_treesitter_parser import JavaTreeSitterParser
 from app.parsers.python_parser import PythonParser

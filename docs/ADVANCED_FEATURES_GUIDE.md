@@ -674,9 +674,8 @@ All responses include:
 
 ## 📚 Related Documentation
 
-- [TASK_12_COMPLETION_SUMMARY.md](./TASK_12_COMPLETION_SUMMARY.md) — Full implementation details
-- [SELF_HEALING_IMPLEMENTATION.md](./SELF_HEALING_IMPLEMENTATION.md) — Self-healing indexing system
-- [README.md](./README.md) — General RepoBrain documentation
+- [SELF_HEALING.md](./SELF_HEALING.md) — Self-healing indexing system
+- [README.md](../README.md) — General RepoBrain documentation
 
 ---
 
