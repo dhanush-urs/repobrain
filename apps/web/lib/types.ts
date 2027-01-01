@@ -32,12 +32,20 @@ export type OverviewInsights = {
   analyzedSourceFiles?: number;
   excludedFiles?: number;
   failedFiles?: number;
-  excludedFilesDetails?: Array<{path: string, reason: string}>;
+  excludedFilesDetails?: Array<{ path: string; reason: string }>;
   primaryFramework?: string | null;
   architectureMode?: string | null;
   analysisConfidence?: "HIGH" | "MEDIUM" | "LOW" | null;
   languages: Array<{ name: string; count: number; scaledCount?: number }>;
-  stack: Record<string, Array<{ name: string; confidence: number; confidence_pct?: number; evidence: string[] }>>;
+  stack: Record<
+    string,
+    Array<{
+      name: string;
+      confidence: number;
+      confidence_pct?: number;
+      evidence: string[];
+    }>
+  >;
   analysisState?: string;
   analysisComplete?: boolean;
   analysisCompletedAt?: string | null;
@@ -47,12 +55,21 @@ export type OverviewInsights = {
   // NEW: Repository classification
   repoType?: string | null;
   repoTypeConfidence?: number | null;
-  domainModules?: Array<{ name: string; confidence: number; signal_strength: number }>;
+  domainModules?: Array<{
+    name: string;
+    confidence: number;
+    signal_strength: number;
+  }>;
   architecturePattern?: string | null;
   architecturePatternConfidence?: number | null;
   architectureEvidence?: string[];
   circularDeps?: Array<{ cycle: string; length: number }>;
-  godModules?: Array<{ file: string; inbound_deps: number; line_count: number; reason: string }>;
+  godModules?: Array<{
+    file: string;
+    inbound_deps: number;
+    line_count: number;
+    reason: string;
+  }>;
   summary?: string | null;
   purpose?: string | null;
   dependencies?: {
@@ -106,7 +123,6 @@ export type SearchResultItem = {
   snippet: string;
   match_type?: string | null;
 };
-
 
 export type SemanticSearchResponse = {
   repository_id: string;
@@ -218,7 +234,19 @@ export type AskRepoResponse = {
     sections?: Array<{
       key: string;
       title: string;
-      kind: "summary" | "stack" | "architecture" | "capabilities" | "flow" | "files" | "risks" | "notes" | "symbol" | "usage" | "impact" | "evidence";
+      kind:
+        | "summary"
+        | "stack"
+        | "architecture"
+        | "capabilities"
+        | "flow"
+        | "files"
+        | "risks"
+        | "notes"
+        | "symbol"
+        | "usage"
+        | "impact"
+        | "evidence";
       content: string;
       priority: number;
       collapsible?: boolean;
@@ -237,7 +265,13 @@ export type AskRepoResponse = {
       snippet?: string;
       match_type?: string | null;
     }>;
-    answer_mode?: "high_level" | "flow" | "symbol" | "impact" | "code" | "fallback";
+    answer_mode?:
+      | "high_level"
+      | "flow"
+      | "symbol"
+      | "impact"
+      | "code"
+      | "fallback";
   } | null;
 };
 
@@ -508,9 +542,9 @@ export type KnowledgeGraphData = {
 
 export type FlowNode = {
   id: string;
-  file_id: string | null;   // stable file identifier for deep-linking
+  file_id: string | null; // stable file identifier for deep-linking
   label: string;
-  type: string;       // route_handler | service | repository | model | utility | middleware | worker | external_client | module
+  type: string; // route_handler | service | repository | model | utility | middleware | worker | external_client | module
   path: string;
   symbol: string | null;
   role: string;
@@ -523,7 +557,7 @@ export type FlowNode = {
 export type FlowEdge = {
   source: string;
   target: string;
-  type: string;       // calls | depends_on | impacts
+  type: string; // calls | depends_on | impacts
 };
 
 export type FlowPath = {
@@ -562,7 +596,15 @@ export type FlowData = {
 // Multi-Agent Repo Intelligence Types
 // ---------------------------------------------------------------------------
 
-export type AgentStatus = "idle" | "running" | "completed" | "failed" | "timeout" | "error" | "empty" | "partial";
+export type AgentStatus =
+  | "idle"
+  | "running"
+  | "completed"
+  | "failed"
+  | "timeout"
+  | "error"
+  | "empty"
+  | "partial";
 
 export type ArchitectureAgentResult = {
   status?: AgentStatus;
@@ -571,7 +613,11 @@ export type ArchitectureAgentResult = {
   total_files?: number;
   primary_language?: string;
   detected_frameworks?: string;
-  languages?: Array<{ language: string; file_count: number; percentage: number }>;
+  languages?: Array<{
+    language: string;
+    file_count: number;
+    percentage: number;
+  }>;
   layers?: Array<{
     name: string;
     description: string;
@@ -600,7 +646,12 @@ export type ArchitectureAgentResult = {
     description: string;
     file_count: number;
   }>;
-  critical_modules?: Array<{ name: string; path: string; layer: string; file_count: number }>;
+  critical_modules?: Array<{
+    name: string;
+    path: string;
+    layer: string;
+    file_count: number;
+  }>;
   total_edges?: number;
   summary?: string;
   collaboration_status?: string;

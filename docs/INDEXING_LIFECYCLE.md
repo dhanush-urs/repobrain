@@ -175,16 +175,7 @@ Use these logs to trace the pipeline → DB → API → poller chain.
 
 ## Regression Tests
 
-The E2E test suite `e2e/indexing-lifecycle.spec.ts` covers:
-
-- Fresh repo import → automatic overview transition
-- Failed repo → recovery UI, no infinite polling
-- Hard refresh during indexing → poller resumes
-- Navigate away and back → overview loads correctly
-- Multiple repos → no cross-repo state pollution
-- No duplicate navigation loops
-- Server Component rerenders with fresh status
-- No orphaned timers after navigation
+The E2E test `apps/web/e2e/indexing-lifecycle.spec.ts` imports a small public repository in an isolated CI database, waits for its browser-rendered live Status summary to reach `ready`, confirms the backend reports indexed files, and verifies readiness persists after a reload. The current overview uses client-side polling in `OverviewContent`, not the historic hard-navigation implementation described above. Additional failed-repository, navigation-away, and cross-repository scenarios still need dedicated regression coverage.
 
 Run before merging any changes to:
 - `IndexingPoller.tsx`
@@ -194,7 +185,7 @@ Run before merging any changes to:
 - `repos.py` (API)
 
 ```bash
-npm run test:e2e:lifecycle
+pnpm --filter repobrain-web run test:e2e:lifecycle
 ```
 
 ---

@@ -1,3 +1,8 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps" / "api"))
+
 from app.repo_intelligence.classifier import IntelligenceClassifier
 from app.repo_intelligence.evidence import Evidence, EvidenceKind, Confidence
 from app.repo_intelligence.entities import EntityType

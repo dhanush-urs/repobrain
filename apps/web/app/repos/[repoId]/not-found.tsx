@@ -7,9 +7,12 @@ export default function RepoNotFound() {
       <div className="mb-6 rounded-full bg-muted/30 p-4 text-muted">
         <Github size={48} />
       </div>
-      <h2 className="mb-2 text-2xl font-bold text-foreground">Repository Not Found</h2>
+      <h2 className="mb-2 text-2xl font-bold text-foreground">
+        Repository Not Found
+      </h2>
       <p className="mb-8 max-w-md text-muted">
-        The repository you&apos;re looking for doesn&apos;t exist or may have been removed.
+        The repository you&apos;re looking for doesn&apos;t exist or may have
+        been removed.
       </p>
       <div className="flex gap-4">
         <Link href="/">

@@ -8,7 +8,7 @@ type Props = {
 
 export function Badge({ label, tone, className }: Props) {
   const l = label.toLowerCase();
-  
+
   const tones: Record<string, string> = {
     green: "bg-success/10 text-success border-success/20",
     blue: "bg-info/10 text-info border-info/20",
@@ -36,7 +36,7 @@ export function Badge({ label, tone, className }: Props) {
     generated: tones.yellow,
   };
 
-  const style = tone ? tones[tone] : (variantsByLabel[l] || tones.slate);
+  const style = tone ? tones[tone] : variantsByLabel[l] || tones.slate;
 
   return (
     <span
@@ -46,11 +46,18 @@ export function Badge({ label, tone, className }: Props) {
         className
       )}
     >
-      <span className={cn("h-1 w-1 rounded-full shrink-0", 
-                        l === "ready" || l === "completed" || l === "indexed" ? "bg-success" :
-                        l === "failed" || l === "error" ? "bg-critical" :
-                        l === "pending" || l === "queued" || l === "retrying" ? "bg-warning" :
-                        "bg-info")} />
+      <span
+        className={cn(
+          "h-1 w-1 rounded-full shrink-0",
+          l === "ready" || l === "completed" || l === "indexed"
+            ? "bg-success"
+            : l === "failed" || l === "error"
+              ? "bg-critical"
+              : l === "pending" || l === "queued" || l === "retrying"
+                ? "bg-warning"
+                : "bg-info"
+        )}
+      />
       {label}
     </span>
   );

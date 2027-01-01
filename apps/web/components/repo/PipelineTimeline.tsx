@@ -13,12 +13,12 @@ type PipelineState = {
 };
 
 const STAGES = [
-  { id: "init",     label: "Queued" },
-  { id: "clone",    label: "Clone & Scan" },
-  { id: "parse",    label: "AST Discovery" },
+  { id: "init", label: "Queued" },
+  { id: "clone", label: "Clone & Scan" },
+  { id: "parse", label: "AST Discovery" },
   { id: "semantic", label: "Semantic Enrichment" },
-  { id: "graph",    label: "Graph Generation" },
-  { id: "embed",    label: "Embeddings" },
+  { id: "graph", label: "Graph Generation" },
+  { id: "embed", label: "Embeddings" },
   { id: "finalize", label: "Finalize" },
 ];
 
@@ -45,33 +45,45 @@ export function PipelineTimeline({ repoId }: { repoId: string }) {
     };
     fetch_();
     const id = setInterval(fetch_, 3000);
-    return () => { active = false; clearInterval(id); };
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
   }, [repoId]);
 
   if (!pipeline) return null;
 
   // Auto-hide once everything is complete and there's no error
-  const allDone = STAGES.filter(s => s.id !== "init").every(s => pipeline.stage_metrics?.[s.id]);
+  const allDone = STAGES.filter((s) => s.id !== "init").every(
+    (s) => pipeline.stage_metrics?.[s.id]
+  );
   const hasError = !!pipeline.failure_reason || !!pipeline.degraded_reason;
 
   // Collapse-able: hidden when all done and no errors (user can re-open)
-  if (hidden && allDone && !hasError) return (
-    <button
-      onClick={() => setHidden(false)}
-      className="text-[10px] text-[#71717A] hover:text-[#A1A1AA] transition-colors px-1"
-    >
-      Show ingestion pipeline ↓
-    </button>
-  );
+  if (hidden && allDone && !hasError)
+    return (
+      <button
+        onClick={() => setHidden(false)}
+        className="text-[10px] text-[#71717A] hover:text-[#A1A1AA] transition-colors px-1"
+      >
+        Show ingestion pipeline ↓
+      </button>
+    );
 
   const getStageStatus = (stageId: string) => {
     if (pipeline.stage_metrics?.[stageId]) return "completed";
     if (pipeline.current_stage === stageId) {
-      if (pipeline.stage_status === "failed" || pipeline.stage_status === "degraded") return "failed";
+      if (
+        pipeline.stage_status === "failed" ||
+        pipeline.stage_status === "degraded"
+      )
+        return "failed";
       return "running";
     }
-    const currentIndex = STAGES.findIndex(s => s.id === pipeline.current_stage);
-    const thisIndex    = STAGES.findIndex(s => s.id === stageId);
+    const currentIndex = STAGES.findIndex(
+      (s) => s.id === pipeline.current_stage
+    );
+    const thisIndex = STAGES.findIndex((s) => s.id === stageId);
     return thisIndex < currentIndex ? "completed" : "pending";
   };
 
@@ -98,8 +110,8 @@ export function PipelineTimeline({ repoId }: { repoId: string }) {
         <div className="absolute left-0 right-0 top-[9px] h-px bg-[#1C1C1F] z-0" />
 
         {STAGES.map((stage) => {
-          const status   = getStageStatus(stage.id);
-          const metrics  = pipeline.stage_metrics?.[stage.id];
+          const status = getStageStatus(stage.id);
+          const metrics = pipeline.stage_metrics?.[stage.id];
           const duration = fmt(metrics?.duration_ms);
 
           return (
@@ -125,10 +137,10 @@ export function PipelineTimeline({ repoId }: { repoId: string }) {
                   status === "completed"
                     ? "text-[#A1A1AA]"
                     : status === "running"
-                    ? "text-[#3B82F6]"
-                    : status === "failed"
-                    ? "text-[#EF4444]"
-                    : "text-[#3A3A3F]"
+                      ? "text-[#3B82F6]"
+                      : status === "failed"
+                        ? "text-[#EF4444]"
+                        : "text-[#3A3A3F]"
                 }`}
               >
                 {stage.label}
@@ -136,10 +148,14 @@ export function PipelineTimeline({ repoId }: { repoId: string }) {
 
               {/* Duration — only for completed or running */}
               {duration ? (
-                <span className="text-[9px] font-mono text-[#71717A]">{duration}</span>
+                <span className="text-[9px] font-mono text-[#71717A]">
+                  {duration}
+                </span>
               ) : status === "running" ? (
                 <div className="flex flex-col items-center">
-                  <span className="text-[9px] font-mono text-[#3B82F6] animate-pulse">…</span>
+                  <span className="text-[9px] font-mono text-[#3B82F6] animate-pulse">
+                    …
+                  </span>
                   {metrics?.progress_msg && (
                     <span className="text-[8px] text-[#3B82F6]/80 text-center leading-none mt-1 whitespace-nowrap">
                       {metrics.progress_msg}
@@ -147,7 +163,9 @@ export function PipelineTimeline({ repoId }: { repoId: string }) {
                   )}
                 </div>
               ) : (
-                <span className="text-[9px] text-transparent select-none">—</span>
+                <span className="text-[9px] text-transparent select-none">
+                  —
+                </span>
               )}
             </div>
           );
@@ -157,7 +175,8 @@ export function PipelineTimeline({ repoId }: { repoId: string }) {
       {/* Error banner */}
       {hasError && (
         <div className="mt-3 px-2.5 py-1.5 rounded bg-[#EF4444]/10 border border-[#EF4444]/20 text-[10px] text-[#EF4444]">
-          <strong>Error:</strong> {pipeline.failure_reason || pipeline.degraded_reason}
+          <strong>Error:</strong>{" "}
+          {pipeline.failure_reason || pipeline.degraded_reason}
         </div>
       )}
     </div>

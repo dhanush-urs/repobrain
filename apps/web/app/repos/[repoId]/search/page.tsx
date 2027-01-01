@@ -18,7 +18,8 @@ export default async function RepoSearchPage({ params }: Props) {
           <div>
             <h1 className="text-title">Code Search</h1>
             <p className="text-body">
-              Search symbols, routes, services, and code patterns across the indexed repository.
+              Search symbols, routes, services, and code patterns across the
+              indexed repository.
             </p>
           </div>
         </div>

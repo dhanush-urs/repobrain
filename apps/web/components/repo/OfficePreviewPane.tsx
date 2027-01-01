@@ -23,7 +23,9 @@ export function OfficePreviewPane({ previewUrl, rawUrl, filename }: Props) {
     let cancelled = false;
     const run = async () => {
       try {
-        const res = await fetch(`${previewUrl}?metadata=1`, { cache: "no-store" });
+        const res = await fetch(`${previewUrl}?metadata=1`, {
+          cache: "no-store",
+        });
         const data = (await res.json()) as PreviewMeta;
         if (!cancelled) setMeta(data);
       } catch {
@@ -52,7 +54,11 @@ export function OfficePreviewPane({ previewUrl, rawUrl, filename }: Props) {
     <div className="h-[800px] w-full bg-slate-900/50 flex flex-col">
       <div className="bg-slate-900 border-b border-slate-800 px-4 py-2 flex justify-between items-center text-[10px] text-slate-500 font-mono">
         <span>PRESENTATION PREVIEW</span>
-        <a href={rawUrl} download={filename || true} className="text-blue-400 hover:underline">
+        <a
+          href={rawUrl}
+          download={filename || true}
+          className="text-blue-400 hover:underline"
+        >
           Open Raw Asset ↗
         </a>
       </div>
@@ -64,10 +70,18 @@ export function OfficePreviewPane({ previewUrl, rawUrl, filename }: Props) {
         ) : meta?.available ? (
           meta.media_type?.startsWith("image/") ? (
             <div className="h-full w-full flex items-center justify-center p-6">
-              <img src={inlineUrl} alt="Presentation preview" className="max-w-full max-h-full rounded border border-slate-700" />
+              <img
+                src={inlineUrl}
+                alt="Presentation preview"
+                className="max-w-full max-h-full rounded border border-slate-700"
+              />
             </div>
           ) : (
-            <iframe src={inlineUrl} className="h-full w-full border-0 absolute inset-0" title="Presentation Preview" />
+            <iframe
+              src={inlineUrl}
+              className="h-full w-full border-0 absolute inset-0"
+              title="Presentation Preview"
+            />
           )
         ) : (
           <div className="h-full w-full flex items-center justify-center bg-slate-950 p-6 text-center">

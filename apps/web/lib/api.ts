@@ -26,7 +26,11 @@ import type {
 /**
  * Internal helper to enforce a timeout on any promise
  */
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage: string): Promise<T> {
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  errorMessage: string
+): Promise<T> {
   let timeoutId: any;
   const timeoutPromise = new Promise<T>((_, reject) => {
     timeoutId = setTimeout(() => {
@@ -38,13 +42,16 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessa
   });
 }
 
-
 function deepFreeze<T>(obj: T): T {
-  if (obj && typeof obj === 'object') {
+  if (obj && typeof obj === "object") {
     Object.freeze(obj);
-    Object.getOwnPropertyNames(obj).forEach(prop => {
+    Object.getOwnPropertyNames(obj).forEach((prop) => {
       const val = (obj as any)[prop];
-      if (val !== null && (typeof val === 'object' || typeof val === 'function') && !Object.isFrozen(val)) {
+      if (
+        val !== null &&
+        (typeof val === "object" || typeof val === "function") &&
+        !Object.isFrozen(val)
+      ) {
         deepFreeze(val);
       }
     });
@@ -67,9 +74,10 @@ async function handleResponse<T>(
         "Error parsing timeout"
       );
       if (errorData && errorData.detail) {
-        errorMessage = typeof errorData.detail === 'string' 
-          ? errorData.detail 
-          : JSON.stringify(errorData.detail);
+        errorMessage =
+          typeof errorData.detail === "string"
+            ? errorData.detail
+            : JSON.stringify(errorData.detail);
       }
     } catch (e) {
       // Not JSON or timed out
@@ -83,12 +91,19 @@ async function handleResponse<T>(
     const data = await withTimeout(
       response.json(),
       timeoutMs,
-      `JSON parsing timed out for ${response.url}`);
+      `JSON parsing timed out for ${response.url}`
+    );
     return deepFreeze(data);
   } catch (err) {
-    console.error(`[API] Failed to parse JSON from ${response.url}:`, (err as any).message);
-    if (fallback && typeof fallback === 'object' && 'answer' in fallback) {
-      return { ...fallback, answer: `Debug Parse Error: ${(err as any).message}` } as any;
+    console.error(
+      `[API] Failed to parse JSON from ${response.url}:`,
+      (err as any).message
+    );
+    if (fallback && typeof fallback === "object" && "answer" in fallback) {
+      return {
+        ...fallback,
+        answer: `Debug Parse Error: ${(err as any).message}`,
+      } as any;
     }
     return fallback;
   }
@@ -98,7 +113,7 @@ async function safeFetch<T>(
   endpoint: string,
   options: RequestInit = {},
   fallback: T,
-  timeoutMs: number = 10000,
+  timeoutMs: number = 10000
 ): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -109,12 +124,17 @@ async function safeFetch<T>(
       ...options,
       signal: controller.signal,
     });
-    
+
     // We pass half of the remaining timeout or at least 5s to handleResponse
     return await handleResponse(res, fallback, Math.max(5000, timeoutMs / 2));
   } catch (err) {
-    const isAbort = (err as any).name === 'AbortError' || (err as any).message?.includes('timeout');
-    console.error(`[API] ${isAbort ? 'Timeout' : 'Network error'} on ${endpoint}:`, (err as any).message);
+    const isAbort =
+      (err as any).name === "AbortError" ||
+      (err as any).message?.includes("timeout");
+    console.error(
+      `[API] ${isAbort ? "Timeout" : "Network error"} on ${endpoint}:`,
+      (err as any).message
+    );
     return fallback;
   } finally {
     clearTimeout(timer);
@@ -137,17 +157,21 @@ export async function getJobs(
   );
 }
 
-export async function getRepository(repoId: string): Promise<Repository | null> {
+export async function getRepository(
+  repoId: string
+): Promise<Repository | null> {
   const data = await safeFetch(`/repos/${repoId}`, { cache: "no-store" }, null);
   return data ? normalizeRepository(data) : null;
 }
 
-export async function getOverviewInsights(repoId: string): Promise<import("@/lib/types").OverviewInsights | null> {
+export async function getOverviewInsights(
+  repoId: string
+): Promise<import("@/lib/types").OverviewInsights | null> {
   return safeFetch(
     `/repos/${repoId}/overview-insights`,
     { cache: "no-store" },
     null,
-    8000,
+    8000
   );
 }
 
@@ -162,7 +186,7 @@ export async function createRepository(payload: {
     cache: "no-store",
     body: JSON.stringify(payload),
   });
-  
+
   if (!res.ok) {
     // Fast-path for duplicate repository (409)
     if (res.status === 409) {
@@ -181,26 +205,38 @@ export async function createRepository(payload: {
     try {
       const errorData = await res.json();
       if (errorData && errorData.detail) {
-        if (typeof errorData.detail === "object" && errorData.detail.error_type === "schema_mismatch") {
+        if (
+          typeof errorData.detail === "object" &&
+          errorData.detail.error_type === "schema_mismatch"
+        ) {
           throw new Error("SCHEMA_MISMATCH: " + errorData.detail.message);
         }
-        errorMessage = typeof errorData.detail === 'string' ? errorData.detail : JSON.stringify(errorData.detail);
+        errorMessage =
+          typeof errorData.detail === "string"
+            ? errorData.detail
+            : JSON.stringify(errorData.detail);
       }
     } catch (e) {
-      if (e instanceof Error && e.message.startsWith("SCHEMA_MISMATCH")) throw e;
+      if (e instanceof Error && e.message.startsWith("SCHEMA_MISMATCH"))
+        throw e;
     }
     throw new Error(errorMessage);
   }
-  
+
   const data = await res.json();
   return normalizeRepository(data);
 }
 
-export async function deleteRepository(repoId: string): Promise<{ deleted: boolean; repository_id: string }> {
-  const res = await fetch(`${API_BASE_URL}/repos/${encodeURIComponent(repoId)}`, {
-    method: "DELETE",
-    cache: "no-store",
-  });
+export async function deleteRepository(
+  repoId: string
+): Promise<{ deleted: boolean; repository_id: string }> {
+  const res = await fetch(
+    `${API_BASE_URL}/repos/${encodeURIComponent(repoId)}`,
+    {
+      method: "DELETE",
+      cache: "no-store",
+    }
+  );
   if (!res.ok) {
     let msg = `Delete failed (HTTP ${res.status})`;
     try {
@@ -304,7 +340,9 @@ export async function askRepo(
       }),
       signal: controller.signal,
     });
-    console.log(`[API Debug] Fetch resolved with status: ${res.status}, ok: ${res.ok}`);
+    console.log(
+      `[API Debug] Fetch resolved with status: ${res.status}, ok: ${res.ok}`
+    );
 
     if (!res.ok) {
       // Surface structured HTTP errors instead of swallowing them
@@ -316,11 +354,14 @@ export async function askRepo(
 
       let userMessage: string;
       if (res.status === 401 || res.status === 403) {
-        userMessage = "Authentication error: the LLM API key is invalid or unauthorized. Please check the NVIDIA_API_KEY in .env.";
+        userMessage =
+          "Authentication error: the LLM API key is invalid or unauthorized. Please check the NVIDIA_API_KEY in .env.";
       } else if (res.status === 429) {
-        userMessage = "Rate limit reached: the LLM provider quota is exhausted. Please wait and retry.";
+        userMessage =
+          "Rate limit reached: the LLM provider quota is exhausted. Please wait and retry.";
       } else if (res.status === 404) {
-        userMessage = "Repository or model not found. Verify the repository is indexed and the LLM model name is correct.";
+        userMessage =
+          "Repository or model not found. Verify the repository is indexed and the LLM model name is correct.";
       } else if (res.status >= 500) {
         userMessage = `LLM provider server error (${res.status}). The provider may be experiencing downtime.`;
       } else {
@@ -338,14 +379,23 @@ export async function askRepo(
     }
 
     // For AI queries, we allow more time for JSON parsing as the response can be large
-    return normalizeAskRepoResponse(await handleResponse(res, normalizeAskRepoResponse({
-      question: payload.question,
-      answer: "The answer could not be parsed. Please retry.",
-      citations: [],
-      mode: "error",
-    }), 30000));
+    return normalizeAskRepoResponse(
+      await handleResponse(
+        res,
+        normalizeAskRepoResponse({
+          question: payload.question,
+          answer: "The answer could not be parsed. Please retry.",
+          citations: [],
+          mode: "error",
+        }),
+        30000
+      )
+    );
   } catch (err: any) {
-    const isAbort = err?.name === "AbortError" || err?.message?.includes("timeout") || err?.message?.includes("abort");
+    const isAbort =
+      err?.name === "AbortError" ||
+      err?.message?.includes("timeout") ||
+      err?.message?.includes("abort");
     const isNetwork =
       err?.message?.includes("fetch") ||
       err?.message?.includes("network") ||
@@ -354,14 +404,20 @@ export async function askRepo(
 
     let userMessage: string;
     if (isAbort) {
-      userMessage = "The request timed out (120s). The LLM provider may be busy or unreachable. Please retry.";
+      userMessage =
+        "The request timed out (120s). The LLM provider may be busy or unreachable. Please retry.";
     } else if (isNetwork) {
-      userMessage = "Network error: could not reach the backend. Please check your connection and ensure the API server is running.";
+      userMessage =
+        "Network error: could not reach the backend. Please check your connection and ensure the API server is running.";
     } else {
-      userMessage = "An unexpected error occurred while processing your question. Please retry.";
+      userMessage =
+        "An unexpected error occurred while processing your question. Please retry.";
     }
 
-    console.error(`[API] askRepo ${isAbort ? "timeout" : "error"} for repo ${repoId}:`, err?.message);
+    console.error(
+      `[API] askRepo ${isAbort ? "timeout" : "error"} for repo ${repoId}:`,
+      err?.message
+    );
     return normalizeAskRepoResponse({
       question: payload.question,
       answer: userMessage,
@@ -374,7 +430,6 @@ export async function askRepo(
   }
 }
 
-
 export async function getHotspots(
   repoId: string
 ): Promise<HotspotListResponse> {
@@ -382,7 +437,7 @@ export async function getHotspots(
     `/repos/${repoId}/hotspots?limit=20`,
     { cache: "no-store" },
     { hotspots: [], total: 0 },
-    20000,  // 20s — hotspot scoring is CPU-intensive on large repos
+    20000 // 20s — hotspot scoring is CPU-intensive on large repos
   );
   return normalizeHotspotResponse(data);
 }
@@ -423,7 +478,12 @@ export async function generateOnboarding(repoId: string): Promise<{
 
 export async function analyzeImpact(
   repoId: string,
-  payload: { diff?: string; changed_files?: string[]; notes?: string; max_depth?: number }
+  payload: {
+    diff?: string;
+    changed_files?: string[];
+    notes?: string;
+    max_depth?: number;
+  }
 ): Promise<PRImpactResponse> {
   const data = await safeFetch(
     `/repos/${repoId}/impact`,
@@ -460,16 +520,14 @@ export async function getRepositoryRefreshJobs(
   return {
     repository_id: repoId,
     total: Array.isArray(data?.items) ? data.items.length : 0,
-    items: Array.isArray(data?.items) ? data.items.map(normalizeRefreshJob) : [],
+    items: Array.isArray(data?.items)
+      ? data.items.map(normalizeRefreshJob)
+      : [],
   };
 }
 
 export async function getRefreshJob(jobId: string): Promise<RefreshJob | null> {
-  const data = await safeFetch(
-    `/jobs/${jobId}`,
-    { cache: "no-store" },
-    null
-  );
+  const data = await safeFetch(`/jobs/${jobId}`, { cache: "no-store" }, null);
   return data ? normalizeRefreshJob(data) : null;
 }
 
@@ -484,12 +542,20 @@ export async function getRepoGraph(
   const qs = new URLSearchParams();
   if (params?.edge_types) qs.set("edge_types", params.edge_types);
   if (params?.max_nodes != null) qs.set("max_nodes", String(params.max_nodes));
-  if (params?.min_degree != null) qs.set("min_degree", String(params.min_degree));
+  if (params?.min_degree != null)
+    qs.set("min_degree", String(params.min_degree));
   const query = qs.toString() ? `?${qs.toString()}` : "";
   return safeFetch(
     `/repos/${repoId}/graph/data${query}`,
     { cache: "no-store" },
-    { nodes: [], edges: [], total_files: 0, total_resolved_edges: 0, edge_type_counts: {}, truncated: false }
+    {
+      nodes: [],
+      edges: [],
+      total_files: 0,
+      total_resolved_edges: 0,
+      edge_type_counts: {},
+      truncated: false,
+    }
   );
 }
 
@@ -523,7 +589,7 @@ export async function getKnowledgeGraph(
       total_resolved_edges: 0,
       truncated: false,
     } as import("@/lib/types").KnowledgeGraphData,
-    20000,  // 20s — graph queries can be slow on large repos
+    20000 // 20s — graph queries can be slow on large repos
   );
 }
 
@@ -548,13 +614,17 @@ export async function getExecutionFlow(
       mode: params.mode,
       query: params.query || params.changed || "",
       repo_id: repoId,
-      summary: { entrypoint: "", estimated_confidence: 0, path_count: 0, notes: [] },
+      summary: {
+        entrypoint: "",
+        estimated_confidence: 0,
+        path_count: 0,
+        notes: [],
+      },
       paths: [],
     } as import("@/lib/types").FlowData,
-    20000,  // 20s — flow topology load can be slow on large repos
+    20000 // 20s — flow topology load can be slow on large repos
   );
 }
-
 
 export type FileIntelligenceRecord = {
   file_id: string;
@@ -586,13 +656,13 @@ export type FileIntelligenceResponse = {
 
 export async function getFileIntelligence(
   repoId: string,
-  limit = 200,
+  limit = 200
 ): Promise<FileIntelligenceResponse> {
   return safeFetch(
     `/repos/${repoId}/intelligence?limit=${limit}`,
     { cache: "no-store" },
     { repository_id: repoId, files: [], total: 0 },
-    15000,
+    15000
   );
 }
 
@@ -670,7 +740,9 @@ export type GuidedDemoResult = {
   notes: string[];
 };
 
-export async function getGuidedDemo(repoId: string): Promise<GuidedDemoResult | null> {
+export async function getGuidedDemo(
+  repoId: string
+): Promise<GuidedDemoResult | null> {
   try {
     const url = `${API_BASE_URL}/repos/${repoId}/guided-demo`;
     const res = await fetch(url, { cache: "no-store" });
@@ -683,7 +755,9 @@ export async function getGuidedDemo(repoId: string): Promise<GuidedDemoResult | 
   }
 }
 
-export async function generateGuidedDemo(repoId: string): Promise<GuidedDemoResult> {
+export async function generateGuidedDemo(
+  repoId: string
+): Promise<GuidedDemoResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60000); // 60s for generation
   try {
@@ -711,7 +785,14 @@ export async function generateGuidedDemo(repoId: string): Promise<GuidedDemoResu
 export type AgentRunResponse = {
   repo_id: string;
   run_id?: string;
-  status: "running" | "idle" | "completed" | "partial" | "failed" | "cancelled" | "timed_out";
+  status:
+    | "running"
+    | "idle"
+    | "completed"
+    | "partial"
+    | "failed"
+    | "cancelled"
+    | "timed_out";
   objective?: string | null;
   anchors?: string[];
   message?: string;
@@ -724,7 +805,10 @@ export type AgentRunPayload = {
   include_llm?: boolean;
 };
 
-export async function runAgents(repoId: string, payload?: AgentRunPayload): Promise<AgentRunResponse> {
+export async function runAgents(
+  repoId: string,
+  payload?: AgentRunPayload
+): Promise<AgentRunResponse> {
   return safeFetch(
     `/repos/${repoId}/agents/run`,
     {
@@ -733,8 +817,12 @@ export async function runAgents(repoId: string, payload?: AgentRunPayload): Prom
       body: payload ? JSON.stringify(payload) : undefined,
       cache: "no-store",
     },
-    { repo_id: repoId, status: "failed" as const, message: "Failed to start analysis" },
-    15000,
+    {
+      repo_id: repoId,
+      status: "failed" as const,
+      message: "Failed to start analysis",
+    },
+    15000
   );
 }
 
@@ -742,12 +830,19 @@ export async function cancelAgents(repoId: string): Promise<AgentRunResponse> {
   return safeFetch(
     `/repos/${repoId}/agents/cancel`,
     { method: "POST", cache: "no-store" },
-    { repo_id: repoId, status: "failed" as const, message: "Failed to cancel analysis" },
-    10000,
+    {
+      repo_id: repoId,
+      status: "failed" as const,
+      message: "Failed to cancel analysis",
+    },
+    10000
   );
 }
 
-export async function retryAgents(repoId: string, payload?: AgentRunPayload): Promise<AgentRunResponse> {
+export async function retryAgents(
+  repoId: string,
+  payload?: AgentRunPayload
+): Promise<AgentRunResponse> {
   return safeFetch(
     `/repos/${repoId}/agents/retry`,
     {
@@ -756,12 +851,18 @@ export async function retryAgents(repoId: string, payload?: AgentRunPayload): Pr
       body: payload ? JSON.stringify(payload) : undefined,
       cache: "no-store",
     },
-    { repo_id: repoId, status: "failed" as const, message: "Failed to retry analysis" },
-    15000,
+    {
+      repo_id: repoId,
+      status: "failed" as const,
+      message: "Failed to retry analysis",
+    },
+    15000
   );
 }
 
-export async function getAgents(repoId: string): Promise<import("@/lib/types").AgentAnalysisResult> {
+export async function getAgents(
+  repoId: string
+): Promise<import("@/lib/types").AgentAnalysisResult> {
   return safeFetch(
     `/repos/${repoId}/agents`,
     { cache: "no-store" },
@@ -774,10 +875,16 @@ export async function getAgents(repoId: string): Promise<import("@/lib/types").A
         risk: {} as import("@/lib/types").RiskAgentResult,
         test: {} as import("@/lib/types").TestAgentResult,
       },
-      coordinator: { summary: "", insights: [], recommendations: [], health_score: null, health_label: null },
+      coordinator: {
+        summary: "",
+        insights: [],
+        recommendations: [],
+        health_score: null,
+        health_label: null,
+      },
       generated_at: null,
     },
-    30000,
+    30000
   );
 }
 
@@ -816,12 +923,14 @@ export type SystemHealthReport = {
   message?: string;
 };
 
-export async function getSystemHealth(repoId: string): Promise<SystemHealthReport | null> {
+export async function getSystemHealth(
+  repoId: string
+): Promise<SystemHealthReport | null> {
   return safeFetch(
     `/repos/${repoId}/system-health`,
     { cache: "no-store" },
     null,
-    8000,
+    8000
   );
 }
 
@@ -837,16 +946,18 @@ export async function getParsersHealth(): Promise<ParsersHealthResponse> {
     `/health/parsers`,
     { cache: "no-store" },
     { status: "error", message: "Failed to fetch parsers health" },
-    8000,
+    8000
   );
 }
 
-export async function triggerSelfHeal(repoId: string): Promise<SystemHealthReport | null> {
+export async function triggerSelfHeal(
+  repoId: string
+): Promise<SystemHealthReport | null> {
   return safeFetch(
     `/repos/${repoId}/self-heal`,
     { method: "POST", cache: "no-store" },
     null,
-    15000,
+    15000
   );
 }
 
@@ -907,21 +1018,25 @@ export type ConfidenceEvolution = {
   previous_run_at?: string;
 };
 
-export async function getScoreBreakdown(repoId: string): Promise<ScoreBreakdown | null> {
+export async function getScoreBreakdown(
+  repoId: string
+): Promise<ScoreBreakdown | null> {
   return safeFetch(
     `/repos/${repoId}/score-breakdown`,
     { cache: "no-store" },
     null,
-    8000,
+    8000
   );
 }
 
-export async function getSystemLimitations(repoId: string): Promise<SystemLimitations | null> {
+export async function getSystemLimitations(
+  repoId: string
+): Promise<SystemLimitations | null> {
   return safeFetch(
     `/repos/${repoId}/limitations`,
     { cache: "no-store" },
     null,
-    8000,
+    8000
   );
 }
 
@@ -1005,7 +1120,7 @@ export type ConfidenceStability = {
 
 export async function simulateChanges(
   repoId: string,
-  changes: Array<{ type: string; value?: number }>,
+  changes: Array<{ type: string; value?: number }>
 ): Promise<SimulationResult | null> {
   return safeFetch(
     `/repos/${repoId}/simulate`,
@@ -1016,22 +1131,24 @@ export async function simulateChanges(
       body: JSON.stringify({ hypothetical_changes: changes }),
     },
     null,
-    10000,
+    10000
   );
 }
 
-export async function getActionPriority(repoId: string): Promise<ActionPriorityResult | null> {
+export async function getActionPriority(
+  repoId: string
+): Promise<ActionPriorityResult | null> {
   return safeFetch(
     `/repos/${repoId}/action-priority`,
     { cache: "no-store" },
     null,
-    8000,
+    8000
   );
 }
 
 export async function getRiskForecast(
   repoId: string,
-  changedFiles: string[],
+  changedFiles: string[]
 ): Promise<RiskForecastResult | null> {
   return safeFetch(
     `/repos/${repoId}/risk-forecast`,
@@ -1042,16 +1159,18 @@ export async function getRiskForecast(
       body: JSON.stringify({ changed_files: changedFiles }),
     },
     null,
-    10000,
+    10000
   );
 }
 
-export async function getConfidenceStability(repoId: string): Promise<ConfidenceStability | null> {
+export async function getConfidenceStability(
+  repoId: string
+): Promise<ConfidenceStability | null> {
   return safeFetch(
     `/repos/${repoId}/confidence-stability`,
     { cache: "no-store" },
     null,
-    8000,
+    8000
   );
 }
 
@@ -1165,7 +1284,9 @@ export type BlueprintResult = {
   };
 };
 
-export async function getBlueprint(repoId: string): Promise<BlueprintResult | null> {
+export async function getBlueprint(
+  repoId: string
+): Promise<BlueprintResult | null> {
   try {
     const url = `${API_BASE_URL}/repos/${repoId}/blueprint?allow_empty=true`;
     const res = await fetch(url, { cache: "no-store" });
@@ -1182,7 +1303,9 @@ export async function getBlueprint(repoId: string): Promise<BlueprintResult | nu
   }
 }
 
-export async function generateBlueprint(repoId: string): Promise<BlueprintResult> {
+export async function generateBlueprint(
+  repoId: string
+): Promise<BlueprintResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 600000); // 600s for generation
   try {

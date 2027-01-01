@@ -7,12 +7,12 @@ import { Button } from "@/components/common/Button";
 import { Input } from "@/components/common/Input";
 import { Github, Plus, Book, GitBranch } from "lucide-react";
 
-export function CreateRepoForm({ 
+export function CreateRepoForm({
   inline = false,
-  existingRepos = []
-}: { 
-  inline?: boolean,
-  existingRepos?: any[]
+  existingRepos = [],
+}: {
+  inline?: boolean;
+  existingRepos?: any[];
 }) {
   const router = useRouter();
   const [repoUrl, setRepoUrl] = useState("");
@@ -20,9 +20,6 @@ export function CreateRepoForm({
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [existingRepoId, setExistingRepoId] = useState<string | null>(null);
-
-
-
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -34,7 +31,7 @@ export function CreateRepoForm({
       const repo = await createRepository(
         trimmedBranch
           ? { repo_url: repoUrl, branch: trimmedBranch }
-          : { repo_url: repoUrl },
+          : { repo_url: repoUrl }
       );
 
       if (!repo || !repo.id) {
@@ -44,7 +41,8 @@ export function CreateRepoForm({
       router.push(`/repos/${repo.id}`);
       router.refresh();
     } catch (err) {
-      let msg = err instanceof Error ? err.message : "Failed to create repository";
+      let msg =
+        err instanceof Error ? err.message : "Failed to create repository";
 
       // Duplicate repo — navigate directly without showing any banner
       if (msg.startsWith("REPO_EXISTS:")) {
@@ -55,7 +53,8 @@ export function CreateRepoForm({
       }
 
       if (msg.includes("SCHEMA_MISMATCH")) {
-        msg = "Database schema outdated. Please run migrations on the backend to add missing columns.";
+        msg =
+          "Database schema outdated. Please run migrations on the backend to add missing columns.";
       } else if (msg.includes('"status":"exists"')) {
         try {
           const parsed = JSON.parse(msg);
@@ -67,7 +66,11 @@ export function CreateRepoForm({
         } catch {
           msg = "Repository already indexed";
         }
-      } else if (msg.includes("Failed to create repository: No data returned") || msg.includes("fetch") || msg.includes("abort")) {
+      } else if (
+        msg.includes("Failed to create repository: No data returned") ||
+        msg.includes("fetch") ||
+        msg.includes("abort")
+      ) {
         msg = "Repository queued for background analysis";
       }
       setMessage(msg);
@@ -82,7 +85,9 @@ export function CreateRepoForm({
         <div className="w-full relative flex items-center justify-between bg-[#1e2028] border border-white/10 rounded-xl p-1.5 shadow-sm">
           <div className="flex items-center gap-3 px-3">
             <Book className="h-5 w-5 text-info shrink-0" />
-            <span className="text-sm text-slate-200">Repository already indexed</span>
+            <span className="text-sm text-slate-200">
+              Repository already indexed
+            </span>
           </div>
           <Button
             onClick={() => {
@@ -99,7 +104,9 @@ export function CreateRepoForm({
     return (
       <div className="space-y-4">
         <div className="rounded-lg bg-info/10 border border-info/20 p-4 flex flex-col items-center gap-3">
-          <span className="text-sm text-info font-medium">Repository already indexed</span>
+          <span className="text-sm text-info font-medium">
+            Repository already indexed
+          </span>
           <Button
             className="w-full"
             variant="secondary"
@@ -118,7 +125,10 @@ export function CreateRepoForm({
   if (inline) {
     return (
       <div className="w-full relative">
-        <form onSubmit={onSubmit} className="flex items-center w-full bg-[#1e2028] border border-white/10 rounded-xl p-1.5 focus-within:border-white/20 transition-all shadow-sm">
+        <form
+          onSubmit={onSubmit}
+          className="flex items-center w-full bg-[#1e2028] border border-white/10 rounded-xl p-1.5 focus-within:border-white/20 transition-all shadow-sm"
+        >
           <div className="flex-1 flex items-center px-3 gap-3">
             <Book className="h-5 w-5 text-slate-400 shrink-0" />
             <input
@@ -129,9 +139,9 @@ export function CreateRepoForm({
               required
             />
           </div>
-          
+
           <div className="h-8 w-px bg-white/10 mx-1" />
-          
+
           <div className="flex items-center gap-2 px-4 shrink-0">
             <GitBranch className="h-4 w-4 text-slate-400" />
             <input
@@ -142,7 +152,7 @@ export function CreateRepoForm({
               className="bg-transparent border-none focus:ring-0 text-sm text-slate-200 placeholder:text-slate-500 w-16 outline-none font-medium"
             />
           </div>
-          
+
           <Button
             type="submit"
             isLoading={loading}

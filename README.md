@@ -37,12 +37,20 @@ All ten pages share a single versioned, snapshot-scoped canonical intelligence l
 - **Async Queue:** Redis 7 + Celery worker & beat
 - **Default LLM:** Local Ollama (`gemma3:4b`); optional Gemini (`google-genai`) or NVIDIA NIM
 
-Key documentation:
-- [docs/REPOBRAIN_ARCHITECTURE.md](docs/REPOBRAIN_ARCHITECTURE.md)
-- [docs/REPOBRAIN_DATA_FLOW.md](docs/REPOBRAIN_DATA_FLOW.md)
-- [docs/INDEXING_LIFECYCLE.md](docs/INDEXING_LIFECYCLE.md)
-- [docs/AGENT_SYSTEM_V2.md](docs/AGENT_SYSTEM_V2.md)
-- [docs/SELF_HEALING.md](docs/SELF_HEALING.md)
+## Repository guide
+
+| Directory | What to explore |
+| --- | --- |
+| [apps/api](apps/api) | FastAPI endpoints, parsers, indexing workers and retrieval |
+| [apps/web](apps/web) | Next.js dashboard and repository views |
+| [infra](infra) | Docker Compose and service configuration |
+| [tests](tests) | Integration tests, browser checks and fixtures |
+| [scripts](scripts) | Development tools, QA and validation scripts |
+| [benchmarks](benchmarks) and [evaluation](evaluation) | Benchmark cases, evaluation runners and results |
+
+Start with the [architecture](docs/REPOBRAIN_ARCHITECTURE.md) and [data flow](docs/REPOBRAIN_DATA_FLOW.md).
+For a closer look, follow the [indexing lifecycle](docs/INDEXING_LIFECYCLE.md), [symbol graph](docs/SYMBOL_GRAPH_ARCHITECTURE.md), [agent system](docs/AGENT_SYSTEM_V2.md) and [recovery process](docs/SELF_HEALING.md).
+Earlier [validation reports](docs/archive/reports) describe specific development milestones.
 
 ## Getting Started
 

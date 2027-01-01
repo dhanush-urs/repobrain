@@ -48,7 +48,8 @@ const config: Config = {
         sm: "calc(var(--radius) - 6px)",
       },
       boxShadow: {
-        premium: "0 1px 2px 0 rgba(0, 0, 0, 0.05), 0 4px 12px -2px rgba(0, 0, 0, 0.1)",
+        premium:
+          "0 1px 2px 0 rgba(0, 0, 0, 0.05), 0 4px 12px -2px rgba(0, 0, 0, 0.1)",
         subtle: "0 1px 2px 0 rgba(0, 0, 0, 0.05)",
       },
       keyframes: {
@@ -68,7 +69,7 @@ const config: Config = {
           "0%, 100%": { opacity: "1" },
           "50%": { opacity: "0.8" },
         },
-        "shimmer": {
+        shimmer: {
           "0%": { backgroundPosition: "-200% 0" },
           "100%": { backgroundPosition: "200% 0" },
         },
@@ -78,17 +79,14 @@ const config: Config = {
         "accordion-up": "accordion-up 0.2s ease-out",
         "fade-in-up": "fade-in-up 0.5s ease-out",
         "pulse-subtle": "pulse-subtle 2s ease-in-out infinite",
-        "shimmer": "shimmer 1.8s ease-in-out infinite",
+        shimmer: "shimmer 1.8s ease-in-out infinite",
       },
       transitionDuration: {
         "120": "120ms",
       },
     },
   },
-  plugins: [
-    require("tailwindcss-animate"),
-    require("@tailwindcss/typography"),
-  ],
+  plugins: [require("tailwindcss-animate"), require("@tailwindcss/typography")],
 };
 
 export default config;

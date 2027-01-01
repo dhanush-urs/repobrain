@@ -33,9 +33,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <p className="text-sm font-medium text-destructive">
             {this.props.fallbackMessage || "This component failed to render."}
           </p>
-          <p className="text-xs text-muted/60">
-            Our team has been notified.
-          </p>
+          <p className="text-xs text-muted/60">Our team has been notified.</p>
         </div>
       );
     }

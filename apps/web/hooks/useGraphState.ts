@@ -17,36 +17,36 @@
 import { useCallback, useEffect, useState } from "react";
 
 export interface GraphSnapshot {
-  nodeCount:     number;
-  edgeCount:     number;
+  nodeCount: number;
+  edgeCount: number;
   resolvedEdges: number;
-  isSparse:      boolean;
-  density:       number | null;
-  recordedAt:    number; // Date.now()
+  isSparse: boolean;
+  density: number | null;
+  recordedAt: number; // Date.now()
 }
 
 export interface GraphDelta {
-  nodesDiff:    number;   // positive = added, negative = removed
-  edgesDiff:    number;
+  nodesDiff: number; // positive = added, negative = removed
+  edgesDiff: number;
   resolvedDiff: number;
   densityBefore: number | null;
-  densityAfter:  number | null;
-  sparseBefore:  boolean;
-  sparseAfter:   boolean;
+  densityAfter: number | null;
+  sparseBefore: boolean;
+  sparseAfter: boolean;
   /** Short one-liner for the Verified section */
-  summary:       string;
+  summary: string;
   /** Richer summary that includes affected layer context */
   contextualSummary: string;
   isImprovement: boolean;
-  isRegression:  boolean;
+  isRegression: boolean;
   /** When isRegression: likely cause of the regression */
   regressionCause?: string;
   /** When isRegression: suggested recovery action */
-  regressionFix?:   string;
+  regressionFix?: string;
   /** Confidence note linking the delta to its data source */
-  confidenceNote:   string;
+  confidenceNote: string;
   /** True when no structural change was detected across runs */
-  isStable:         boolean;
+  isStable: boolean;
 }
 
 function storageKey(repoId: string) {
@@ -71,27 +71,24 @@ function saveSnapshot(repoId: string, snap: GraphSnapshot): void {
 }
 
 function buildDelta(prev: GraphSnapshot, curr: GraphSnapshot): GraphDelta {
-  const nodesDiff    = curr.nodeCount     - prev.nodeCount;
-  const edgesDiff    = curr.edgeCount     - prev.edgeCount;
+  const nodesDiff = curr.nodeCount - prev.nodeCount;
+  const edgesDiff = curr.edgeCount - prev.edgeCount;
   const resolvedDiff = curr.resolvedEdges - prev.resolvedEdges;
 
   const densityBefore = prev.density;
-  const densityAfter  = curr.density;
-  const sparseBefore  = prev.isSparse;
-  const sparseAfter   = curr.isSparse;
+  const densityAfter = curr.density;
+  const sparseBefore = prev.isSparse;
+  const sparseAfter = curr.isSparse;
 
   const isRegression =
-    edgesDiff < -2 ||
-    (resolvedDiff < -2) ||
-    (!sparseBefore && sparseAfter);
+    edgesDiff < -2 || resolvedDiff < -2 || (!sparseBefore && sparseAfter);
 
   const isImprovement =
-    !isRegression && (
-      edgesDiff > 0 ||
+    !isRegression &&
+    (edgesDiff > 0 ||
       resolvedDiff > 0 ||
       nodesDiff > 0 ||
-      (sparseBefore && !sparseAfter)
-    );
+      (sparseBefore && !sparseAfter));
 
   // ── Short summary ──────────────────────────────────────────────────────────
   let summary: string;
@@ -124,7 +121,10 @@ function buildDelta(prev: GraphSnapshot, curr: GraphSnapshot): GraphDelta {
       contextualSummary = `${Math.abs(edgesDiff)} relationship${Math.abs(edgesDiff) !== 1 ? "s" : ""} removed — dependency coverage reduced (call graph comparison)`;
     }
   } else if (sparseBefore && !sparseAfter) {
-    const layer = densityAfter && densityAfter > 0.5 ? "service and route layers" : "dependency layer";
+    const layer =
+      densityAfter && densityAfter > 0.5
+        ? "service and route layers"
+        : "dependency layer";
     contextualSummary = `Graph density improved — ${layer} connections expanded (call graph analysis)`;
   } else if (edgesDiff > 0 && nodesDiff > 0) {
     contextualSummary = `${nodesDiff} new component${nodesDiff !== 1 ? "s" : ""} and ${edgesDiff} new relationship${edgesDiff !== 1 ? "s" : ""} identified — analysis reflects updated codebase structure (dependency edges)`;
@@ -133,23 +133,27 @@ function buildDelta(prev: GraphSnapshot, curr: GraphSnapshot): GraphDelta {
   } else if (nodesDiff > 0) {
     contextualSummary = `${nodesDiff} new component${nodesDiff !== 1 ? "s" : ""} identified — codebase scope expanded (dependency edges)`;
   } else {
-    contextualSummary = "No structural changes detected across runs — analysis reflects current codebase state";
+    contextualSummary =
+      "No structural changes detected across runs — analysis reflects current codebase state";
   }
 
   // ── Regression cause + fix ────────────────────────────────────────────────
   let regressionCause: string | undefined;
-  let regressionFix:   string | undefined;
+  let regressionFix: string | undefined;
 
   if (isRegression) {
     if (!sparseBefore && sparseAfter) {
-      regressionCause = "File parsing may be incomplete or source files were removed";
-      regressionFix   = "Re-run full indexing to restore relationship coverage";
+      regressionCause =
+        "File parsing may be incomplete or source files were removed";
+      regressionFix = "Re-run full indexing to restore relationship coverage";
     } else if (edgesDiff < 0) {
       regressionCause = `Partial re-parse may have dropped ${Math.abs(edgesDiff)} previously detected edge${Math.abs(edgesDiff) !== 1 ? "s" : ""}`;
-      regressionFix   = "Re-run indexing with full parse depth to restore coverage";
+      regressionFix =
+        "Re-run indexing with full parse depth to restore coverage";
     } else {
-      regressionCause = "Indexing may have been interrupted or completed with reduced scope";
-      regressionFix   = "Re-run full indexing to restore previous coverage";
+      regressionCause =
+        "Indexing may have been interrupted or completed with reduced scope";
+      regressionFix = "Re-run full indexing to restore previous coverage";
     }
   }
 
@@ -162,7 +166,8 @@ function buildDelta(prev: GraphSnapshot, curr: GraphSnapshot): GraphDelta {
   } else if (resolvedRatio >= 0.4) {
     confidenceNote = "Moderate confidence — mix of verified and inferred edges";
   } else {
-    confidenceNote = "Low confidence — relationships inferred from imports, may be incomplete. Impact analysis may not reflect full dependency scope";
+    confidenceNote =
+      "Low confidence — relationships inferred from imports, may be incomplete. Impact analysis may not reflect full dependency scope";
   }
 
   // When confidence is low, append a qualification to the contextual summary

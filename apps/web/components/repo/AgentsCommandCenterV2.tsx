@@ -2,12 +2,36 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
-  Bot, Play, RefreshCw, Shield, GitBranch, Workflow,
-  Activity, Layers, Target, Brain, CheckCircle2,
-  XCircle, Clock, Zap, ChevronDown, ChevronRight,
-  Loader2, AlertTriangle, BarChart3, Network, Eye,
-  Lock, Package, Search, Terminal, Server, FileCode,
-  Info, TrendingUp, Database,
+  Bot,
+  Play,
+  RefreshCw,
+  Shield,
+  GitBranch,
+  Workflow,
+  Activity,
+  Layers,
+  Target,
+  Brain,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Zap,
+  ChevronDown,
+  ChevronRight,
+  Loader2,
+  AlertTriangle,
+  BarChart3,
+  Network,
+  Eye,
+  Lock,
+  Package,
+  Search,
+  Terminal,
+  Server,
+  FileCode,
+  Info,
+  TrendingUp,
+  Database,
 } from "lucide-react";
 import { getAgents, runAgents, cancelAgents, retryAgents } from "@/lib/api";
 import { RawDataViewer } from "@/components/common/RawDataViewer";
@@ -68,38 +92,124 @@ interface AnalysisStatus {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const SEVERITY_CONFIG: Record<Severity, { label: string; color: string; bg: string; dot: string }> = {
-  critical: { label: "CRITICAL", color: "text-red-400",   bg: "bg-red-500/10 border-red-500/20",    dot: "bg-red-400" },
-  high:     { label: "HIGH",     color: "text-orange-400", bg: "bg-orange-500/10 border-orange-500/20", dot: "bg-orange-400" },
-  medium:   { label: "MEDIUM",   color: "text-yellow-400", bg: "bg-yellow-500/10 border-yellow-500/20", dot: "bg-yellow-400" },
-  low:      { label: "LOW",      color: "text-blue-400",   bg: "bg-blue-500/10 border-blue-500/20",  dot: "bg-blue-400" },
-  info:     { label: "INFO",     color: "text-slate-400",  bg: "bg-slate-500/10 border-slate-500/20", dot: "bg-slate-400" },
+const SEVERITY_CONFIG: Record<
+  Severity,
+  { label: string; color: string; bg: string; dot: string }
+> = {
+  critical: {
+    label: "CRITICAL",
+    color: "text-red-400",
+    bg: "bg-red-500/10 border-red-500/20",
+    dot: "bg-red-400",
+  },
+  high: {
+    label: "HIGH",
+    color: "text-orange-400",
+    bg: "bg-orange-500/10 border-orange-500/20",
+    dot: "bg-orange-400",
+  },
+  medium: {
+    label: "MEDIUM",
+    color: "text-yellow-400",
+    bg: "bg-yellow-500/10 border-yellow-500/20",
+    dot: "bg-yellow-400",
+  },
+  low: {
+    label: "LOW",
+    color: "text-blue-400",
+    bg: "bg-blue-500/10 border-blue-500/20",
+    dot: "bg-blue-400",
+  },
+  info: {
+    label: "INFO",
+    color: "text-slate-400",
+    bg: "bg-slate-500/10 border-slate-500/20",
+    dot: "bg-slate-400",
+  },
 };
 
-const VERIFIED_CONFIG: Record<VerifiedStatus, { label: string; color: string; icon: React.ReactNode }> = {
-  verified:   { label: "VERIFIED",   color: "text-emerald-400", icon: <CheckCircle2 size={10} /> },
-  unverified: { label: "UNVERIFIED", color: "text-slate-400",   icon: <Clock size={10} /> },
-  downgraded: { label: "DOWNGRADED", color: "text-yellow-400",  icon: <AlertTriangle size={10} /> },
-  rejected:   { label: "REJECTED",   color: "text-red-400",     icon: <XCircle size={10} /> },
+const VERIFIED_CONFIG: Record<
+  VerifiedStatus,
+  { label: string; color: string; icon: React.ReactNode }
+> = {
+  verified: {
+    label: "VERIFIED",
+    color: "text-emerald-400",
+    icon: <CheckCircle2 size={10} />,
+  },
+  unverified: {
+    label: "UNVERIFIED",
+    color: "text-slate-400",
+    icon: <Clock size={10} />,
+  },
+  downgraded: {
+    label: "DOWNGRADED",
+    color: "text-yellow-400",
+    icon: <AlertTriangle size={10} />,
+  },
+  rejected: {
+    label: "REJECTED",
+    color: "text-red-400",
+    icon: <XCircle size={10} />,
+  },
 };
 
 const SOURCE_CONFIG: Record<SourceLabel, { label: string; color: string }> = {
-  FACT:        { label: "FACT",        color: "text-emerald-400" },
-  INFERENCE:   { label: "INFERENCE",   color: "text-yellow-400" },
-  UNVERIFIED:  { label: "UNVERIFIED",  color: "text-slate-400" },
+  FACT: { label: "FACT", color: "text-emerald-400" },
+  INFERENCE: { label: "INFERENCE", color: "text-yellow-400" },
+  UNVERIFIED: { label: "UNVERIFIED", color: "text-slate-400" },
   LLM_SUMMARY: { label: "LLM SUMMARY", color: "text-purple-400" },
 };
 
-const AGENT_V2_CONFIG: Record<string, { name: string; icon: React.ReactNode; description: string }> = {
-  repository:   { name: "Repository Intelligence", icon: <Target size={14} />,    description: "Languages, frameworks, entrypoints, databases" },
-  architecture: { name: "Architecture Analyzer",   icon: <Layers size={14} />,    description: "Layers, violations, circular deps, coupling" },
-  dependency:   { name: "Dependency + Blast Radius", icon: <GitBranch size={14} />, description: "Fan-in, fan-out, blast radius from real graph" },
-  workflow:     { name: "Workflow Tracer",          icon: <Workflow size={14} />,  description: "HTTP routes traced with STATIC/UNVERIFIED labels" },
-  reliability:  { name: "Reliability Check",        icon: <Server size={14} />,    description: "Tests, CI, Docker, silent exceptions" },
-  security:     { name: "Security Scanner",         icon: <Lock size={14} />,      description: "Hardcoded secrets, SQL injection, CORS, JWT" },
-  performance:  { name: "Performance Analyzer",     icon: <Zap size={14} />,       description: "N+1 queries, blocking I/O, unbounded queries" },
-  quality:      { name: "Quality Analyzer",         icon: <BarChart3 size={14} />, description: "Untested files, complexity, dead code" },
-  objective:    { name: "Objective & Anchors",      icon: <Search size={14} />,    description: "User-defined analysis objective with code evidence" },
+const AGENT_V2_CONFIG: Record<
+  string,
+  { name: string; icon: React.ReactNode; description: string }
+> = {
+  repository: {
+    name: "Repository Intelligence",
+    icon: <Target size={14} />,
+    description: "Languages, frameworks, entrypoints, databases",
+  },
+  architecture: {
+    name: "Architecture Analyzer",
+    icon: <Layers size={14} />,
+    description: "Layers, violations, circular deps, coupling",
+  },
+  dependency: {
+    name: "Dependency + Blast Radius",
+    icon: <GitBranch size={14} />,
+    description: "Fan-in, fan-out, blast radius from real graph",
+  },
+  workflow: {
+    name: "Workflow Tracer",
+    icon: <Workflow size={14} />,
+    description: "HTTP routes traced with STATIC/UNVERIFIED labels",
+  },
+  reliability: {
+    name: "Reliability Check",
+    icon: <Server size={14} />,
+    description: "Tests, CI, Docker, silent exceptions",
+  },
+  security: {
+    name: "Security Scanner",
+    icon: <Lock size={14} />,
+    description: "Hardcoded secrets, SQL injection, CORS, JWT",
+  },
+  performance: {
+    name: "Performance Analyzer",
+    icon: <Zap size={14} />,
+    description: "N+1 queries, blocking I/O, unbounded queries",
+  },
+  quality: {
+    name: "Quality Analyzer",
+    icon: <BarChart3 size={14} />,
+    description: "Untested files, complexity, dead code",
+  },
+  objective: {
+    name: "Objective & Anchors",
+    icon: <Search size={14} />,
+    description: "User-defined analysis objective with code evidence",
+  },
 };
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -107,7 +217,8 @@ const AGENT_V2_CONFIG: Record<string, { name: string; icon: React.ReactNode; des
 function SeverityBar({ counts }: { counts: Record<string, number> }) {
   const order: Severity[] = ["critical", "high", "medium", "low", "info"];
   const total = order.reduce((s, k) => s + (counts[k] || 0), 0);
-  if (total === 0) return <span className="text-xs text-slate-500">No findings</span>;
+  if (total === 0)
+    return <span className="text-xs text-slate-500">No findings</span>;
   return (
     <div className="flex items-center gap-2">
       {order.map((sev) => {
@@ -115,7 +226,10 @@ function SeverityBar({ counts }: { counts: Record<string, number> }) {
         if (count === 0) return null;
         const cfg = SEVERITY_CONFIG[sev];
         return (
-          <span key={sev} className={`flex items-center gap-1 text-[10px] font-semibold ${cfg.color}`}>
+          <span
+            key={sev}
+            className={`flex items-center gap-1 text-[10px] font-semibold ${cfg.color}`}
+          >
             <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
             {count}
           </span>
@@ -129,7 +243,9 @@ function SeverityBar({ counts }: { counts: Record<string, number> }) {
 function SourceBadge({ label }: { label: SourceLabel }) {
   const cfg = SOURCE_CONFIG[label] || SOURCE_CONFIG.UNVERIFIED;
   return (
-    <span className={`text-[9px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded border border-current/20 ${cfg.color}`}>
+    <span
+      className={`text-[9px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded border border-current/20 ${cfg.color}`}
+    >
       {cfg.label}
     </span>
   );
@@ -138,7 +254,9 @@ function SourceBadge({ label }: { label: SourceLabel }) {
 function VerifiedBadge({ status }: { status: VerifiedStatus }) {
   const cfg = VERIFIED_CONFIG[status] || VERIFIED_CONFIG.unverified;
   return (
-    <span className={`flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-widest ${cfg.color}`}>
+    <span
+      className={`flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-widest ${cfg.color}`}
+    >
       {cfg.icon}
       {cfg.label}
     </span>
@@ -148,7 +266,9 @@ function VerifiedBadge({ status }: { status: VerifiedStatus }) {
 function SeverityBadge({ severity }: { severity: Severity }) {
   const cfg = SEVERITY_CONFIG[severity] || SEVERITY_CONFIG.info;
   return (
-    <span className={`text-[9px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded border ${cfg.bg} ${cfg.color}`}>
+    <span
+      className={`text-[9px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded border ${cfg.bg} ${cfg.color}`}
+    >
       {cfg.label}
     </span>
   );
@@ -159,7 +279,9 @@ function FindingCard({ finding }: { finding: Finding }) {
   if (finding.verified === "rejected") return null;
 
   return (
-    <div className={`border rounded-lg overflow-hidden ${finding.verified === "verified" ? "border-white/10" : "border-white/5"}`}>
+    <div
+      className={`border rounded-lg overflow-hidden ${finding.verified === "verified" ? "border-white/10" : "border-white/5"}`}
+    >
       {/* Header */}
       <button
         onClick={() => setExpanded(!expanded)}
@@ -178,7 +300,17 @@ function FindingCard({ finding }: { finding: Finding }) {
             {finding.finding}
           </p>
         </div>
-        {expanded ? <ChevronDown size={12} className="text-slate-400 mt-1 flex-shrink-0" /> : <ChevronRight size={12} className="text-slate-400 mt-1 flex-shrink-0" />}
+        {expanded ? (
+          <ChevronDown
+            size={12}
+            className="text-slate-400 mt-1 flex-shrink-0"
+          />
+        ) : (
+          <ChevronRight
+            size={12}
+            className="text-slate-400 mt-1 flex-shrink-0"
+          />
+        )}
       </button>
 
       {/* Expanded body */}
@@ -186,28 +318,43 @@ function FindingCard({ finding }: { finding: Finding }) {
         <div className="border-t border-white/5 p-3 space-y-3 bg-black/20">
           {/* Impact */}
           <div>
-            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">Impact</p>
+            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+              Impact
+            </p>
             <p className="text-xs text-slate-300">{finding.impact}</p>
           </div>
 
           {/* Recommendation */}
           <div>
-            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">Recommendation</p>
+            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+              Recommendation
+            </p>
             <p className="text-xs text-slate-300">{finding.recommendation}</p>
           </div>
 
           {/* Evidence */}
           {finding.evidence?.length > 0 && (
             <div>
-              <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Evidence</p>
+              <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                Evidence
+              </p>
               {finding.evidence.map((ev, i) => (
-                <div key={i} className="bg-black/30 rounded p-2 mb-1.5 border border-white/5">
+                <div
+                  key={i}
+                  className="bg-black/30 rounded p-2 mb-1.5 border border-white/5"
+                >
                   <div className="flex items-center gap-2 mb-1">
-                    <FileCode size={10} className="text-slate-400 flex-shrink-0" />
-                    <span className="text-[10px] text-blue-400 font-mono truncate">{ev.file}</span>
+                    <FileCode
+                      size={10}
+                      className="text-slate-400 flex-shrink-0"
+                    />
+                    <span className="text-[10px] text-blue-400 font-mono truncate">
+                      {ev.file}
+                    </span>
                     {ev.start_line > 0 && (
                       <span className="text-[9px] text-slate-500 flex-shrink-0">
-                        L{ev.start_line}{ev.end_line !== ev.start_line ? `–${ev.end_line}` : ""}
+                        L{ev.start_line}
+                        {ev.end_line !== ev.start_line ? `–${ev.end_line}` : ""}
                       </span>
                     )}
                   </div>
@@ -216,7 +363,9 @@ function FindingCard({ finding }: { finding: Finding }) {
                       {ev.snippet}
                     </pre>
                   )}
-                  <p className="text-[10px] text-slate-400 mt-1 italic">{ev.reason}</p>
+                  <p className="text-[10px] text-slate-400 mt-1 italic">
+                    {ev.reason}
+                  </p>
                 </div>
               ))}
             </div>
@@ -226,7 +375,10 @@ function FindingCard({ finding }: { finding: Finding }) {
           {finding.tags?.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {finding.tags.map((tag) => (
-                <span key={tag} className="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.04] text-slate-400 border border-white/5">
+                <span
+                  key={tag}
+                  className="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.04] text-slate-400 border border-white/5"
+                >
                   {tag}
                 </span>
               ))}
@@ -245,10 +397,18 @@ function FindingCard({ finding }: { finding: Finding }) {
   );
 }
 
-function AgentV2Panel({ agentKey, result }: { agentKey: string; result: V2AgentResult }) {
+function AgentV2Panel({
+  agentKey,
+  result,
+}: {
+  agentKey: string;
+  result: V2AgentResult;
+}) {
   const [expanded, setExpanded] = useState(false);
   const cfg = AGENT_V2_CONFIG[agentKey];
-  const findings = (result.findings || []).filter((f) => f.verified !== "rejected");
+  const findings = (result.findings || []).filter(
+    (f) => f.verified !== "rejected"
+  );
   const counts = result.severity_counts || {};
   const total = findings.length;
   const isError = result.status === "error" || result.status === "timeout";
@@ -264,18 +424,28 @@ function AgentV2Panel({ agentKey, result }: { agentKey: string; result: V2AgentR
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-0.5">
-            <span className="text-sm font-semibold text-slate-100">{cfg?.name || agentKey}</span>
+            <span className="text-sm font-semibold text-slate-100">
+              {cfg?.name || agentKey}
+            </span>
             {isError ? (
-              <span className="text-[9px] font-bold uppercase text-red-400">ERROR</span>
+              <span className="text-[9px] font-bold uppercase text-red-400">
+                ERROR
+              </span>
             ) : (
-              <span className="text-[9px] font-bold uppercase text-emerald-400">DONE</span>
+              <span className="text-[9px] font-bold uppercase text-emerald-400">
+                DONE
+              </span>
             )}
           </div>
           <p className="text-[11px] text-slate-400">{cfg?.description}</p>
         </div>
         <div className="flex items-center gap-3 flex-shrink-0">
           {!isError && <SeverityBar counts={counts} />}
-          {expanded ? <ChevronDown size={14} className="text-slate-400" /> : <ChevronRight size={14} className="text-slate-400" />}
+          {expanded ? (
+            <ChevronDown size={14} className="text-slate-400" />
+          ) : (
+            <ChevronRight size={14} className="text-slate-400" />
+          )}
         </div>
       </button>
 
@@ -304,7 +474,9 @@ function AgentV2Panel({ agentKey, result }: { agentKey: string; result: V2AgentR
 
           {/* All agents: show findings */}
           {findings.length === 0 && !isError && (
-            <p className="text-xs text-slate-500 text-center py-3">No actionable findings</p>
+            <p className="text-xs text-slate-500 text-center py-3">
+              No actionable findings
+            </p>
           )}
           {findings.slice(0, 15).map((f) => (
             <FindingCard key={f.id} finding={f} />
@@ -330,10 +502,15 @@ function RepositoryIntelligencePanel({ result }: { result: V2AgentResult }) {
     <div className="space-y-3 mb-3">
       {langs.length > 0 && (
         <div>
-          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Languages</p>
+          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+            Languages
+          </p>
           <div className="flex flex-wrap gap-1.5">
             {langs.map((l) => (
-              <span key={l.name} className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-300">
+              <span
+                key={l.name}
+                className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-300"
+              >
                 {l.name} {l.pct}%
               </span>
             ))}
@@ -342,13 +519,24 @@ function RepositoryIntelligencePanel({ result }: { result: V2AgentResult }) {
       )}
       {frameworks.length > 0 && (
         <div>
-          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Frameworks <span className="text-slate-500">(evidence-backed)</span></p>
+          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+            Frameworks <span className="text-slate-500">(evidence-backed)</span>
+          </p>
           <div className="space-y-1">
             {frameworks.slice(0, 6).map((fw) => (
-              <div key={fw.name} className="flex items-center gap-2 text-[10px]">
-                <span className="text-slate-200 font-medium w-24">{fw.name}</span>
-                <span className="text-slate-500 font-mono truncate">{fw.evidence_file}:{fw.evidence_line}</span>
-                <span className="text-emerald-400 ml-auto">{fw.confidence}%</span>
+              <div
+                key={fw.name}
+                className="flex items-center gap-2 text-[10px]"
+              >
+                <span className="text-slate-200 font-medium w-24">
+                  {fw.name}
+                </span>
+                <span className="text-slate-500 font-mono truncate">
+                  {fw.evidence_file}:{fw.evidence_line}
+                </span>
+                <span className="text-emerald-400 ml-auto">
+                  {fw.confidence}%
+                </span>
               </div>
             ))}
           </div>
@@ -356,10 +544,15 @@ function RepositoryIntelligencePanel({ result }: { result: V2AgentResult }) {
       )}
       {databases.length > 0 && (
         <div>
-          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Databases</p>
+          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+            Databases
+          </p>
           <div className="flex flex-wrap gap-1.5">
             {databases.map((db) => (
-              <span key={db.name} className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/10 border border-purple-500/20 text-purple-300">
+              <span
+                key={db.name}
+                className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/10 border border-purple-500/20 text-purple-300"
+              >
                 {db.name}
               </span>
             ))}
@@ -368,13 +561,20 @@ function RepositoryIntelligencePanel({ result }: { result: V2AgentResult }) {
       )}
       {entrypoints.length > 0 && (
         <div>
-          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Entrypoints</p>
+          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+            Entrypoints
+          </p>
           <div className="space-y-1">
             {entrypoints.slice(0, 4).map((ep, i) => (
-              <div key={i} className="text-[10px] font-mono text-slate-300 flex items-center gap-2">
+              <div
+                key={i}
+                className="text-[10px] font-mono text-slate-300 flex items-center gap-2"
+              >
                 <Terminal size={9} className="text-slate-400 flex-shrink-0" />
                 <span className="truncate">{ep.path}</span>
-                <span className="text-slate-500 text-[9px] flex-shrink-0">{ep.type}</span>
+                <span className="text-slate-500 text-[9px] flex-shrink-0">
+                  {ep.type}
+                </span>
               </div>
             ))}
           </div>
@@ -389,14 +589,20 @@ function ReliabilityChecksPanel({ result }: { result: V2AgentResult }) {
   const overall: string = result.overall || "UNKNOWN";
 
   const overallColor =
-    overall === "HEALTHY" ? "text-emerald-400" :
-    overall === "DEGRADED" ? "text-yellow-400" :
-    overall === "BROKEN" ? "text-red-400" : "text-slate-400";
+    overall === "HEALTHY"
+      ? "text-emerald-400"
+      : overall === "DEGRADED"
+        ? "text-yellow-400"
+        : overall === "BROKEN"
+          ? "text-red-400"
+          : "text-slate-400";
 
   const statusIcon = (s: string) => {
-    if (s === "PASS") return <CheckCircle2 size={10} className="text-emerald-400" />;
+    if (s === "PASS")
+      return <CheckCircle2 size={10} className="text-emerald-400" />;
     if (s === "FAIL") return <XCircle size={10} className="text-red-400" />;
-    if (s === "WARN") return <AlertTriangle size={10} className="text-yellow-400" />;
+    if (s === "WARN")
+      return <AlertTriangle size={10} className="text-yellow-400" />;
     return <Clock size={10} className="text-slate-400" />;
   };
 
@@ -415,7 +621,9 @@ function ReliabilityChecksPanel({ result }: { result: V2AgentResult }) {
                 <span className="text-slate-500 ml-2">{c.evidence}</span>
               )}
               {c.status === "SANDBOX_UNAVAILABLE" && (
-                <span className="text-slate-600 ml-2 italic">sandbox unavailable</span>
+                <span className="text-slate-600 ml-2 italic">
+                  sandbox unavailable
+                </span>
               )}
             </div>
           </div>
@@ -443,20 +651,33 @@ function WorkflowPanel({ result }: { result: V2AgentResult }) {
         <div key={wf.id} className="border border-white/5 rounded-lg p-2.5">
           <div className="flex items-center gap-2 mb-2">
             <Workflow size={10} className="text-slate-400" />
-            <span className="text-[11px] font-semibold text-slate-200">{wf.name}</span>
-            <span className={`text-[9px] ml-auto font-bold uppercase ${
-              wf.confidence === "high" ? "text-emerald-400" :
-              wf.confidence === "medium" ? "text-yellow-400" : "text-red-400"
-            }`}>
+            <span className="text-[11px] font-semibold text-slate-200">
+              {wf.name}
+            </span>
+            <span
+              className={`text-[9px] ml-auto font-bold uppercase ${
+                wf.confidence === "high"
+                  ? "text-emerald-400"
+                  : wf.confidence === "medium"
+                    ? "text-yellow-400"
+                    : "text-red-400"
+              }`}
+            >
               {wf.confidence} confidence
             </span>
           </div>
           <div className="space-y-1">
             {(wf.steps || []).slice(0, 6).map((step: any, i: number) => (
               <div key={i} className="flex items-center gap-2 text-[10px]">
-                <span className="text-slate-600 w-4 flex-shrink-0">{step.step}.</span>
-                <span className="font-mono text-slate-300 truncate flex-1">{step.file?.split("/").slice(-2).join("/")}</span>
-                <span className={`text-[9px] font-bold flex-shrink-0 ${evTypeColor(step.evidence_type)}`}>
+                <span className="text-slate-600 w-4 flex-shrink-0">
+                  {step.step}.
+                </span>
+                <span className="font-mono text-slate-300 truncate flex-1">
+                  {step.file?.split("/").slice(-2).join("/")}
+                </span>
+                <span
+                  className={`text-[9px] font-bold flex-shrink-0 ${evTypeColor(step.evidence_type)}`}
+                >
                   {step.evidence_type}
                 </span>
               </div>
@@ -465,10 +686,13 @@ function WorkflowPanel({ result }: { result: V2AgentResult }) {
         </div>
       ))}
       {workflows.length > 5 && (
-        <p className="text-[10px] text-slate-500 text-center">+{workflows.length - 5} more workflows</p>
+        <p className="text-[10px] text-slate-500 text-center">
+          +{workflows.length - 5} more workflows
+        </p>
       )}
       <p className="text-[9px] text-slate-600 italic">
-        STATIC_IMPORT = code-verified · ROUTE_DEFINED = code-verified · UNVERIFIED = inferred only
+        STATIC_IMPORT = code-verified · ROUTE_DEFINED = code-verified ·
+        UNVERIFIED = inferred only
       </p>
     </div>
   );
@@ -476,25 +700,28 @@ function WorkflowPanel({ result }: { result: V2AgentResult }) {
 
 function AnalysisStatusPanel({ status }: { status: AnalysisStatus }) {
   const checks: [string, string | undefined][] = [
-    ["Repository scan",      status.repository_scan],
-    ["Dependency graph",     status.dependency_graph],
-    ["Workflow analysis",    status.workflow_analysis],
-    ["Security scan",        status.security_scan],
-    ["Performance scan",     status.performance_scan],
-    ["Reliability check",    status.reliability_check],
-    ["Quality analysis",     status.quality_analysis],
-    ["Critic verification",  status.critic_verification],
-    ["LLM synthesis",        status.llm_synthesis],
+    ["Repository scan", status.repository_scan],
+    ["Dependency graph", status.dependency_graph],
+    ["Workflow analysis", status.workflow_analysis],
+    ["Security scan", status.security_scan],
+    ["Performance scan", status.performance_scan],
+    ["Reliability check", status.reliability_check],
+    ["Quality analysis", status.quality_analysis],
+    ["Critic verification", status.critic_verification],
+    ["LLM synthesis", status.llm_synthesis],
   ];
 
   return (
     <div className="border border-white/10 rounded-xl p-4 bg-white/[0.02]">
-      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">Analysis Status</p>
+      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">
+        Analysis Status
+      </p>
       <div className="space-y-1.5">
         {checks.map(([label, state]) => {
           const isOk = state === "completed";
           const isDegraded = state === "degraded";
-          const isErr = state === "error" || state === "timeout" || state === "failed";
+          const isErr =
+            state === "error" || state === "timeout" || state === "failed";
           return (
             <div key={label} className="flex items-center justify-between">
               <span className="text-[11px] text-slate-300">{label}</span>
@@ -505,9 +732,13 @@ function AnalysisStatusPanel({ status }: { status: AnalysisStatus }) {
               ) : isDegraded ? (
                 <span className="text-[10px] font-semibold text-yellow-400 flex items-center gap-1">
                   <AlertTriangle size={10} /> Degraded
-                  {state === "degraded" && status.llm_model && label === "LLM synthesis" && (
-                    <span className="text-[9px] text-slate-500 ml-1">({status.llm_model})</span>
-                  )}
+                  {state === "degraded" &&
+                    status.llm_model &&
+                    label === "LLM synthesis" && (
+                      <span className="text-[9px] text-slate-500 ml-1">
+                        ({status.llm_model})
+                      </span>
+                    )}
                 </span>
               ) : isErr ? (
                 <span className="text-[10px] font-semibold text-red-400 flex items-center gap-1">
@@ -538,14 +769,34 @@ function CriticSummaryPanel({ critic }: { critic: any }) {
       </p>
       <div className="grid grid-cols-4 gap-2">
         {[
-          { label: "Verified", value: critic.verified_count, color: "text-emerald-400" },
-          { label: "Downgraded", value: critic.downgraded_count, color: "text-yellow-400" },
-          { label: "Rejected", value: critic.rejected_count, color: "text-red-400" },
-          { label: "Unverified", value: critic.unverified_count, color: "text-slate-400" },
+          {
+            label: "Verified",
+            value: critic.verified_count,
+            color: "text-emerald-400",
+          },
+          {
+            label: "Downgraded",
+            value: critic.downgraded_count,
+            color: "text-yellow-400",
+          },
+          {
+            label: "Rejected",
+            value: critic.rejected_count,
+            color: "text-red-400",
+          },
+          {
+            label: "Unverified",
+            value: critic.unverified_count,
+            color: "text-slate-400",
+          },
         ].map((item) => (
           <div key={item.label} className="text-center">
-            <div className={`text-xl font-bold ${item.color}`}>{item.value ?? 0}</div>
-            <div className="text-[9px] text-slate-500 uppercase">{item.label}</div>
+            <div className={`text-xl font-bold ${item.color}`}>
+              {item.value ?? 0}
+            </div>
+            <div className="text-[9px] text-slate-500 uppercase">
+              {item.label}
+            </div>
           </div>
         ))}
       </div>
@@ -577,7 +828,7 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
       setData(result);
       if (result?.status === "running") {
         if (!pollStartTime.current) {
-            pollStartTime.current = Date.now();
+          pollStartTime.current = Date.now();
         }
         if (Date.now() - pollStartTime.current > 180000) {
           // 3 minute watchdog
@@ -590,7 +841,7 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
           setRunning(true);
           // Auto-start polling if not already polling
           if (!pollRef.current) {
-              pollRef.current = setInterval(fetchData, 4000);
+            pollRef.current = setInterval(fetchData, 4000);
           }
         }
       } else {
@@ -609,8 +860,8 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
     fetchData();
     return () => {
       if (pollRef.current) {
-          clearInterval(pollRef.current);
-          pollRef.current = null;
+        clearInterval(pollRef.current);
+        pollRef.current = null;
       }
     };
   }, [fetchData]);
@@ -690,7 +941,8 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
     }
   };
 
-  const v2Results: Record<string, V2AgentResult> = (data as any)?.agents_v2 || {};
+  const v2Results: Record<string, V2AgentResult> =
+    (data as any)?.agents_v2 || {};
   const analysisStatus: AnalysisStatus = (data as any)?.analysis_status || {};
   const criticResult = (data as any)?.critic;
   const statusStr = String(data?.status || "idle");
@@ -699,11 +951,16 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
   const isFailed = statusStr === "failed";
   const isCancelled = statusStr === "cancelled";
   const isTimedOut = statusStr === "timed_out";
-  const hasResults = isCompleted || isPartial || ((isFailed || isTimedOut || isCancelled) && Object.keys(v2Results).length > 0);
+  const hasResults =
+    isCompleted ||
+    isPartial ||
+    ((isFailed || isTimedOut || isCancelled) &&
+      Object.keys(v2Results).length > 0);
   const progress = (data as any)?.progress;
 
   const totalFindings = Object.values(v2Results).reduce(
-    (sum, r) => sum + (r.findings_count || r.findings?.length || 0), 0
+    (sum, r) => sum + (r.findings_count || r.findings?.length || 0),
+    0
   );
   const allSeverityCounts: Record<string, number> = {};
   Object.values(v2Results).forEach((r) => {
@@ -720,9 +977,12 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
           <Brain size={16} className="text-violet-400" />
         </div>
         <div className="flex-1">
-          <h2 className="text-sm font-bold text-slate-100">Agent Intelligence Center</h2>
+          <h2 className="text-sm font-bold text-slate-100">
+            Agent Intelligence Center
+          </h2>
           <p className="text-[11px] text-slate-400">
-            8 specialized agents · evidence-backed findings · Critic verification
+            8 specialized agents · evidence-backed findings · Critic
+            verification
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -763,7 +1023,11 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
             disabled={running || loading}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 hover:bg-violet-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
-            {loading ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+            {loading ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Play size={12} />
+            )}
             {running ? "Running…" : "Run Analysis"}
           </button>
         </div>
@@ -795,7 +1059,9 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
       {/* Summary bar */}
       {hasResults && totalFindings > 0 && (
         <div className="border-b border-white/5 px-4 py-2.5 flex items-center gap-4">
-          <span className="text-xs font-semibold text-slate-300">{totalFindings} total findings</span>
+          <span className="text-xs font-semibold text-slate-300">
+            {totalFindings} total findings
+          </span>
           <SeverityBar counts={allSeverityCounts} />
           {criticResult?.verified_count !== undefined && (
             <span className="text-[10px] text-emerald-400 ml-auto flex items-center gap-1">
@@ -813,16 +1079,21 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
             <div className="w-14 h-14 rounded-2xl bg-violet-500/10 flex items-center justify-center mb-4">
               <Bot size={28} className="text-violet-400" />
             </div>
-            <h3 className="text-base font-semibold text-slate-200 mb-2">No analysis yet</h3>
+            <h3 className="text-base font-semibold text-slate-200 mb-2">
+              No analysis yet
+            </h3>
             <p className="text-sm text-slate-400 max-w-xs mb-5">
-              Run the Agent System V2 to get evidence-backed findings from 8 specialized agents.
+              Run the Agent System V2 to get evidence-backed findings from 8
+              specialized agents.
             </p>
             <button
               onClick={() => handleRun(true)}
               className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-violet-600 hover:bg-violet-500 transition-colors"
             >
               <Play size={14} />
-              {isCancelled || isTimedOut || isFailed ? "Retry Analysis" : "Run Analysis"}
+              {isCancelled || isTimedOut || isFailed
+                ? "Retry Analysis"
+                : "Run Analysis"}
             </button>
           </div>
         )}
@@ -831,17 +1102,23 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
           <div className="flex flex-col items-center justify-center h-48 gap-3">
             <Loader2 size={24} className="animate-spin text-violet-400" />
             <p className="text-sm text-slate-400">
-              {progress ? `Running ${progress.completed_agents + progress.failed_agents} / ${progress.total_agents} agents…` : "Running 8 specialized agents…"}
+              {progress
+                ? `Running ${progress.completed_agents + progress.failed_agents} / ${progress.total_agents} agents…`
+                : "Running 8 specialized agents…"}
             </p>
             {progress && (
               <div className="w-48 h-1.5 bg-white/10 rounded-full overflow-hidden mt-1">
-                <div 
-                  className="h-full bg-violet-500 transition-all duration-300" 
-                  style={{ width: `${((progress.completed_agents + progress.failed_agents) / progress.total_agents) * 100}%` }} 
+                <div
+                  className="h-full bg-violet-500 transition-all duration-300"
+                  style={{
+                    width: `${((progress.completed_agents + progress.failed_agents) / progress.total_agents) * 100}%`,
+                  }}
                 />
               </div>
             )}
-            <p className="text-xs text-slate-500 mt-2">This typically takes 15–45 seconds</p>
+            <p className="text-xs text-slate-500 mt-2">
+              This typically takes 15–45 seconds
+            </p>
           </div>
         )}
 
@@ -851,7 +1128,9 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
               <div className="border border-orange-500/30 rounded-xl p-3 bg-orange-500/10 text-xs text-orange-400 flex items-start gap-2 mb-3">
                 <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
                 <span>
-                  Analysis completed partially. Some agents timed out or failed — incomplete runs are never marked complete. Click Retry to re-run.
+                  Analysis completed partially. Some agents timed out or failed
+                  — incomplete runs are never marked complete. Click Retry to
+                  re-run.
                 </span>
               </div>
             )}
@@ -859,7 +1138,8 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
               <div className="border border-amber-500/30 rounded-xl p-3 bg-amber-500/10 text-xs text-amber-300 flex items-start gap-2 mb-3">
                 <Clock size={14} className="mt-0.5 flex-shrink-0" />
                 <span>
-                  {(data as any)?.error || "Analysis timed out or was interrupted. Click Retry to run again."}
+                  {(data as any)?.error ||
+                    "Analysis timed out or was interrupted. Click Retry to run again."}
                 </span>
               </div>
             )}
@@ -867,19 +1147,18 @@ export default function AgentsCommandCenterV2({ repoId }: { repoId: string }) {
               <div className="border border-slate-500/30 rounded-xl p-3 bg-slate-500/10 text-xs text-slate-300 flex items-start gap-2 mb-3">
                 <XCircle size={14} className="mt-0.5 flex-shrink-0" />
                 <span>
-                  Analysis was cancelled before completion. Click Retry or Run Analysis to start a new run.
+                  Analysis was cancelled before completion. Click Retry or Run
+                  Analysis to start a new run.
                 </span>
               </div>
             )}
             {isFailed && (
               <div className="border border-red-500/30 rounded-xl p-3 bg-red-500/10 text-xs text-red-400 flex items-start gap-2 mb-3">
                 <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
-                <span>
-                  Analysis failed. Click Retry to run again.
-                </span>
+                <span>Analysis failed. Click Retry to run again.</span>
               </div>
             )}
-            
+
             {/* Analysis Status */}
             <AnalysisStatusPanel status={analysisStatus} />
 

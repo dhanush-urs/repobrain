@@ -53,8 +53,13 @@ function StatValue({
       </div>
     );
   }
-  if (isIndexing && indexingLabel) return <IndexingLabel text={indexingLabel} />;
-  return <div className="text-[14px] font-bold truncate text-[#71717A]/40 mt-0.5">—</div>;
+  if (isIndexing && indexingLabel)
+    return <IndexingLabel text={indexingLabel} />;
+  return (
+    <div className="text-[14px] font-bold truncate text-[#71717A]/40 mt-0.5">
+      —
+    </div>
+  );
 }
 
 // ── Stat card ─────────────────────────────────────────────────────────────────
@@ -104,8 +109,8 @@ export function RepoSummaryGrid({ repo, overviewInsights, isIndexing }: Props) {
   const framework = isIndexing
     ? null
     : overviewInsights?.primaryFramework != null
-    ? overviewInsights.primaryFramework
-    : sanitizeFramework(repo.framework);
+      ? overviewInsights.primaryFramework
+      : sanitizeFramework(repo.framework);
 
   const status = repo.status || "unknown";
 
@@ -122,7 +127,7 @@ export function RepoSummaryGrid({ repo, overviewInsights, isIndexing }: Props) {
     : resolvedTotalFiles || 0;
   const analyzedCount = isDetailedInsightsAvailable
     ? overviewInsights!.analyzedSourceFiles!
-    : insightsTotalFiles ?? totalCount;
+    : (insightsTotalFiles ?? totalCount);
   const ignoredCount = isDetailedInsightsAvailable
     ? overviewInsights!.excludedFiles!
     : Math.max(0, totalCount - analyzedCount);

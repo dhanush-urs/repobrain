@@ -26,7 +26,17 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
 
   const isProcessing = useMemo(() => {
     const s = (currentStatus || "").toLowerCase();
-    return ["queued", "cloning", "scanning", "running", "parsing", "indexing", "embedding", "finalizing", "processing"].includes(s);
+    return [
+      "queued",
+      "cloning",
+      "scanning",
+      "running",
+      "parsing",
+      "indexing",
+      "embedding",
+      "finalizing",
+      "processing",
+    ].includes(s);
   }, [currentStatus]);
 
   useEffect(() => {
@@ -43,7 +53,9 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
           if (jobsRes.items && jobsRes.items.length > 0) {
             setMessage(jobsRes.items[0].message || "Processing...");
           }
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
 
         if (latest && latest.status !== currentStatus) {
           router.refresh();
@@ -51,7 +63,9 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
         if (latest) {
           setRepo(latest);
         }
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }
 
     if (isProcessing) {
@@ -76,7 +90,9 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
       router.push("/repos");
       router.refresh();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Failed to delete repository.");
+      setDeleteError(
+        err instanceof Error ? err.message : "Failed to delete repository."
+      );
       setDeleting(false);
     }
   }
@@ -93,7 +109,10 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
           </div>
           {!confirmOpen ? (
             <button
-              onClick={() => { setConfirmOpen(true); setDeleteError(null); }}
+              onClick={() => {
+                setConfirmOpen(true);
+                setDeleteError(null);
+              }}
               className="inline-flex items-center gap-1.5 rounded-[4px] border border-critical/30 bg-critical/5 px-3 py-1.5 text-meta font-medium text-critical hover:bg-critical/10 transition-colors"
             >
               <Trash2 size={13} />
@@ -110,11 +129,18 @@ export function RepoActions({ repoId, initialStatus = "unknown" }: Props) {
                 disabled={deleting}
                 className="inline-flex items-center gap-1.5 rounded-[4px] bg-critical px-3 py-1.5 text-meta font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
-                {deleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                {deleting ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Trash2 size={13} />
+                )}
                 {deleting ? "Deleting…" : "Confirm Delete"}
               </button>
               <button
-                onClick={() => { setConfirmOpen(false); setDeleteError(null); }}
+                onClick={() => {
+                  setConfirmOpen(false);
+                  setDeleteError(null);
+                }}
                 disabled={deleting}
                 className="rounded-[4px] border border-border px-3 py-1.5 text-meta text-muted hover:text-foreground"
               >

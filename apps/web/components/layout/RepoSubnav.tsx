@@ -5,8 +5,16 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
-  BarChart3, FileCode, Search, GitBranch,
-  Zap, Workflow, Presentation, Bot, MessageSquare, Map,
+  BarChart3,
+  FileCode,
+  Search,
+  GitBranch,
+  Zap,
+  Workflow,
+  Presentation,
+  Bot,
+  MessageSquare,
+  Map,
 } from "lucide-react";
 
 type Props = {
@@ -16,16 +24,48 @@ type Props = {
 };
 
 const NAV_ITEMS = (repoId: string) => [
-  { label: "Overview",    href: `/repos/${repoId}`,             icon: <BarChart3 size={14} /> },
-  { label: "Graph",       href: `/repos/${repoId}/graph`,       icon: <GitBranch size={14} /> },
-  { label: "Agents",      href: `/repos/${repoId}/agents`,      icon: <Bot size={14} /> },
-  { label: "Impact",      href: `/repos/${repoId}/impact`,      icon: <Zap size={14} /> },
-  { label: "Flows",       href: `/repos/${repoId}/flows`,       icon: <Workflow size={14} /> },
-  { label: "Files",       href: `/repos/${repoId}/files`,       icon: <FileCode size={14} /> },
-  { label: "Search",      href: `/repos/${repoId}/search`,      icon: <Search size={14} /> },
-  { label: "Ask Repo",    href: `/repos/${repoId}/ask`,         icon: <MessageSquare size={14} /> },
-  { label: "Blueprint",   href: `/repos/${repoId}/blueprint`,   icon: <Map size={14} /> },
-  { label: "Guided Demo", href: `/repos/${repoId}/guided-demo`, icon: <Presentation size={14} /> },
+  {
+    label: "Overview",
+    href: `/repos/${repoId}`,
+    icon: <BarChart3 size={14} />,
+  },
+  {
+    label: "Graph",
+    href: `/repos/${repoId}/graph`,
+    icon: <GitBranch size={14} />,
+  },
+  { label: "Agents", href: `/repos/${repoId}/agents`, icon: <Bot size={14} /> },
+  { label: "Impact", href: `/repos/${repoId}/impact`, icon: <Zap size={14} /> },
+  {
+    label: "Flows",
+    href: `/repos/${repoId}/flows`,
+    icon: <Workflow size={14} />,
+  },
+  {
+    label: "Files",
+    href: `/repos/${repoId}/files`,
+    icon: <FileCode size={14} />,
+  },
+  {
+    label: "Search",
+    href: `/repos/${repoId}/search`,
+    icon: <Search size={14} />,
+  },
+  {
+    label: "Ask Repo",
+    href: `/repos/${repoId}/ask`,
+    icon: <MessageSquare size={14} />,
+  },
+  {
+    label: "Blueprint",
+    href: `/repos/${repoId}/blueprint`,
+    icon: <Map size={14} />,
+  },
+  {
+    label: "Guided Demo",
+    href: `/repos/${repoId}/guided-demo`,
+    icon: <Presentation size={14} />,
+  },
 ];
 
 function getStatusDot(status: string | null | undefined): string {
@@ -34,7 +74,8 @@ function getStatusDot(status: string | null | undefined): string {
   if (s === "ready" || s === "embedded") return "bg-emerald-400";
   if (s === "failed" || s === "error") return "bg-rose-400";
   if (s === "embedding") return "bg-purple-400 animate-pulse";
-  if (["indexing", "parsing", "cloning"].includes(s)) return "bg-blue-400 animate-pulse";
+  if (["indexing", "parsing", "cloning"].includes(s))
+    return "bg-blue-400 animate-pulse";
   return "bg-slate-500/60";
 }
 
@@ -45,7 +86,11 @@ function getStatusLabel(status: string | null | undefined): string | null {
   return s;
 }
 
-export function RepoSubnav({ repoId, repoStatus, variant = "vertical" }: Props) {
+export function RepoSubnav({
+  repoId,
+  repoStatus,
+  variant = "vertical",
+}: Props) {
   const pathname = usePathname();
   const navItems = NAV_ITEMS(repoId);
   const statusLabel = getStatusLabel(repoStatus);
@@ -71,7 +116,9 @@ export function RepoSubnav({ repoId, repoStatus, variant = "vertical" }: Props) 
                 href={item.href}
                 className={cn(
                   "group relative flex items-center gap-2 px-4 py-3 text-[12px] font-medium transition-minimal whitespace-nowrap",
-                  isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+                  isActive
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
                 )}
               >
                 {item.icon}
@@ -97,7 +144,9 @@ export function RepoSubnav({ repoId, repoStatus, variant = "vertical" }: Props) 
 
         {statusLabel && (
           <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-muted/70">
-            <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", statusDot)} />
+            <span
+              className={cn("h-1.5 w-1.5 rounded-full shrink-0", statusDot)}
+            />
             {statusLabel}
           </span>
         )}
@@ -119,7 +168,12 @@ export function RepoSubnav({ repoId, repoStatus, variant = "vertical" }: Props) 
                 : "text-muted-foreground hover:bg-white/[0.02] hover:text-foreground"
             )}
           >
-            <span className={cn("shrink-0 transition-minimal", isActive ? "text-foreground" : "opacity-50")}>
+            <span
+              className={cn(
+                "shrink-0 transition-minimal",
+                isActive ? "text-foreground" : "opacity-50"
+              )}
+            >
               {item.icon}
             </span>
             <span className="truncate">{item.label}</span>

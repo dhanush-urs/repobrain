@@ -22,7 +22,8 @@ export default async function GuidedDemoPage({ params }: Props) {
           <div>
             <h1 className="text-title">Guided Demo</h1>
             <p className="text-body">
-              Step-by-step architecture walkthrough, execution paths, and viva Q&amp;A for this repository.
+              Step-by-step architecture walkthrough, execution paths, and viva
+              Q&amp;A for this repository.
             </p>
           </div>
         </div>

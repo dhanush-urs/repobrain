@@ -8,7 +8,9 @@ function GraphLoadingFallback() {
     <div className="flex h-full w-full items-center justify-center p-12">
       <div className="flex flex-col items-center gap-4 text-slate-500">
         <Loader2 className="h-6 w-6 animate-spin text-indigo-500/50" />
-        <span className="text-sm font-medium">Loading visualization engine...</span>
+        <span className="text-sm font-medium">
+          Loading visualization engine...
+        </span>
       </div>
     </div>
   );

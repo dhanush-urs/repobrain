@@ -6,7 +6,9 @@ export default function RepoLoadingState() {
       <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-white/5 bg-slate-900/50 text-indigo-500/60 shadow-inner">
         <Clock size={20} className="animate-pulse" />
       </div>
-      <div className="text-sm font-medium text-slate-400">Loading module...</div>
+      <div className="text-sm font-medium text-slate-400">
+        Loading module...
+      </div>
     </div>
   );
 }

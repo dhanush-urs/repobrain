@@ -17,7 +17,8 @@ import type { Repository, OverviewInsights } from "@/lib/types";
 function deepFreeze<T extends object>(obj: T): T {
   Object.keys(obj).forEach((prop) => {
     const val = (obj as any)[prop];
-    if (val && typeof val === "object" && !Object.isFrozen(val)) deepFreeze(val);
+    if (val && typeof val === "object" && !Object.isFrozen(val))
+      deepFreeze(val);
   });
   return Object.freeze(obj);
 }
@@ -38,38 +39,57 @@ type Props = {
 function normalizeInsights(raw: any): OverviewInsights | null {
   if (!raw || typeof raw !== "object") return null;
   return {
-    totalFiles:              typeof raw.totalFiles === "number" ? raw.totalFiles : 0,
-    totalRepositoryFiles:    raw.totalRepositoryFiles,
-    analyzedSourceFiles:     raw.analyzedSourceFiles,
-    excludedFiles:           raw.excludedFiles,
-    failedFiles:             raw.failedFiles ?? 0,
-    excludedFilesDetails:    Array.isArray(raw.excludedFilesDetails) ? raw.excludedFilesDetails : [],
-    primaryFramework:        typeof raw.primaryFramework === "string" ? raw.primaryFramework : null,
-    architectureMode:        typeof raw.architectureMode === "string" ? raw.architectureMode : null,
-    analysisConfidence:      typeof raw.analysisConfidence === "string" ? raw.analysisConfidence : null,
-    languages:               Array.isArray(raw.languages) ? raw.languages : [],
+    totalFiles: typeof raw.totalFiles === "number" ? raw.totalFiles : 0,
+    totalRepositoryFiles: raw.totalRepositoryFiles,
+    analyzedSourceFiles: raw.analyzedSourceFiles,
+    excludedFiles: raw.excludedFiles,
+    failedFiles: raw.failedFiles ?? 0,
+    excludedFilesDetails: Array.isArray(raw.excludedFilesDetails)
+      ? raw.excludedFilesDetails
+      : [],
+    primaryFramework:
+      typeof raw.primaryFramework === "string" ? raw.primaryFramework : null,
+    architectureMode:
+      typeof raw.architectureMode === "string" ? raw.architectureMode : null,
+    analysisConfidence:
+      typeof raw.analysisConfidence === "string"
+        ? raw.analysisConfidence
+        : null,
+    languages: Array.isArray(raw.languages) ? raw.languages : [],
     stack:
       raw.stack && typeof raw.stack === "object" && !Array.isArray(raw.stack)
         ? raw.stack
         : {},
-    analysisState:           typeof raw.analysisState === "string" ? raw.analysisState : "UNKNOWN",
-    analysisComplete:        !!raw.analysisComplete,
-    analysisCompletedAt:     typeof raw.analysisCompletedAt === "string" ? raw.analysisCompletedAt : null,
-    repoMode:                typeof raw.repoMode === "string" ? raw.repoMode : null,
-    intelligenceCompleteness: typeof raw.intelligenceCompleteness === "string" ? raw.intelligenceCompleteness : null,
-    framework_state:          raw.framework_state,
-    repoType:                 raw.repoType ?? null,
-    repoTypeConfidence:       raw.repoTypeConfidence ?? null,
-    domainModules:            Array.isArray(raw.domainModules) ? raw.domainModules : [],
-    architecturePattern:      raw.architecturePattern ?? null,
+    analysisState:
+      typeof raw.analysisState === "string" ? raw.analysisState : "UNKNOWN",
+    analysisComplete: !!raw.analysisComplete,
+    analysisCompletedAt:
+      typeof raw.analysisCompletedAt === "string"
+        ? raw.analysisCompletedAt
+        : null,
+    repoMode: typeof raw.repoMode === "string" ? raw.repoMode : null,
+    intelligenceCompleteness:
+      typeof raw.intelligenceCompleteness === "string"
+        ? raw.intelligenceCompleteness
+        : null,
+    framework_state: raw.framework_state,
+    repoType: raw.repoType ?? null,
+    repoTypeConfidence: raw.repoTypeConfidence ?? null,
+    domainModules: Array.isArray(raw.domainModules) ? raw.domainModules : [],
+    architecturePattern: raw.architecturePattern ?? null,
     architecturePatternConfidence: raw.architecturePatternConfidence ?? null,
-    architectureEvidence:     Array.isArray(raw.architectureEvidence) ? raw.architectureEvidence : [],
-    circularDeps:             Array.isArray(raw.circularDeps) ? raw.circularDeps : [],
-    godModules:               Array.isArray(raw.godModules) ? raw.godModules : [],
+    architectureEvidence: Array.isArray(raw.architectureEvidence)
+      ? raw.architectureEvidence
+      : [],
+    circularDeps: Array.isArray(raw.circularDeps) ? raw.circularDeps : [],
+    godModules: Array.isArray(raw.godModules) ? raw.godModules : [],
   };
 }
 
-function normalizeAnalysisState(rawStatus: string, insights: OverviewInsights | null): string {
+function normalizeAnalysisState(
+  rawStatus: string,
+  insights: OverviewInsights | null
+): string {
   const s = rawStatus.toLowerCase();
   if (s === "failed" || s === "error" || s.includes("error")) return "ERROR";
   if (s === "ready") return "READY";
@@ -77,15 +97,31 @@ function normalizeAnalysisState(rawStatus: string, insights: OverviewInsights | 
   let stageIndex = 0;
   if (s === "cloning") stageIndex = 1;
   else if (["scanning", "indexed", "indexing"].includes(s)) stageIndex = 2;
-  else if (["parsing", "classifying", "ingesting"].includes(s) || s === "parsed") stageIndex = 3;
-  else if (["embedding", "finalizing", "indexing_graph"].includes(s)) stageIndex = 4;
+  else if (
+    ["parsing", "classifying", "ingesting"].includes(s) ||
+    s === "parsed"
+  )
+    stageIndex = 3;
+  else if (["embedding", "finalizing", "indexing_graph"].includes(s))
+    stageIndex = 4;
   else if (s === "running") stageIndex = 1;
-  const STAGES = ["QUEUED", "CLONING", "SCANNING", "PARSING", "EMBEDDING", "READY"];
+  const STAGES = [
+    "QUEUED",
+    "CLONING",
+    "SCANNING",
+    "PARSING",
+    "EMBEDDING",
+    "READY",
+  ];
   return STAGES[stageIndex] || "UNKNOWN";
 }
 
 // ── Language pills derived from insights.languages (same source as chart) ─────
-function LanguagePills({ languages }: { languages: Array<{ name: string; count: number }> }) {
+function LanguagePills({
+  languages,
+}: {
+  languages: Array<{ name: string; count: number }>;
+}) {
   if (!languages.length) return null;
 
   // Assign a subtle accent per language (deterministic, index-based)
@@ -113,7 +149,8 @@ function LanguagePills({ languages }: { languages: Array<{ name: string; count: 
       </div>
       <div className="flex flex-wrap gap-1.5">
         {languages.map((lang, i) => {
-          const pct = totalFiles > 0 ? Math.round((lang.count / totalFiles) * 100) : 0;
+          const pct =
+            totalFiles > 0 ? Math.round((lang.count / totalFiles) * 100) : 0;
           return (
             <span
               key={lang.name}
@@ -140,14 +177,16 @@ export function OverviewContent({
   initialHint,
   initialHintHref,
 }: Props) {
-  const [repo, setRepo]       = useState<Repository>(initialRepo);
-  const [insights, setInsights] = useState<OverviewInsights | null>(initialInsights);
+  const [repo, setRepo] = useState<Repository>(initialRepo);
+  const [insights, setInsights] = useState<OverviewInsights | null>(
+    initialInsights
+  );
   const mountedRef = useRef(true);
-  const seqIdRef   = useRef<number>(0);
+  const seqIdRef = useRef<number>(0);
 
   const currentStatus = (repo.status ?? "unknown").toLowerCase();
-  const isIndexing    = !TERMINAL_STATUSES.has(currentStatus);
-  const isFailed      = currentStatus === "failed" || currentStatus === "error";
+  const isIndexing = !TERMINAL_STATUSES.has(currentStatus);
+  const isFailed = currentStatus === "failed" || currentStatus === "error";
 
   // Isolate state on rapid repo switching
   useEffect(() => {
@@ -167,7 +206,9 @@ export function OverviewContent({
       let newStatus = currentStatus;
 
       try {
-        const repoRes = await fetch(`/api/v1/repos/${repoId}`, { cache: "no-store" });
+        const repoRes = await fetch(`/api/v1/repos/${repoId}`, {
+          cache: "no-store",
+        });
         if (repoRes.ok && mountedRef.current) {
           const data: Repository = await repoRes.json();
           if (currentSeqId >= seqIdRef.current) {
@@ -178,19 +219,32 @@ export function OverviewContent({
       } catch {}
 
       try {
-        const insRes = await fetch(`/api/v1/repos/${repoId}/overview-insights`, { cache: "no-store" });
+        const insRes = await fetch(
+          `/api/v1/repos/${repoId}/overview-insights`,
+          { cache: "no-store" }
+        );
         if (insRes.ok && mountedRef.current) {
           const raw = await insRes.json();
           const normalized = normalizeInsights(raw);
           if (normalized && currentSeqId >= seqIdRef.current) {
-            normalized.analysisState = normalizeAnalysisState(newStatus, normalized);
+            normalized.analysisState = normalizeAnalysisState(
+              newStatus,
+              normalized
+            );
             if (isIndexing && normalized.analysisState !== "READY") {
               setInsights((prev) => {
                 if (!prev) return normalized;
-                return { ...normalized, totalFiles: Math.max(prev.totalFiles || 0, normalized.totalFiles || 0) };
+                return {
+                  ...normalized,
+                  totalFiles: Math.max(
+                    prev.totalFiles || 0,
+                    normalized.totalFiles || 0
+                  ),
+                };
               });
             } else {
-              if (process.env.NODE_ENV === "development") deepFreeze(normalized);
+              if (process.env.NODE_ENV === "development")
+                deepFreeze(normalized);
               setInsights(normalized);
             }
           }
@@ -198,22 +252,33 @@ export function OverviewContent({
       } catch {}
 
       if (!mountedRef.current || TERMINAL_STATUSES.has(newStatus)) return;
-      const nextInterval = SLOW_POLL_STATUSES.has(newStatus) ? 15_000 : POLL_INTERVAL_MS;
+      const nextInterval = SLOW_POLL_STATUSES.has(newStatus)
+        ? 15_000
+        : POLL_INTERVAL_MS;
       timeoutId = setTimeout(runPoll, nextInterval);
     };
 
     if (!isIndexing) {
-      const needsRefresh = !insights || insights.totalFiles === 0 || Object.keys(insights.stack).length === 0;
+      const needsRefresh =
+        !insights ||
+        insights.totalFiles === 0 ||
+        Object.keys(insights.stack).length === 0;
       if (needsRefresh) {
         const currentSeqId = ++seqIdRef.current;
-        fetch(`/api/v1/repos/${repoId}/overview-insights`, { cache: "no-store" })
+        fetch(`/api/v1/repos/${repoId}/overview-insights`, {
+          cache: "no-store",
+        })
           .then((r) => (r.ok ? r.json() : null))
           .then((raw) => {
             if (raw && mountedRef.current && currentSeqId >= seqIdRef.current) {
               const normalized = normalizeInsights(raw);
               if (normalized) {
-                normalized.analysisState = normalizeAnalysisState(currentStatus, normalized);
-                if (process.env.NODE_ENV === "development") deepFreeze(normalized);
+                normalized.analysisState = normalizeAnalysisState(
+                  currentStatus,
+                  normalized
+                );
+                if (process.env.NODE_ENV === "development")
+                  deepFreeze(normalized);
                 setInsights(normalized);
               }
             }
@@ -229,7 +294,8 @@ export function OverviewContent({
     fetch(`/api/v1/repos/${repoId}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data && mountedRef.current && initSeqId >= seqIdRef.current) setRepo(data);
+        if (data && mountedRef.current && initSeqId >= seqIdRef.current)
+          setRepo(data);
       })
       .catch(() => {});
 
@@ -240,20 +306,20 @@ export function OverviewContent({
   }, [repoId, isIndexing]);
 
   // ── Derived display flags ─────────────────────────────────────────────────────
-  const isAnalysisReady   = insights?.analysisState === "READY";
-  const architectureReady = isAnalysisReady && insights?.analysisComplete === true;
-  const hasLanguageData   = (insights?.languages?.length ?? 0) > 0;
-  const hasStackData      = Object.keys(insights?.stack ?? {}).length > 0;
-  const showSkeletons     = !architectureReady && !hasLanguageData && !hasStackData;
+  const isAnalysisReady = insights?.analysisState === "READY";
+  const architectureReady =
+    isAnalysisReady && insights?.analysisComplete === true;
+  const hasLanguageData = (insights?.languages?.length ?? 0) > 0;
+  const hasStackData = Object.keys(insights?.stack ?? {}).length > 0;
+  const showSkeletons = !architectureReady && !hasLanguageData && !hasStackData;
   const showLanguageSkeleton = !hasLanguageData;
-  const showStackSkeleton    = !hasStackData;
+  const showStackSkeleton = !hasStackData;
 
   // Language pills — derived from insights.languages (SAME source as chart)
   // Falls back to repo.languages_used only when insights aren't loaded yet
-  const pillLanguages: Array<{ name: string; count: number }> =
-    hasLanguageData
-      ? insights!.languages
-      : (repo.languages_used ?? []).map((name) => ({ name, count: 0 }));
+  const pillLanguages: Array<{ name: string; count: number }> = hasLanguageData
+    ? insights!.languages
+    : (repo.languages_used ?? []).map((name) => ({ name, count: 0 }));
 
   return (
     <>
@@ -317,7 +383,9 @@ export function OverviewContent({
                 Language Distribution
               </div>
               <LanguageDistributionChart
-                languages={showLanguageSkeleton ? undefined : (insights?.languages ?? [])}
+                languages={
+                  showLanguageSkeleton ? undefined : (insights?.languages ?? [])
+                }
               />
             </div>
           </ErrorBoundary>

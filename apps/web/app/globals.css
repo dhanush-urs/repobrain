@@ -3,18 +3,18 @@
 @tailwind utilities;
 
 :root {
-  --background: #0B0B0C;
-  --foreground: #EDEDED;
+  --background: #0b0b0c;
+  --foreground: #ededed;
   --card: #111113;
-  --border: #1C1C1F;
-  --accent: #1C1C1F;
-  --muted: #71717A;
-  --secondary: #A1A1AA;
-  
-  --critical: #EF4444;
-  --warning: #F59E0B;
-  --success: #22C55E;
-  --info: #3B82F6;
+  --border: #1c1c1f;
+  --accent: #1c1c1f;
+  --muted: #71717a;
+  --secondary: #a1a1aa;
+
+  --critical: #ef4444;
+  --warning: #f59e0b;
+  --success: #22c55e;
+  --info: #3b82f6;
 
   --radius: 4px;
 
@@ -34,7 +34,13 @@
   }
   body {
     @apply bg-[#0B0B0C] text-[#EDEDED] font-sans antialiased selection:bg-white/10;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family:
+      "Inter",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Roboto,
+      sans-serif;
   }
 }
 
@@ -88,11 +94,11 @@
   background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #1C1C1F;
+  background: #1c1c1f;
   border-radius: 10px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #71717A;
+  background: #71717a;
 }
 
 /* Graph UI Specifics */

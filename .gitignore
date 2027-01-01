@@ -59,3 +59,17 @@ celerybeat-schedule
 .opencode/
 pytest_out.txt
 skipped.txt
+
+# Local experiments and generated validation output at the repository root
+/scratch/
+/scratch*.py
+/fix_*.py
+/patch_*.py
+/tmp_*.py
+/PHASE_*.json
+/PHASE_*.md
+/QA_*REPORT.md
+/backend_error.json
+/indexing_test.json
+/push_payload.json
+/response.json

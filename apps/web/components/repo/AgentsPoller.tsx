@@ -34,26 +34,36 @@ export function mergeAgentData(raw: any): any {
     // Architecture — merged: HEAD fields + blueprint quality score fields
     modules: arch.modules ?? refinedArch.modules ?? [],
     health_score: coordinator.health_score ?? arch.health_score ?? null,
-    health_breakdown: coordinator.health_breakdown ?? arch.health_breakdown ?? null,
+    health_breakdown:
+      coordinator.health_breakdown ?? arch.health_breakdown ?? null,
     architecture_summary: arch.summary ?? refinedArch.summary ?? null,
-    architecture_style: arch.architecture_style ?? refinedArch.architecture_style ?? null,
+    architecture_style:
+      arch.architecture_style ?? refinedArch.architecture_style ?? null,
     // Blueprint quality score fields
-    architecture_score: arch.architecture_score ?? refinedArch.architecture_score ?? null,
-    architecture_label: arch.architecture_label ?? refinedArch.architecture_label ?? null,
+    architecture_score:
+      arch.architecture_score ?? refinedArch.architecture_score ?? null,
+    architecture_label:
+      arch.architecture_label ?? refinedArch.architecture_label ?? null,
     coupling_issues: arch.coupling_issues ?? refinedArch.coupling_issues ?? [],
     // HEAD: ArchetypeService fields
-    architecture_pattern: arch.architecture_pattern ?? refinedArch.architecture_pattern ?? null,
-    architecture_pattern_confidence: arch.architecture_pattern_confidence ?? refinedArch.architecture_pattern_confidence ?? null,
+    architecture_pattern:
+      arch.architecture_pattern ?? refinedArch.architecture_pattern ?? null,
+    architecture_pattern_confidence:
+      arch.architecture_pattern_confidence ??
+      refinedArch.architecture_pattern_confidence ??
+      null,
     domain_modules: arch.domain_modules ?? refinedArch.domain_modules ?? [],
     // Flow
     flows: flow.flows ?? flow.workflows ?? [],
     // Risk
-    risk_files: (risk.top_risks ?? refinedRisk.top_risks ?? []).map((r: any) => ({
-      ...r,
-      file: r.file ?? r.path ?? r.name,
-      risk: r.risk_level ?? r.risk ?? "medium",
-      is_on_critical_path: r.is_on_critical_path ?? false,
-    })),
+    risk_files: (risk.top_risks ?? refinedRisk.top_risks ?? []).map(
+      (r: any) => ({
+        ...r,
+        file: r.file ?? r.path ?? r.name,
+        risk: r.risk_level ?? r.risk ?? "medium",
+        is_on_critical_path: r.is_on_critical_path ?? false,
+      })
+    ),
     risk_insight: risk.risk_insight ?? refinedRisk.risk_insight ?? null,
     // Test gaps
     test_gaps: (test.gaps ?? test.test_gaps ?? []).map((g: any) => ({
@@ -64,7 +74,8 @@ export function mergeAgentData(raw: any): any {
     test_ratio: test.test_ratio ?? null,
     // Coordinator
     coordinator_summary: coordinator.summary ?? null,
-    coordinator_insights: coordinator.insights ?? coordinator.cross_agent_insights ?? [],
+    coordinator_insights:
+      coordinator.insights ?? coordinator.cross_agent_insights ?? [],
     coordinator_recommendations: coordinator.recommendations ?? [],
     narrative_verdict: coordinator.narrative_verdict ?? null,
     health_label: coordinator.health_label ?? null,
@@ -87,7 +98,13 @@ export function mergeAgentData(raw: any): any {
   };
 }
 
-export function AgentsPoller({ repoId, initialData, signals, signalHint, signalHintHref }: Props) {
+export function AgentsPoller({
+  repoId,
+  initialData,
+  signals,
+  signalHint,
+  signalHintHref,
+}: Props) {
   const [data, setData] = useState(() => mergeAgentData(initialData));
   const isRunning = data?.status === "running" || data?.status === "idle";
 

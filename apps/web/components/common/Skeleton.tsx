@@ -6,7 +6,10 @@ function Skeleton({
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("animate-pulse-subtle rounded-xl bg-white/[0.03] shadow-inner", className)}
+      className={cn(
+        "animate-pulse-subtle rounded-xl bg-white/[0.03] shadow-inner",
+        className
+      )}
       {...props}
     />
   );

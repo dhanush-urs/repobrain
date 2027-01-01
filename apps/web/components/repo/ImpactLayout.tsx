@@ -70,7 +70,15 @@ type Props = {
   repoStage?: string;
 };
 
-export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, signalHintHref, repoStatus, repoStage }: Props) {
+export function ImpactLayout({
+  repoId,
+  initialTarget = "",
+  signals,
+  signalHint,
+  signalHintHref,
+  repoStatus,
+  repoStage,
+}: Props) {
   const [simulating, setSimulating] = useState(false);
   const [result, setResult] = useState<ImpactResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,16 +89,23 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
 
   React.useEffect(() => {
     fetch(`/api/v1/repos/${repoId}/files`)
-      .then(r => r.ok ? r.json() : { items: [] })
-      .then(data => { console.log("DATA:", data); setRepoFiles(data?.items || []); })
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((data) => {
+        console.log("DATA:", data);
+        setRepoFiles(data?.items || []);
+      })
       .catch(() => {});
   }, [repoId]);
 
-  const isReady = !repoStatus || ["ready", "embedded", "analyzed"].includes(repoStatus);
+  const isReady =
+    !repoStatus || ["ready", "embedded", "analyzed"].includes(repoStatus);
 
   React.useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
+      if (
+        wrapperRef.current &&
+        !wrapperRef.current.contains(event.target as Node)
+      ) {
         setShowSuggestions(false);
       }
     }
@@ -100,7 +115,9 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
 
   const safeRepoFiles = Array.isArray(repoFiles) ? repoFiles : [];
   const filteredFiles = query
-    ? safeRepoFiles.filter(f => f?.path?.toLowerCase().includes(query.toLowerCase())).slice(0, 8)
+    ? safeRepoFiles
+        .filter((f) => f?.path?.toLowerCase().includes(query.toLowerCase()))
+        .slice(0, 8)
     : safeRepoFiles.slice(0, 8);
 
   async function handleSimulate(targetValue?: string) {
@@ -111,7 +128,11 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
     setResult(null);
 
     try {
-      const looksLikeFile = val.includes("/") || /\.(py|js|jsx|ts|tsx|mjs|cjs|java|go|rs|rb|php|css|scss|html|json|ya?ml|md|sql|sh)$/i.test(val);
+      const looksLikeFile =
+        val.includes("/") ||
+        /\.(py|js|jsx|ts|tsx|mjs|cjs|java|go|rs|rb|php|css|scss|html|json|ya?ml|md|sql|sh)$/i.test(
+          val
+        );
       const res = await fetch(`/api/v1/repos/${repoId}/impact-simulate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -124,7 +145,9 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
       });
 
       if (!res.ok) {
-        throw new Error(`Impact analysis request failed (HTTP ${res.status}). Please retry.`);
+        throw new Error(
+          `Impact analysis request failed (HTTP ${res.status}). Please retry.`
+        );
       }
 
       const data: ImpactResult = await res.json();
@@ -159,7 +182,11 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
     if ((result?.medium_impact?.length ?? 0) > 0) return "MEDIUM";
     if ((result?.blast_radius?.direct_dependents ?? 0) >= 3) return "MEDIUM";
     if (result?.is_entrypoint) return "MEDIUM";
-    if ((result?.total_impacted === 0 && (result?.likely_breakages?.length ?? 0) > 0)) return "HIGH";
+    if (
+      result?.total_impacted === 0 &&
+      (result?.likely_breakages?.length ?? 0) > 0
+    )
+      return "HIGH";
     return "LOW";
   }, [result]);
 
@@ -171,18 +198,25 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
       <div className="w-full max-w-5xl space-y-6">
         <header className="secondary-focus">
           <h1 className="text-title">Impact</h1>
-          <p className="text-body">Structural dependency chain — files and modules affected by changes</p>
+          <p className="text-body">
+            Structural dependency chain — files and modules affected by changes
+          </p>
         </header>
 
         {/* System signals */}
         {signals && signals.length > 0 && (
-          <SystemSignals signals={signals} hint={signalHint} hintHref={signalHintHref} />
+          <SystemSignals
+            signals={signals}
+            hint={signalHint}
+            hintHref={signalHintHref}
+          />
         )}
 
         {!isReady && (
           <div className="flex items-center gap-3 rounded-[4px] border border-warning/20 bg-warning/5 px-4 py-3 text-meta text-warning mb-4">
             <AlertTriangle size={14} className="shrink-0" />
-            Impact analysis unavailable until repository analysis is complete ({repoStage || repoStatus}).
+            Impact analysis unavailable until repository analysis is complete (
+            {repoStage || repoStatus}).
           </div>
         )}
 
@@ -219,7 +253,7 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
             />
             {showSuggestions && filteredFiles.length > 0 && (
               <div className="absolute top-full left-0 right-0 mt-1 bg-[#1a1a1a] border border-border rounded-[4px] overflow-hidden z-50 shadow-xl max-h-48 overflow-y-auto">
-                {filteredFiles.map(f => (
+                {filteredFiles.map((f) => (
                   <div
                     key={f.path}
                     className="px-3 py-1.5 text-meta cursor-pointer hover:bg-white/5 truncate"
@@ -261,12 +295,24 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
         {result && (
           <div className="space-y-6 animate-in slide-in-from-top-4 duration-500">
             {/* SUMMARY */}
-            <Card className={cn("border bg-opacity-5 p-8 primary-focus mb-10 shadow-none",
-              result.status === "TARGET_NOT_FOUND" ? "border-critical/20 bg-critical text-critical" :
-              (result.total_impacted === 0 && !(result.likely_breakages && result.likely_breakages.length > 0)) ? "border-success/20 bg-success text-success" :
-              result.total_impacted === 0 && result.likely_breakages && result.likely_breakages.length > 0 ? "border-critical/20 bg-critical text-critical" :
-              "border-warning/20 bg-warning text-warning"
-            )}>
+            <Card
+              className={cn(
+                "border bg-opacity-5 p-8 primary-focus mb-10 shadow-none",
+                result.status === "TARGET_NOT_FOUND"
+                  ? "border-critical/20 bg-critical text-critical"
+                  : result.total_impacted === 0 &&
+                      !(
+                        result.likely_breakages &&
+                        result.likely_breakages.length > 0
+                      )
+                    ? "border-success/20 bg-success text-success"
+                    : result.total_impacted === 0 &&
+                        result.likely_breakages &&
+                        result.likely_breakages.length > 0
+                      ? "border-critical/20 bg-critical text-critical"
+                      : "border-warning/20 bg-warning text-warning"
+              )}
+            >
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
                 <div className="space-y-2">
                   <p className="text-[16px] font-medium tracking-tight text-foreground leading-snug">
@@ -294,19 +340,31 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                   </div>
                   {result.blast_radius && result.total_impacted !== 0 && (
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted mt-2">
-                      <span>Direct: {result.blast_radius.direct_dependents}</span>
-                      <span>Transitive: {result.blast_radius.transitive_dependents}</span>
+                      <span>
+                        Direct: {result.blast_radius.direct_dependents}
+                      </span>
+                      <span>
+                        Transitive: {result.blast_radius.transitive_dependents}
+                      </span>
                       <span>Files: {result.blast_radius.affected_files}</span>
-                      <span>Symbols: {result.blast_radius.affected_symbols}</span>
-                      <span>Endpoints: {result.blast_radius.affected_endpoints}</span>
+                      <span>
+                        Symbols: {result.blast_radius.affected_symbols}
+                      </span>
+                      <span>
+                        Endpoints: {result.blast_radius.affected_endpoints}
+                      </span>
                       <span>Tests: {result.blast_radius.affected_tests}</span>
                     </div>
                   )}
                   {result.confidence !== undefined && (
                     <p className="text-meta text-muted mt-2">
                       Confidence:{" "}
-                      {Math.round(result.confidence <= 1 ? result.confidence * 100 : result.confidence)}% — derived from
-                      static analysis
+                      {Math.round(
+                        result.confidence <= 1
+                          ? result.confidence * 100
+                          : result.confidence
+                      )}
+                      % — derived from static analysis
                     </p>
                   )}
                 </div>
@@ -320,10 +378,10 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                       overallRisk === "HIGH"
                         ? "text-critical"
                         : overallRisk === "MEDIUM"
-                        ? "text-warning"
-                        : overallRisk === "UNKNOWN"
-                        ? "text-critical"
-                        : "text-success"
+                          ? "text-warning"
+                          : overallRisk === "UNKNOWN"
+                            ? "text-critical"
+                            : "text-success"
                     )}
                   >
                     {overallRisk}
@@ -337,8 +395,10 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
               <div className="flex items-start gap-3 rounded-[4px] border border-warning/20 bg-warning/5 px-4 py-3 text-meta text-warning">
                 <AlertTriangle size={14} className="shrink-0 mt-0.5" />
                 <span>
-                  <strong>Entry-point file detected.</strong> Nothing imports this file — it is the application root.
-                  The components below are what <em>it depends on</em>; breaking or deleting this file will cascade to all of them.
+                  <strong>Entry-point file detected.</strong> Nothing imports
+                  this file — it is the application root. The components below
+                  are what <em>it depends on</em>; breaking or deleting this
+                  file will cascade to all of them.
                 </span>
               </div>
             )}
@@ -352,22 +412,23 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                 <div className="space-y-3">
                   {allImpacted.slice(0, 8).map((item, i) => {
                     const isHigh =
-                      (result.high_impact ?? []).some((h) => h.file === item.file && h.function === item.function) ||
-                      (item.risk_score ?? 0) >= 6.0;
+                      (result.high_impact ?? []).some(
+                        (h) =>
+                          h.file === item.file && h.function === item.function
+                      ) || (item.risk_score ?? 0) >= 6.0;
                     const isMed =
                       !isHigh &&
-                      ((result.medium_impact ?? []).some((m) => m.file === item.file && m.function === item.function) ||
-                      (item.risk_score ?? 0) >= 3.5);
+                      ((result.medium_impact ?? []).some(
+                        (m) =>
+                          m.file === item.file && m.function === item.function
+                      ) ||
+                        (item.risk_score ?? 0) >= 3.5);
                     const tone = isHigh
                       ? "critical"
                       : isMed
-                      ? "warning"
-                      : "info";
-                    const tag = isHigh
-                      ? "High"
-                      : isMed
-                      ? "Medium"
-                      : "Low";
+                        ? "warning"
+                        : "info";
+                    const tag = isHigh ? "High" : isMed ? "Medium" : "Low";
                     const fileName =
                       item.file?.split("/").pop() ?? item.file ?? "unknown";
 
@@ -409,8 +470,8 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                                 tone === "critical"
                                   ? "bg-critical/10 text-critical"
                                   : tone === "warning"
-                                  ? "bg-warning/10 text-warning"
-                                  : "bg-white/5 text-muted"
+                                    ? "bg-warning/10 text-warning"
+                                    : "bg-white/5 text-muted"
                               )}
                             >
                               {tag}
@@ -428,7 +489,9 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                         </summary>
                         <div className="px-4 pb-4 pt-1 border-t border-border space-y-2">
                           {item.reason && (
-                            <p className="text-body text-secondary">{item.reason}</p>
+                            <p className="text-body text-secondary">
+                              {item.reason}
+                            </p>
                           )}
                           {item.file && (
                             <p className="text-meta text-muted font-mono">
@@ -439,7 +502,9 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                           {item.edge_type && (
                             <p className="text-meta text-muted">
                               Relationship:{" "}
-                              <span className="font-medium">{item.edge_type}</span>
+                              <span className="font-medium">
+                                {item.edge_type}
+                              </span>
                               {item.verified === false && (
                                 <span className="ml-2 text-muted/60">
                                   (inferred from import)
@@ -450,24 +515,42 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                           {/* Cross-page actions */}
                           <div className="flex flex-wrap gap-2 pt-2 border-t border-border">
                             {item.file && (
-                              <Link href={`/repos/${repoId}/flows?mode=file&query=${encodeURIComponent(item.file)}&source=impact&from=${encodeURIComponent(item.file)}`}>
-                                <Button variant="secondary" size="xs" className="gap-1.5 text-meta">
+                              <Link
+                                href={`/repos/${repoId}/flows?mode=file&query=${encodeURIComponent(item.file)}&source=impact&from=${encodeURIComponent(item.file)}`}
+                              >
+                                <Button
+                                  variant="secondary"
+                                  size="xs"
+                                  className="gap-1.5 text-meta"
+                                >
                                   <Workflow size={11} />
                                   Trace execution
                                 </Button>
                               </Link>
                             )}
                             {item.file && (
-                              <Link href={`/repos/${repoId}/graph?source=impact&from=${encodeURIComponent(item.file)}`}>
-                                <Button variant="secondary" size="xs" className="gap-1.5 text-meta">
+                              <Link
+                                href={`/repos/${repoId}/graph?source=impact&from=${encodeURIComponent(item.file)}`}
+                              >
+                                <Button
+                                  variant="secondary"
+                                  size="xs"
+                                  className="gap-1.5 text-meta"
+                                >
                                   <GitBranch size={11} />
                                   View in graph
                                 </Button>
                               </Link>
                             )}
                             {item.function && item.file && (
-                              <Link href={`/repos/${repoId}/ask?q=${encodeURIComponent(`Explain ${item.function} in ${item.file}`)}&source=impact&from=${encodeURIComponent(item.file)}`}>
-                                <Button variant="secondary" size="xs" className="gap-1.5 text-meta">
+                              <Link
+                                href={`/repos/${repoId}/ask?q=${encodeURIComponent(`Explain ${item.function} in ${item.file}`)}&source=impact&from=${encodeURIComponent(item.file)}`}
+                              >
+                                <Button
+                                  variant="secondary"
+                                  size="xs"
+                                  className="gap-1.5 text-meta"
+                                >
                                   <Search size={11} />
                                   Ask about this
                                 </Button>
@@ -482,7 +565,9 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
               </div>
             ) : (
               <div className="space-y-2 secondary-focus">
-                <p className="text-[13px] text-muted">No impacted components found.</p>
+                <p className="text-[13px] text-muted">
+                  No impacted components found.
+                </p>
                 <p className="text-[11px] text-muted/60">
                   Impact is traced through static import/dependency chains.
                   Dynamic calls and runtime-only dependencies are not detected.
@@ -497,33 +582,43 @@ export function ImpactLayout({ repoId, initialTarget = "", signals, signalHint, 
                   Possible Runtime / Inheritance Relationships (Unconfirmed)
                 </h2>
                 <p className="text-meta text-muted">
-                  These relationships involve dynamic dispatch, method overrides, inheritance, or structural
-                  interface satisfaction and are kept separate from statically verified direct callers.
+                  These relationships involve dynamic dispatch, method
+                  overrides, inheritance, or structural interface satisfaction
+                  and are kept separate from statically verified direct callers.
                 </p>
                 <div className="space-y-2">
-                  {(result.possible_runtime_impact ?? []).slice(0, 12).map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-[4px] border border-warning/20 bg-warning/[0.03] px-4 py-3 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="text-meta font-mono text-foreground">
-                          {item.function || item.file}
-                          {item.line ? `:${item.line}` : ""}
-                          {item.target_symbol ? ` -> ${item.target_symbol}` : ""}
+                  {(result.possible_runtime_impact ?? [])
+                    .slice(0, 12)
+                    .map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-[4px] border border-warning/20 bg-warning/[0.03] px-4 py-3 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="text-meta font-mono text-foreground">
+                            {item.function || item.file}
+                            {item.line ? `:${item.line}` : ""}
+                            {item.target_symbol
+                              ? ` -> ${item.target_symbol}`
+                              : ""}
+                          </div>
+                          <span className="text-[10px] font-medium uppercase px-2 py-0.5 rounded-full bg-warning/10 text-warning">
+                            {item.status ||
+                              (item.verified ? "VERIFIED" : "DYNAMIC_POSSIBLE")}
+                          </span>
                         </div>
-                        <span className="text-[10px] font-medium uppercase px-2 py-0.5 rounded-full bg-warning/10 text-warning">
-                          {item.status || (item.verified ? "VERIFIED" : "DYNAMIC_POSSIBLE")}
-                        </span>
+                        {item.file && (
+                          <p className="text-meta text-muted font-mono">
+                            {item.file}
+                          </p>
+                        )}
+                        {item.reason && (
+                          <p className="text-meta text-secondary">
+                            {item.reason}
+                          </p>
+                        )}
                       </div>
-                      {item.file && (
-                        <p className="text-meta text-muted font-mono">{item.file}</p>
-                      )}
-                      {item.reason && (
-                        <p className="text-meta text-secondary">{item.reason}</p>
-                      )}
-                    </div>
-                  ))}
+                    ))}
                 </div>
               </div>
             )}

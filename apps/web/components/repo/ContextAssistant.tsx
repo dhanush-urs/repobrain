@@ -56,14 +56,14 @@ export type Confidence = {
  * Signal — a single data point with full closed-loop context.
  */
 export type Signal = {
-  label:           string;
-  value:           string;
-  tone:            "critical" | "warning" | "success" | "info";
-  meaning?:        string;
-  action?:         string;
+  label: string;
+  value: string;
+  tone: "critical" | "warning" | "success" | "info";
+  meaning?: string;
+  action?: string;
   expected_result?: string;
-  confidence?:     Confidence;
-  href?:           string;
+  confidence?: Confidence;
+  href?: string;
 };
 
 /**
@@ -73,7 +73,7 @@ export type Signal = {
  * message — one-line description of what changed
  */
 export type Verification = {
-  type:    "improvement" | "no_change" | "regression" | "confirmed";
+  type: "improvement" | "no_change" | "regression" | "confirmed";
   message: string;
 };
 
@@ -83,32 +83,36 @@ export type Verification = {
 export type Suggestion =
   | string
   | {
-      text:        string;
-      href?:       string;
-      priority?:   "primary" | "secondary";
+      text: string;
+      href?: string;
+      priority?: "primary" | "secondary";
       chain_next?: string;
       /** When true, this suggestion is only shown if a condition is met */
-      condition?:  boolean;
+      condition?: boolean;
     };
 
 type Props = {
-  riskSignals?:     Signal[];
+  riskSignals?: Signal[];
   prioritySignals?: Signal[];
-  suggestions?:     Suggestion[];
+  suggestions?: Suggestion[];
   /** Post-action verification results — shown in a dedicated section */
-  verifications?:   Verification[];
-  className?:       string;
+  verifications?: Verification[];
+  className?: string;
 };
 
 // ── Confidence badge ──────────────────────────────────────────────────────────
 
 function ConfidenceBadge({ confidence }: { confidence: Confidence }) {
   const colors = {
-    high:   "text-success/70 border-success/20",
+    high: "text-success/70 border-success/20",
     medium: "text-warning/70 border-warning/20",
-    low:    "text-muted/60 border-border",
+    low: "text-muted/60 border-border",
   };
-  const labels = { high: "High confidence", medium: "Moderate confidence", low: "Low confidence" };
+  const labels = {
+    high: "High confidence",
+    medium: "Moderate confidence",
+    low: "Low confidence",
+  };
 
   return (
     <span
@@ -126,29 +130,41 @@ function ConfidenceBadge({ confidence }: { confidence: Confidence }) {
 // ── Priority icons ────────────────────────────────────────────────────────────
 
 function PriorityIcon({ priority }: { priority?: "primary" | "secondary" }) {
-  if (priority === "primary")   return <Flame       size={11} className="text-critical shrink-0 mt-0.5" />;
-  if (priority === "secondary") return <AlertCircle size={11} className="text-warning  shrink-0 mt-0.5" />;
-  return                               <ArrowRight  size={11} className="text-info     shrink-0 mt-0.5" />;
+  if (priority === "primary")
+    return <Flame size={11} className="text-critical shrink-0 mt-0.5" />;
+  if (priority === "secondary")
+    return <AlertCircle size={11} className="text-warning  shrink-0 mt-0.5" />;
+  return <ArrowRight size={11} className="text-info     shrink-0 mt-0.5" />;
 }
 
 // ── Verification icon ─────────────────────────────────────────────────────────
 
 function VerificationIcon({ type }: { type: Verification["type"] }) {
   switch (type) {
-    case "improvement": return <CheckCircle2 size={12} className="text-success shrink-0 mt-0.5" />;
-    case "confirmed":   return <CheckCircle2 size={12} className="text-info    shrink-0 mt-0.5" />;
-    case "no_change":   return <RefreshCw    size={12} className="text-muted   shrink-0 mt-0.5" />;
-    case "regression":  return <AlertTriangle size={12} className="text-critical shrink-0 mt-0.5" />;
+    case "improvement":
+      return (
+        <CheckCircle2 size={12} className="text-success shrink-0 mt-0.5" />
+      );
+    case "confirmed":
+      return (
+        <CheckCircle2 size={12} className="text-info    shrink-0 mt-0.5" />
+      );
+    case "no_change":
+      return <RefreshCw size={12} className="text-muted   shrink-0 mt-0.5" />;
+    case "regression":
+      return (
+        <AlertTriangle size={12} className="text-critical shrink-0 mt-0.5" />
+      );
   }
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
 
 export function ContextAssistant({
-  riskSignals     = [],
+  riskSignals = [],
   prioritySignals = [],
-  suggestions     = [],
-  verifications   = [],
+  suggestions = [],
+  verifications = [],
   className,
 }: Props) {
   const [isOpen, setIsOpen] = useState(true);
@@ -172,8 +188,22 @@ export function ContextAssistant({
 
   // Sort: primary first, secondary second, unranked last
   const sortedSuggestions = [...activeSuggestions].sort((a, b) => {
-    const pa = typeof a === "string" ? 2 : a.priority === "primary" ? 0 : a.priority === "secondary" ? 1 : 2;
-    const pb = typeof b === "string" ? 2 : b.priority === "primary" ? 0 : b.priority === "secondary" ? 1 : 2;
+    const pa =
+      typeof a === "string"
+        ? 2
+        : a.priority === "primary"
+          ? 0
+          : a.priority === "secondary"
+            ? 1
+            : 2;
+    const pb =
+      typeof b === "string"
+        ? 2
+        : b.priority === "primary"
+          ? 0
+          : b.priority === "secondary"
+            ? 1
+            : 2;
     return pa - pb;
   });
 
@@ -209,7 +239,6 @@ export function ContextAssistant({
         </header>
 
         <div className="flex-1 p-4 space-y-6 overflow-y-auto">
-
           {/* ── Verification section — post-action feedback ── */}
           {verifications.length > 0 && (
             <Section
@@ -220,13 +249,18 @@ export function ContextAssistant({
                 {verifications.map((v, i) => (
                   <li key={i} className="flex items-start gap-2">
                     <VerificationIcon type={v.type} />
-                    <span className={cn(
-                      "text-meta leading-snug",
-                      v.type === "improvement" ? "text-success/80" :
-                      v.type === "regression"  ? "text-critical/80" :
-                      v.type === "confirmed"   ? "text-info/80" :
-                      "text-muted"
-                    )}>
+                    <span
+                      className={cn(
+                        "text-meta leading-snug",
+                        v.type === "improvement"
+                          ? "text-success/80"
+                          : v.type === "regression"
+                            ? "text-critical/80"
+                            : v.type === "confirmed"
+                              ? "text-info/80"
+                              : "text-muted"
+                      )}
+                    >
                       {v.message}
                     </span>
                   </li>
@@ -271,10 +305,12 @@ export function ContextAssistant({
             >
               <ol className="space-y-3">
                 {topSuggestions.map((s, i) => {
-                  const text       = typeof s === "string" ? s : s.text;
-                  const href       = typeof s === "string" ? undefined : s.href;
-                  const priority   = typeof s === "string" ? undefined : s.priority;
-                  const chain_next = typeof s === "string" ? undefined : s.chain_next;
+                  const text = typeof s === "string" ? s : s.text;
+                  const href = typeof s === "string" ? undefined : s.href;
+                  const priority =
+                    typeof s === "string" ? undefined : s.priority;
+                  const chain_next =
+                    typeof s === "string" ? undefined : s.chain_next;
 
                   const inner = (
                     <div className="space-y-0.5">
@@ -306,7 +342,6 @@ export function ContextAssistant({
               </ol>
             </Section>
           )}
-
         </div>
       </div>
     </aside>
@@ -320,8 +355,8 @@ function Section({
   icon,
   children,
 }: {
-  title:    string;
-  icon:     React.ReactNode;
+  title: string;
+  icon: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -349,9 +384,9 @@ function SignalRow({
 }: Signal) {
   const toneColors = {
     critical: "text-critical",
-    warning:  "text-warning",
-    success:  "text-success",
-    info:     "text-info",
+    warning: "text-warning",
+    success: "text-success",
+    info: "text-info",
   };
 
   const content = (
@@ -364,7 +399,9 @@ function SignalRow({
       {/* Label + value */}
       <div className="flex items-center justify-between gap-4">
         <span className="text-body text-secondary">{label}</span>
-        <span className={cn("text-meta font-medium shrink-0", toneColors[tone])}>
+        <span
+          className={cn("text-meta font-medium shrink-0", toneColors[tone])}
+        >
           {value}
         </span>
       </div>
