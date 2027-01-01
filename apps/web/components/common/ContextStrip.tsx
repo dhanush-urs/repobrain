@@ -22,28 +22,28 @@ import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const SOURCE_LABELS: Record<string, string> = {
-  graph:    "Graph",
-  flow:     "Flows",
-  flows:    "Flows",
-  impact:   "Impact",
-  files:    "Files",
-  ask:      "Ask Repo",
-  search:   "Ask Repo",
-  agents:   "Agents",
-  demo:     "Guided Demo",
+  graph: "Graph",
+  flow: "Flows",
+  flows: "Flows",
+  impact: "Impact",
+  files: "Files",
+  ask: "Ask Repo",
+  search: "Ask Repo",
+  agents: "Agents",
+  demo: "Guided Demo",
   overview: "Overview",
 };
 
 const SOURCE_ROUTES: Record<string, string> = {
-  graph:    "graph",
-  flow:     "flows",
-  flows:    "flows",
-  impact:   "impact",
-  files:    "files",
-  ask:      "ask",
-  search:   "ask",
-  agents:   "agents",
-  demo:     "guided-demo",
+  graph: "graph",
+  flow: "flows",
+  flows: "flows",
+  impact: "impact",
+  files: "files",
+  ask: "ask",
+  search: "ask",
+  agents: "agents",
+  demo: "guided-demo",
   overview: "",
 };
 
@@ -67,27 +67,30 @@ export function ContextStrip({
 }: Props) {
   const params = useSearchParams();
 
-  const source   = sourceProp ?? params.get("source") ?? null;
-  const label    = labelProp  ?? params.get("from")   ?? null;
-  const filePath = params.get("file")  ?? null;
-  const nodeName = params.get("node")  ?? null;
+  const source = sourceProp ?? params.get("source") ?? null;
+  const label = labelProp ?? params.get("from") ?? null;
+  const filePath = params.get("file") ?? null;
+  const nodeName = params.get("node") ?? null;
 
   if (!source) return null;
 
   const sourceLabel = SOURCE_LABELS[source] ?? source;
   const sourceRoute = SOURCE_ROUTES[source] ?? source;
-  const sourceHref  = sourceRoute
+  const sourceHref = sourceRoute
     ? `/repos/${repoId}/${sourceRoute}`
     : `/repos/${repoId}`;
 
   // The most specific label available: node > from > filename from file path
   const displayLabel =
-    nodeName ??
-    label ??
-    (filePath ? filePath.split("/").pop() : null);
+    nodeName ?? label ?? (filePath ? filePath.split("/").pop() : null);
 
   // Context note — adapts to what the user was doing
-  const contextNote = buildContextNote(source, displayLabel, nodeName, filePath);
+  const contextNote = buildContextNote(
+    source,
+    displayLabel,
+    nodeName,
+    filePath
+  );
 
   return (
     <div className={cn("space-y-1 mb-4", className)}>
@@ -134,7 +137,7 @@ function buildContextNote(
   source: string,
   label: string | null | undefined,
   node: string | null | undefined,
-  file: string | null | undefined,
+  file: string | null | undefined
 ): string | null {
   const target = node ?? label ?? (file ? file.split("/").pop() : null);
 

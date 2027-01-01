@@ -67,7 +67,13 @@ type TooltipInfo = {
   visible: boolean;
 };
 
-function Tooltip({ info, chartRef }: { info: TooltipInfo | null; chartRef: React.RefObject<HTMLDivElement> }) {
+function Tooltip({
+  info,
+  chartRef,
+}: {
+  info: TooltipInfo | null;
+  chartRef: React.RefObject<HTMLDivElement>;
+}) {
   const [phase, setPhase] = useState<"hidden" | "in" | "out">("hidden");
   const prev = useRef<TooltipInfo | null>(null);
 
@@ -85,7 +91,9 @@ function Tooltip({ info, chartRef }: { info: TooltipInfo | null; chartRef: React
   if (phase === "hidden" || !info) return null;
 
   const displayPct =
-    info.percent < 1 ? "<1%" : `${info.percent % 1 === 0 ? info.percent : info.percent.toFixed(1)}%`;
+    info.percent < 1
+      ? "<1%"
+      : `${info.percent % 1 === 0 ? info.percent : info.percent.toFixed(1)}%`;
 
   return (
     <div
@@ -185,7 +193,15 @@ type BarProps = {
   onHover: (left: number | null) => void;
 };
 
-function LangBar({ name, percent, count, index, isSingle, animationKey, onHover }: BarProps) {
+function LangBar({
+  name,
+  percent,
+  count,
+  index,
+  isSingle,
+  animationKey,
+  onHover,
+}: BarProps) {
   const [hovered, setHovered] = useState(false);
   const barWrapRef = useRef<HTMLDivElement>(null);
 
@@ -196,7 +212,9 @@ function LangBar({ name, percent, count, index, isSingle, animationKey, onHover 
     setHovered(true);
     if (barWrapRef.current) {
       const rect = barWrapRef.current.getBoundingClientRect();
-      const chartEl = barWrapRef.current.closest("[data-rb-chart]") as HTMLElement | null;
+      const chartEl = barWrapRef.current.closest(
+        "[data-rb-chart]"
+      ) as HTMLElement | null;
       if (chartEl) {
         const chartRect = chartEl.getBoundingClientRect();
         // Center of this bar relative to chart container
@@ -247,7 +265,7 @@ function LangBar({ name, percent, count, index, isSingle, animationKey, onHover 
             borderRadius: "6px 6px 3px 3px",
             backgroundColor: hovered
               ? `rgba(${155 - index * 7}, ${155 - index * 7}, ${155 - index * 7}, 0.95)`
-              : `rgba(${128 - index * 7}, ${128 - index * 7}, ${128 - index * 7}, ${0.70 - index * 0.03})`,
+              : `rgba(${128 - index * 7}, ${128 - index * 7}, ${128 - index * 7}, ${0.7 - index * 0.03})`,
             boxShadow: hovered
               ? "0 0 0 1px rgba(255,255,255,0.12), 0 0 16px rgba(180,180,180,0.25), 0 0 32px rgba(140,140,140,0.12)"
               : "none",
@@ -271,7 +289,9 @@ function LangBar({ name, percent, count, index, isSingle, animationKey, onHover 
         <span
           className="text-[9px] font-semibold tracking-wide truncate w-full text-center"
           style={{
-            color: hovered ? "rgba(220,220,220,0.95)" : "rgba(190,190,190,0.78)",
+            color: hovered
+              ? "rgba(220,220,220,0.95)"
+              : "rgba(190,190,190,0.78)",
             transition: "color 160ms ease",
           }}
           title={name}
@@ -312,7 +332,13 @@ export const LanguageDistributionChart = React.memo(
         if (left === null) {
           setTooltip((t) => (t ? { ...t, visible: false } : null));
         } else {
-          setTooltip({ name: lang.name, percent: pct, count: lang.count, left, visible: true });
+          setTooltip({
+            name: lang.name,
+            percent: pct,
+            count: lang.count,
+            left,
+            visible: true,
+          });
         }
       },
       []
@@ -321,19 +347,32 @@ export const LanguageDistributionChart = React.memo(
     // ── Skeleton ─────────────────────────────────────────────────────────
     if (languages === undefined) {
       return (
-        <div className="surface-flat rounded-[4px] p-5" style={{ minHeight: 230 }}>
+        <div
+          className="surface-flat rounded-[4px] p-5"
+          style={{ minHeight: 230 }}
+        >
           <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary mb-1">
             Language Distribution
           </p>
-          <p className="text-[11px] mb-6" style={{ color: "rgba(120,120,120,0.7)" }}>
+          <p
+            className="text-[11px] mb-6"
+            style={{ color: "rgba(120,120,120,0.7)" }}
+          >
             Repository language activity
           </p>
-          <div className="flex items-end justify-between gap-3 px-1" style={{ height: BAR_HEIGHT }}>
+          <div
+            className="flex items-end justify-between gap-3 px-1"
+            style={{ height: BAR_HEIGHT }}
+          >
             {[55, 80, 40, 95, 65, 45, 75].map((h, i) => (
               <div
                 key={i}
                 className="flex-1 rounded-t-[6px] animate-pulse"
-                style={{ height: `${h}%`, backgroundColor: "rgba(255,255,255,0.05)", maxWidth: 48 }}
+                style={{
+                  height: `${h}%`,
+                  backgroundColor: "rgba(255,255,255,0.05)",
+                  maxWidth: 48,
+                }}
               />
             ))}
           </div>
@@ -344,11 +383,17 @@ export const LanguageDistributionChart = React.memo(
     // ── Empty state ──────────────────────────────────────────────────────
     if (!languages || languages.length === 0) {
       return (
-        <div className="surface-flat rounded-[4px] p-5" style={{ minHeight: 230 }}>
+        <div
+          className="surface-flat rounded-[4px] p-5"
+          style={{ minHeight: 230 }}
+        >
           <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary mb-1">
             Language Distribution
           </p>
-          <p className="text-[11px] mt-6" style={{ color: "rgba(120,120,120,0.7)" }}>
+          <p
+            className="text-[11px] mt-6"
+            style={{ color: "rgba(120,120,120,0.7)" }}
+          >
             No language data yet — available after indexing.
           </p>
         </div>
@@ -357,7 +402,9 @@ export const LanguageDistributionChart = React.memo(
 
     // ── Compute display langs ────────────────────────────────────────────
     const totalCount = languages.reduce((s, l) => s + (l.count || 0), 0);
-    const sortedAll = [...languages].sort((a, b) => (b.count || 0) - (a.count || 0));
+    const sortedAll = [...languages].sort(
+      (a, b) => (b.count || 0) - (a.count || 0)
+    );
     const top = sortedAll.slice(0, 8);
     const rest = sortedAll.slice(8);
 
@@ -380,11 +427,17 @@ export const LanguageDistributionChart = React.memo(
 
     if (isDominant) {
       return (
-        <div className="surface-flat rounded-[4px] p-5" style={{ minHeight: 230 }}>
+        <div
+          className="surface-flat rounded-[4px] p-5"
+          style={{ minHeight: 230 }}
+        >
           <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary mb-1">
             Language Distribution
           </p>
-          <p className="text-[11px] mb-6" style={{ color: "rgba(120,120,120,0.7)" }}>
+          <p
+            className="text-[11px] mb-6"
+            style={{ color: "rgba(120,120,120,0.7)" }}
+          >
             Repository language activity
           </p>
           <div className="space-y-3">
@@ -394,7 +447,9 @@ export const LanguageDistributionChart = React.memo(
                   ? (lang.count / totalCount) * 100
                   : 100 / displayLangs.length;
               const displayPct =
-                pct < 1 ? "<1%" : `${pct % 1 === 0 ? Math.round(pct) : pct.toFixed(1)}%`;
+                pct < 1
+                  ? "<1%"
+                  : `${pct % 1 === 0 ? Math.round(pct) : pct.toFixed(1)}%`;
               const barOpacity = 0.7 - i * 0.05;
               return (
                 <div key={lang.name} className="space-y-1.5">
@@ -411,7 +466,12 @@ export const LanguageDistributionChart = React.memo(
                     >
                       {displayPct}
                       {lang.count > 0 && (
-                        <span style={{ color: "rgba(110,110,110,0.6)", marginLeft: 6 }}>
+                        <span
+                          style={{
+                            color: "rgba(110,110,110,0.6)",
+                            marginLeft: 6,
+                          }}
+                        >
                           {lang.count.toLocaleString()} files
                         </span>
                       )}
@@ -419,7 +479,10 @@ export const LanguageDistributionChart = React.memo(
                   </div>
                   <div
                     className="w-full rounded-full overflow-hidden"
-                    style={{ height: 6, backgroundColor: "rgba(255,255,255,0.05)" }}
+                    style={{
+                      height: 6,
+                      backgroundColor: "rgba(255,255,255,0.05)",
+                    }}
                   >
                     <div
                       style={{
@@ -442,21 +505,23 @@ export const LanguageDistributionChart = React.memo(
 
     // ── Render (multi-language vertical bar chart) ───────────────────────
     return (
-      <div className="surface-flat rounded-[4px] p-5" style={{ minHeight: 230 }}>
+      <div
+        className="surface-flat rounded-[4px] p-5"
+        style={{ minHeight: 230 }}
+      >
         {/* Header */}
         <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary mb-1">
           Language Distribution
         </p>
-        <p className="text-[11px] mb-6" style={{ color: "rgba(120,120,120,0.7)" }}>
+        <p
+          className="text-[11px] mb-6"
+          style={{ color: "rgba(120,120,120,0.7)" }}
+        >
           Repository language activity
         </p>
 
         {/* Chart area — position:relative so tooltip is anchored here */}
-        <div
-          ref={chartRef}
-          data-rb-chart
-          className="relative"
-        >
+        <div ref={chartRef} data-rb-chart className="relative">
           {/* Grid lines */}
           <GridLines height={BAR_HEIGHT} />
 

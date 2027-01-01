@@ -8,14 +8,30 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = "primary", size = "md", isLoading, children, disabled, ...props }, ref) => {
+  (
+    {
+      className,
+      variant = "primary",
+      size = "md",
+      isLoading,
+      children,
+      disabled,
+      ...props
+    },
+    ref
+  ) => {
     const variants = {
       primary: "bg-[#EDEDED] text-[#0B0B0C] hover:opacity-90 font-medium",
-      secondary: "bg-white/[0.03] text-[#EDEDED] border border-[#1C1C1F] hover:bg-white/[0.06] font-medium",
-      outline: "bg-transparent border border-[#1C1C1F] hover:bg-white/[0.03] text-[#A1A1AA] hover:text-[#EDEDED] font-medium",
-      ghost: "bg-transparent hover:bg-white/[0.03] text-[#A1A1AA] hover:text-[#EDEDED] font-medium",
-      danger: "bg-critical/10 text-critical border border-critical/20 hover:bg-critical/20 font-medium",
-      indigo: "bg-info/10 text-info border border-info/20 hover:bg-info/20 font-medium",
+      secondary:
+        "bg-white/[0.03] text-[#EDEDED] border border-[#1C1C1F] hover:bg-white/[0.06] font-medium",
+      outline:
+        "bg-transparent border border-[#1C1C1F] hover:bg-white/[0.03] text-[#A1A1AA] hover:text-[#EDEDED] font-medium",
+      ghost:
+        "bg-transparent hover:bg-white/[0.03] text-[#A1A1AA] hover:text-[#EDEDED] font-medium",
+      danger:
+        "bg-critical/10 text-critical border border-critical/20 hover:bg-critical/20 font-medium",
+      indigo:
+        "bg-info/10 text-info border border-info/20 hover:bg-info/20 font-medium",
     };
 
     const sizes = {
@@ -40,8 +56,20 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       >
         {isLoading ? (
           <svg className="mr-2 h-4 w-4 animate-spin" viewBox="0 0 24 24">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+            <circle
+              className="opacity-25"
+              cx="12"
+              cy="12"
+              r="10"
+              stroke="currentColor"
+              strokeWidth="4"
+              fill="none"
+            />
+            <path
+              className="opacity-75"
+              fill="currentColor"
+              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+            />
           </svg>
         ) : null}
         {children}

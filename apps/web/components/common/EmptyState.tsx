@@ -60,14 +60,16 @@ export function EmptyState({
         {loading ? (
           <RefreshCw size={18} className="animate-spin opacity-50" />
         ) : (
-          icon ?? <Database size={18} className="opacity-40" />
+          (icon ?? <Database size={18} className="opacity-40" />)
         )}
       </div>
 
       <p className="text-section font-medium text-foreground mb-1">{title}</p>
 
       {description && (
-        <p className="text-body text-muted max-w-sm leading-relaxed">{description}</p>
+        <p className="text-body text-muted max-w-sm leading-relaxed">
+          {description}
+        </p>
       )}
 
       {steps && steps.length > 0 && (

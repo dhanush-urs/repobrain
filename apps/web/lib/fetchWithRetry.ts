@@ -59,7 +59,7 @@ export async function fetchWithRetry<T>(
   endpoint: string,
   options: RequestInit = {},
   fallback: T,
-  retryOptions: RetryOptions = {},
+  retryOptions: RetryOptions = {}
 ): Promise<T> {
   const {
     retries = DEFAULT_RETRIES,
@@ -86,7 +86,9 @@ export async function fetchWithRetry<T>(
       if (!res.ok) {
         // 4xx errors are not retryable (client error)
         if (res.status >= 400 && res.status < 500) {
-          console.warn(`[fetchWithRetry] ${label} → ${res.status} (not retrying)`);
+          console.warn(
+            `[fetchWithRetry] ${label} → ${res.status} (not retrying)`
+          );
           return fallback;
         }
         // 5xx — retryable
@@ -94,11 +96,10 @@ export async function fetchWithRetry<T>(
       }
 
       try {
-        return await res.json() as T;
+        return (await res.json()) as T;
       } catch {
         return fallback;
       }
-
     } catch (err) {
       clearTimeout(timer);
 
@@ -108,16 +109,16 @@ export async function fetchWithRetry<T>(
       if (isLast || !retryable) {
         console.error(
           `[fetchWithRetry] ${label} failed after ${attempt + 1} attempt(s):`,
-          (err as any)?.message ?? err,
+          (err as any)?.message ?? err
         );
         return fallback;
       }
 
       const delay = backoffDelay(attempt, baseDelayMs);
       console.warn(
-        `[fetchWithRetry] ${label} attempt ${attempt + 1} failed, retrying in ${delay}ms…`,
+        `[fetchWithRetry] ${label} attempt ${attempt + 1} failed, retrying in ${delay}ms…`
       );
-      await new Promise(resolve => setTimeout(resolve, delay));
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
 
@@ -131,7 +132,7 @@ export async function postWithRetry<T>(
   endpoint: string,
   body: unknown,
   fallback: T,
-  retryOptions: RetryOptions = {},
+  retryOptions: RetryOptions = {}
 ): Promise<T> {
   return fetchWithRetry<T>(
     endpoint,
@@ -142,6 +143,6 @@ export async function postWithRetry<T>(
       cache: "no-store",
     },
     fallback,
-    retryOptions,
+    retryOptions
   );
 }

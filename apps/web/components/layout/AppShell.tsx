@@ -22,9 +22,7 @@ export function AppShell({ children }: Props) {
         <div className="flex flex-1 overflow-hidden">
           {/* CENTER: Main Content */}
           <main className="flex-1 overflow-y-auto p-6 min-w-0">
-            <div className="mx-auto max-w-[1200px] space-y-6">
-              {children}
-            </div>
+            <div className="mx-auto max-w-[1200px] space-y-6">{children}</div>
           </main>
         </div>
       </div>

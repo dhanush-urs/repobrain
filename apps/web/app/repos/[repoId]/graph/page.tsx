@@ -52,7 +52,10 @@ async function GraphDataLoader({ repoId }: { repoId: string }) {
   const status = (repo?.status ?? "unknown").toLowerCase();
 
   // Always attempt to fetch graph data — graceful null when unavailable
-  const graphData = await getKnowledgeGraph(repoId, { view: "files", max_nodes: 300 }).catch(() => null);
+  const graphData = await getKnowledgeGraph(repoId, {
+    view: "files",
+    max_nodes: 300,
+  }).catch(() => null);
 
   // No graph data yet — inline progressive state, never redirect
   if (!graphData) {
@@ -72,7 +75,9 @@ async function GraphDataLoader({ repoId }: { repoId: string }) {
         </div>
         <div className="space-y-2 max-w-xs">
           <p className="text-section font-semibold text-foreground">
-            {isIndexing ? "Building dependency graph…" : "No graph data available"}
+            {isIndexing
+              ? "Building dependency graph…"
+              : "No graph data available"}
           </p>
           <p className="text-body text-muted leading-relaxed">
             {isIndexing
@@ -83,33 +88,64 @@ async function GraphDataLoader({ repoId }: { repoId: string }) {
         <RepoStatusBadge status={status} />
         {isIndexing && (
           <div className="flex gap-1 mt-1">
-            <span className="h-1 w-1 rounded-full bg-blue-400/60 animate-pulse" style={{ animationDelay: "0ms" }} />
-            <span className="h-1 w-1 rounded-full bg-blue-400/60 animate-pulse" style={{ animationDelay: "200ms" }} />
-            <span className="h-1 w-1 rounded-full bg-blue-400/60 animate-pulse" style={{ animationDelay: "400ms" }} />
+            <span
+              className="h-1 w-1 rounded-full bg-blue-400/60 animate-pulse"
+              style={{ animationDelay: "0ms" }}
+            />
+            <span
+              className="h-1 w-1 rounded-full bg-blue-400/60 animate-pulse"
+              style={{ animationDelay: "200ms" }}
+            />
+            <span
+              className="h-1 w-1 rounded-full bg-blue-400/60 animate-pulse"
+              style={{ animationDelay: "400ms" }}
+            />
           </div>
         )}
       </div>
     );
   }
 
-  const hasNodes = Array.isArray(graphData?.nodes) && graphData.nodes.length > 0;
-  const safeGraphData = hasNodes ? graphData : {
-    ...graphData,
-    nodes: [{
-      id: "placeholder", path: "placeholder", label: "No graph data",
-      node_type: "placeholder", inbound_count: 0, outbound_count: 0, is_entrypoint: false,
-    }],
-    edges: [],
-  };
+  const hasNodes =
+    Array.isArray(graphData?.nodes) && graphData.nodes.length > 0;
+  const safeGraphData = hasNodes
+    ? graphData
+    : {
+        ...graphData,
+        nodes: [
+          {
+            id: "placeholder",
+            path: "placeholder",
+            label: "No graph data",
+            node_type: "placeholder",
+            inbound_count: 0,
+            outbound_count: 0,
+            is_entrypoint: false,
+          },
+        ],
+        edges: [],
+      };
 
   const totalResolved = graphData?.total_resolved_edges ?? 0;
-  const isSparse = graphData?.graph_stats?.sparse ?? (totalResolved < 5);
-  const nodeCount = Array.isArray(graphData?.nodes) ? graphData.nodes.length : 0;
-  const edgeCount = Array.isArray(graphData?.edges) ? graphData.edges.length : 0;
+  const isSparse = graphData?.graph_stats?.sparse ?? totalResolved < 5;
+  const nodeCount = Array.isArray(graphData?.nodes)
+    ? graphData.nodes.length
+    : 0;
+  const edgeCount = Array.isArray(graphData?.edges)
+    ? graphData.edges.length
+    : 0;
 
   const signals: SystemSignal[] = [
-    { label: "Graph coverage", value: isSparse ? "Sparse" : `${nodeCount} nodes`, tone: isSparse ? "warning" : "success" },
-    { label: "Edges", value: String(edgeCount), tone: edgeCount > 0 ? "muted" as const : "warning" as const },
+    {
+      label: "Graph coverage",
+      value: isSparse ? "Sparse" : `${nodeCount} nodes`,
+      tone: isSparse ? "warning" : "success",
+    },
+    {
+      label: "Edges",
+      value: String(edgeCount),
+      tone: edgeCount > 0 ? ("muted" as const) : ("warning" as const),
+    },
   ];
 
   const hint = isSparse ? "Re-index → unlock full dependency graph" : undefined;

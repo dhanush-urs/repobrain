@@ -90,11 +90,13 @@ export function useRepoStatus(repoId: string | null): string | null {
 
     const poll = async () => {
       await fetchStatus(repoId, controller.signal);
-      
+
       // Check the latest cached status (which was just set by fetchStatus)
       const currentStatus = getCached(repoId)?.toLowerCase() || "";
-      const isTerminal = ["ready", "failed", "error", "embedded"].includes(currentStatus);
-      
+      const isTerminal = ["ready", "failed", "error", "embedded"].includes(
+        currentStatus
+      );
+
       if (!isTerminal) {
         timer = setTimeout(poll, TTL_MS);
       }

@@ -27,20 +27,20 @@ type Props = {
 
 const PILL_DOT: Record<SystemSignal["tone"], string> = {
   critical: "bg-critical",
-  warning:  "bg-warning",
-  success:  "bg-success",
-  info:     "bg-info",
-  normal:   "bg-foreground/30",
-  muted:    "bg-muted/30",
+  warning: "bg-warning",
+  success: "bg-success",
+  info: "bg-info",
+  normal: "bg-foreground/30",
+  muted: "bg-muted/30",
 };
 
 const PILL_TEXT: Record<SystemSignal["tone"], string> = {
   critical: "text-critical",
-  warning:  "text-warning",
-  success:  "text-success",
-  info:     "text-info",
-  normal:   "text-foreground",
-  muted:    "text-muted",
+  warning: "text-warning",
+  success: "text-success",
+  info: "text-info",
+  normal: "text-foreground",
+  muted: "text-muted",
 };
 
 // ---------------------------------------------------------------------------
@@ -49,30 +49,30 @@ const PILL_TEXT: Record<SystemSignal["tone"], string> = {
 
 const DOMINANT_VALUE: Record<SystemSignal["tone"], string> = {
   critical: "text-critical",
-  warning:  "text-warning",
-  success:  "text-success",
-  info:     "text-info",
-  normal:   "text-foreground",
-  muted:    "text-muted",
+  warning: "text-warning",
+  success: "text-success",
+  info: "text-info",
+  normal: "text-foreground",
+  muted: "text-muted",
 };
 
 const DOMINANT_BG: Record<SystemSignal["tone"], string> = {
   critical: "border-critical/25 bg-critical/[0.04]",
-  warning:  "border-warning/25 bg-warning/[0.04]",
-  success:  "border-border bg-white/[0.01]",
-  info:     "border-border bg-white/[0.01]",
-  normal:   "border-border bg-white/[0.01]",
-  muted:    "border-border bg-white/[0.01]",
+  warning: "border-warning/25 bg-warning/[0.04]",
+  success: "border-border bg-white/[0.01]",
+  info: "border-border bg-white/[0.01]",
+  normal: "border-border bg-white/[0.01]",
+  muted: "border-border bg-white/[0.01]",
 };
 
 /** Priority order — lower index = more dominant */
 const TONE_PRIORITY: Record<SystemSignal["tone"], number> = {
   critical: 0,
-  warning:  1,
-  success:  2,
-  info:     3,
-  normal:   4,
-  muted:    5,
+  warning: 1,
+  success: 2,
+  info: 3,
+  normal: 4,
+  muted: 5,
 };
 
 /**
@@ -90,15 +90,20 @@ export function SystemSignals({ signals, hint, hintHref, className }: Props) {
     (a, b) => TONE_PRIORITY[a.tone] - TONE_PRIORITY[b.tone]
   );
 
-  const dominant   = sorted[0];
-  const secondary  = sorted.slice(1);
+  const dominant = sorted[0];
+  const secondary = sorted.slice(1);
   const hasSecondary = secondary.length > 0 || hint;
 
   // If signals is empty but hint exists, render hint-only layout
   if (!dominant) {
     if (!hint) return null;
     return (
-      <div className={cn("rounded-[4px] border overflow-hidden border-border bg-white/[0.01]", className)}>
+      <div
+        className={cn(
+          "rounded-[4px] border overflow-hidden border-border bg-white/[0.01]",
+          className
+        )}
+      >
         <div className="flex items-center px-4 py-2.5 text-meta text-muted">
           {hintHref ? (
             <Link
@@ -106,7 +111,10 @@ export function SystemSignals({ signals, hint, hintHref, className }: Props) {
               className="flex items-center gap-1 hover:text-foreground transition-minimal group ml-auto"
             >
               <span>{hint}</span>
-              <ArrowRight size={11} className="group-hover:translate-x-0.5 transition-transform" />
+              <ArrowRight
+                size={11}
+                className="group-hover:translate-x-0.5 transition-transform"
+              />
             </Link>
           ) : (
             <span className="ml-auto">{hint}</span>
@@ -118,7 +126,9 @@ export function SystemSignals({ signals, hint, hintHref, className }: Props) {
 
   const dominantInner = (
     <div className="flex items-center gap-2">
-      <span className={cn("h-2 w-2 rounded-full shrink-0", PILL_DOT[dominant.tone])} />
+      <span
+        className={cn("h-2 w-2 rounded-full shrink-0", PILL_DOT[dominant.tone])}
+      />
       <span className="text-muted font-medium">{dominant.label}:</span>
       <span className={cn("font-semibold", DOMINANT_VALUE[dominant.tone])}>
         {dominant.value}
@@ -127,11 +137,20 @@ export function SystemSignals({ signals, hint, hintHref, className }: Props) {
   );
 
   return (
-    <div className={cn("rounded-[4px] border overflow-hidden", DOMINANT_BG[dominant.tone], className)}>
+    <div
+      className={cn(
+        "rounded-[4px] border overflow-hidden",
+        DOMINANT_BG[dominant.tone],
+        className
+      )}
+    >
       {/* Dominant signal — full-width top line */}
       <div className="px-4 py-2.5 text-[13px]">
         {dominant.href ? (
-          <Link href={dominant.href} className="hover:opacity-80 transition-minimal">
+          <Link
+            href={dominant.href}
+            className="hover:opacity-80 transition-minimal"
+          >
             {dominantInner}
           </Link>
         ) : (
@@ -145,13 +164,24 @@ export function SystemSignals({ signals, hint, hintHref, className }: Props) {
           {secondary.map((sig, i) => {
             const inner = (
               <span className="flex items-center gap-1.5">
-                <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", PILL_DOT[sig.tone])} />
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full shrink-0",
+                    PILL_DOT[sig.tone]
+                  )}
+                />
                 <span className="text-muted">{sig.label}:</span>
-                <span className={cn("font-medium", PILL_TEXT[sig.tone])}>{sig.value}</span>
+                <span className={cn("font-medium", PILL_TEXT[sig.tone])}>
+                  {sig.value}
+                </span>
               </span>
             );
             return sig.href ? (
-              <Link key={i} href={sig.href} className="hover:opacity-80 transition-minimal">
+              <Link
+                key={i}
+                href={sig.href}
+                className="hover:opacity-80 transition-minimal"
+              >
                 {inner}
               </Link>
             ) : (
@@ -170,10 +200,15 @@ export function SystemSignals({ signals, hint, hintHref, className }: Props) {
                   className="flex items-center gap-1 text-muted hover:text-foreground transition-minimal ml-auto group"
                 >
                   <span>{hint}</span>
-                  <ArrowRight size={11} className="group-hover:translate-x-0.5 transition-transform" />
+                  <ArrowRight
+                    size={11}
+                    className="group-hover:translate-x-0.5 transition-transform"
+                  />
                 </Link>
               ) : (
-                <span className="flex items-center gap-1 text-muted ml-auto">{hint}</span>
+                <span className="flex items-center gap-1 text-muted ml-auto">
+                  {hint}
+                </span>
               )}
             </>
           )}

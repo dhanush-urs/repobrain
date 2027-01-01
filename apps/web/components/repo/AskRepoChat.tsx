@@ -2,9 +2,24 @@
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
-  SendHorizontal, Bot, User, Loader2, Brain, Database,
-  GitBranch, Layers, Shield, Workflow, ChevronDown, ChevronUp,
-  ExternalLink, Copy, Check, AlertCircle, HelpCircle, CheckCircle2,
+  SendHorizontal,
+  Bot,
+  User,
+  Loader2,
+  Brain,
+  Database,
+  GitBranch,
+  Layers,
+  Shield,
+  Workflow,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Copy,
+  Check,
+  AlertCircle,
+  HelpCircle,
+  CheckCircle2,
 } from "lucide-react";
 import { askRepo } from "@/lib/api";
 import type { AskRepoResponse } from "@/lib/types";
@@ -112,37 +127,137 @@ type Props = {
 
 // ─── Mode → icon mapping ─────────────────────────────────────────────────────
 
-const MODE_META: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
-  hybrid:     { label: "Graph + RAG",      icon: <Brain size={10} />,    color: "text-info" },
-  graph:      { label: "Graph Retrieval",  icon: <GitBranch size={10} />, color: "text-violet-400" },
-  rag:        { label: "Semantic Search",  icon: <Layers size={10} />,   color: "text-amber-400" },
-  api:        { label: "API Analysis",     icon: <Workflow size={10} />, color: "text-blue-400" },
-  flow:       { label: "Flow Tracing",     icon: <Workflow size={10} />, color: "text-orange-400" },
-  dependency: { label: "Dependency Map",   icon: <GitBranch size={10} />, color: "text-cyan-400" },
-  database:   { label: "DB Analysis",     icon: <Database size={10} />,  color: "text-green-400" },
-  security:   { label: "Security Scan",   icon: <Shield size={10} />,    color: "text-red-400" },
-  grounded:   { label: "Grounded RAG",    icon: <Brain size={10} />,    color: "text-info" },
-  general:    { label: "General",         icon: <Bot size={10} />,       color: "text-muted" },
-  not_found:  { label: "Not found",       icon: <Bot size={10} />,       color: "text-muted" },
-  error:      { label: "System Error",    icon: <AlertCircle size={10} />, color: "text-critical" },
+const MODE_META: Record<
+  string,
+  { label: string; icon: React.ReactNode; color: string }
+> = {
+  hybrid: {
+    label: "Graph + RAG",
+    icon: <Brain size={10} />,
+    color: "text-info",
+  },
+  graph: {
+    label: "Graph Retrieval",
+    icon: <GitBranch size={10} />,
+    color: "text-violet-400",
+  },
+  rag: {
+    label: "Semantic Search",
+    icon: <Layers size={10} />,
+    color: "text-amber-400",
+  },
+  api: {
+    label: "API Analysis",
+    icon: <Workflow size={10} />,
+    color: "text-blue-400",
+  },
+  flow: {
+    label: "Flow Tracing",
+    icon: <Workflow size={10} />,
+    color: "text-orange-400",
+  },
+  dependency: {
+    label: "Dependency Map",
+    icon: <GitBranch size={10} />,
+    color: "text-cyan-400",
+  },
+  database: {
+    label: "DB Analysis",
+    icon: <Database size={10} />,
+    color: "text-green-400",
+  },
+  security: {
+    label: "Security Scan",
+    icon: <Shield size={10} />,
+    color: "text-red-400",
+  },
+  grounded: {
+    label: "Grounded RAG",
+    icon: <Brain size={10} />,
+    color: "text-info",
+  },
+  general: { label: "General", icon: <Bot size={10} />, color: "text-muted" },
+  not_found: {
+    label: "Not found",
+    icon: <Bot size={10} />,
+    color: "text-muted",
+  },
+  error: {
+    label: "System Error",
+    icon: <AlertCircle size={10} />,
+    color: "text-critical",
+  },
 };
 
 const CONFIDENCE_META: Record<string, { cls: string; label: string }> = {
-  high:   { cls: "bg-success/10 text-success border-success/20",  label: "High confidence" },
-  medium: { cls: "bg-warning/10 text-warning border-warning/20",  label: "Medium confidence" },
-  low:    { cls: "bg-white/[0.04] text-muted border-border/20",   label: "Low confidence" },
-  none:   { cls: "bg-white/[0.04] text-muted border-border/20",   label: "Unverified" },
-  unknown: { cls: "bg-white/[0.04] text-muted border-border/20",  label: "Unknown" },
+  high: {
+    cls: "bg-success/10 text-success border-success/20",
+    label: "High confidence",
+  },
+  medium: {
+    cls: "bg-warning/10 text-warning border-warning/20",
+    label: "Medium confidence",
+  },
+  low: {
+    cls: "bg-white/[0.04] text-muted border-border/20",
+    label: "Low confidence",
+  },
+  none: {
+    cls: "bg-white/[0.04] text-muted border-border/20",
+    label: "Unverified",
+  },
+  unknown: {
+    cls: "bg-white/[0.04] text-muted border-border/20",
+    label: "Unknown",
+  },
 };
 
-const RESPONSE_STATE_META: Record<ResponseState, { label: string; description: string; icon: React.ReactNode; color: string }> = {
-  SUCCESS: { label: "Success", description: "Answer generated from repository evidence", icon: <CheckCircle2 size={10} />, color: "text-success" },
-  UNKNOWN: { label: "Unknown", description: "No sufficient evidence found in repository", icon: <HelpCircle size={10} />, color: "text-muted" },
-  INSUFFICIENT_EVIDENCE: { label: "Insufficient Evidence", description: "Evidence found but not enough to answer confidently", icon: <AlertCircle size={10} />, color: "text-warning" },
-  INDEXING: { label: "Indexing", description: "Repository is still being indexed", icon: <Loader2 size={10} className="animate-spin" />, color: "text-info" },
-  BACKEND_ERROR: { label: "Backend Error", description: "Server error while processing request", icon: <AlertCircle size={10} />, color: "text-critical" },
-  RETRIEVAL_ERROR: { label: "Retrieval Error", description: "Failed to retrieve relevant information", icon: <AlertCircle size={10} />, color: "text-critical" },
-  LLM_ERROR: { label: "LLM Error", description: "AI model failed to generate response", icon: <AlertCircle size={10} />, color: "text-critical" },
+const RESPONSE_STATE_META: Record<
+  ResponseState,
+  { label: string; description: string; icon: React.ReactNode; color: string }
+> = {
+  SUCCESS: {
+    label: "Success",
+    description: "Answer generated from repository evidence",
+    icon: <CheckCircle2 size={10} />,
+    color: "text-success",
+  },
+  UNKNOWN: {
+    label: "Unknown",
+    description: "No sufficient evidence found in repository",
+    icon: <HelpCircle size={10} />,
+    color: "text-muted",
+  },
+  INSUFFICIENT_EVIDENCE: {
+    label: "Insufficient Evidence",
+    description: "Evidence found but not enough to answer confidently",
+    icon: <AlertCircle size={10} />,
+    color: "text-warning",
+  },
+  INDEXING: {
+    label: "Indexing",
+    description: "Repository is still being indexed",
+    icon: <Loader2 size={10} className="animate-spin" />,
+    color: "text-info",
+  },
+  BACKEND_ERROR: {
+    label: "Backend Error",
+    description: "Server error while processing request",
+    icon: <AlertCircle size={10} />,
+    color: "text-critical",
+  },
+  RETRIEVAL_ERROR: {
+    label: "Retrieval Error",
+    description: "Failed to retrieve relevant information",
+    icon: <AlertCircle size={10} />,
+    color: "text-critical",
+  },
+  LLM_ERROR: {
+    label: "LLM Error",
+    description: "AI model failed to generate response",
+    icon: <AlertCircle size={10} />,
+    color: "text-critical",
+  },
 };
 
 // ─── Suggestion chips ─────────────────────────────────────────────────────────
@@ -172,9 +287,15 @@ function InlineCopy({ text }: { text: string }) {
       className="inline-flex items-center gap-1 text-[9px] text-muted hover:text-foreground transition-colors"
     >
       {copied ? (
-        <><Check size={9} className="text-success" />Copied</>
+        <>
+          <Check size={9} className="text-success" />
+          Copied
+        </>
       ) : (
-        <><Copy size={9} />Copy</>
+        <>
+          <Copy size={9} />
+          Copy
+        </>
       )}
     </button>
   );
@@ -182,27 +303,43 @@ function InlineCopy({ text }: { text: string }) {
 
 // ─── Evidence panel ───────────────────────────────────────────────────────────
 
-function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string; onRetry?: () => void }) {
+function EvidencePanel({
+  msg,
+  repoId,
+  onRetry,
+}: {
+  msg: Message;
+  repoId: string;
+  onRetry?: () => void;
+}) {
   const [open, setOpen] = useState(false);
 
   // For error states, don't show normal evidence panel
   const responseState = msg.response_state;
-  const isErrorState = responseState && 
-    ["BACKEND_ERROR", "RETRIEVAL_ERROR", "LLM_ERROR", "INDEXING"].includes(responseState);
-  
+  const isErrorState =
+    responseState &&
+    ["BACKEND_ERROR", "RETRIEVAL_ERROR", "LLM_ERROR", "INDEXING"].includes(
+      responseState
+    );
+
   // For UNKNOWN/INSUFFICIENT_EVIDENCE, show minimal info
-  const isUnknownState = responseState && 
+  const isUnknownState =
+    responseState &&
     ["UNKNOWN", "INSUFFICIENT_EVIDENCE"].includes(responseState);
 
   if (isErrorState && responseState) {
     const stateMeta = RESPONSE_STATE_META[responseState];
     return (
       <div className="mt-3 pt-2 border-t border-border/20">
-        <div className={`flex items-center gap-2 p-3 rounded border ${stateMeta.color} bg-${stateMeta.color.replace("text-", "")}/10`}>
+        <div
+          className={`flex items-center gap-2 p-3 rounded border ${stateMeta.color} bg-${stateMeta.color.replace("text-", "")}/10`}
+        >
           {stateMeta.icon}
           <div className="flex-1">
             <p className="text-[11px] font-medium">{stateMeta.label}</p>
-            <p className="text-[10px] text-muted mt-0.5">{stateMeta.description}</p>
+            <p className="text-[10px] text-muted mt-0.5">
+              {stateMeta.description}
+            </p>
           </div>
           <button
             onClick={() => onRetry?.()}
@@ -220,26 +357,42 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
     const stateMeta = RESPONSE_STATE_META[responseState];
     return (
       <div className="mt-3 pt-2 border-t border-border/20">
-        <div className={`flex items-center gap-2 p-3 rounded border ${stateMeta.color} bg-${stateMeta.color.replace("text-", "")}/10`}>
+        <div
+          className={`flex items-center gap-2 p-3 rounded border ${stateMeta.color} bg-${stateMeta.color.replace("text-", "")}/10`}
+        >
           {stateMeta.icon}
           <div className="flex-1">
             <p className="text-[11px] font-medium">{stateMeta.label}</p>
-            <p className="text-[10px] text-muted mt-0.5">{stateMeta.description}</p>
+            <p className="text-[10px] text-muted mt-0.5">
+              {stateMeta.description}
+            </p>
           </div>
         </div>
       </div>
     );
   }
 
-  const allSources: Array<{ path: string; line?: number | null; score?: number | null; isPseudo?: boolean }> = [];
+  const allSources: Array<{
+    path: string;
+    line?: number | null;
+    score?: number | null;
+    isPseudo?: boolean;
+  }> = [];
   const seenSrcKeys = new Set<string>();
-  const pushSource = (rawPath: string, line?: number | null, score?: number | null) => {
+  const pushSource = (
+    rawPath: string,
+    line?: number | null,
+    score?: number | null
+  ) => {
     const p = (rawPath || "").trim();
     if (!p) return;
     const key = `${p}:${line ?? ""}`;
     if (seenSrcKeys.has(key)) return;
     seenSrcKeys.add(key);
-    const isPseudo = p.startsWith("[") || p.endsWith("]") || (!p.includes("/") && !p.includes("."));
+    const isPseudo =
+      p.startsWith("[") ||
+      p.endsWith("]") ||
+      (!p.includes("/") && !p.includes("."));
     allSources.push({ path: p, line: line ?? null, score, isPseudo });
   };
   for (const c of msg.citations ?? []) {
@@ -248,7 +401,11 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
     pushSource(p, ln, c.score);
   }
   for (const s of msg.sources ?? []) {
-    pushSource(s.path, (s as any).line ?? (s as any).start_line ?? null, s.score);
+    pushSource(
+      s.path,
+      (s as any).line ?? (s as any).start_line ?? null,
+      s.score
+    );
   }
 
   const hasEvidence = allSources.length > 0 || msg.brain_used || msg.mode;
@@ -263,14 +420,16 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
     <div className="mt-3 pt-2 border-t border-border/20">
       {/* Collapsed strip */}
       <button
-        onClick={() => setOpen(o => !o)}
+        onClick={() => setOpen((o) => !o)}
         className="flex items-center justify-between w-full text-left gap-2"
         aria-expanded={open}
         id={`evidence-toggle-${repoId}`}
       >
         <div className="flex items-center gap-2 flex-wrap">
           {/* Mode badge */}
-          <span className={`flex items-center gap-1 text-[9px] font-medium ${modeMeta.color}`}>
+          <span
+            className={`flex items-center gap-1 text-[9px] font-medium ${modeMeta.color}`}
+          >
             {modeMeta.icon} {modeMeta.label}
           </span>
           {/* Confidence badge */}
@@ -285,12 +444,16 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
               ✦ LLM GENERATED
               {msg.llm_provider && (
                 <span className="opacity-70 font-normal">
-                  · {msg.llm_provider}{msg.llm_model ? ` · ${msg.llm_model}` : ""}
+                  · {msg.llm_provider}
+                  {msg.llm_model ? ` · ${msg.llm_model}` : ""}
                 </span>
               )}
             </span>
           ) : msg.generation_source === "deterministic_fallback" ? (
-            <span className="flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded border bg-amber-500/10 text-amber-400 border-amber-500/25" title="LLM unavailable — showing structured repository data">
+            <span
+              className="flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded border bg-amber-500/10 text-amber-400 border-amber-500/25"
+              title="LLM unavailable — showing structured repository data"
+            >
               ⚠ DEGRADED MODE
               {msg.llm_provider && (
                 <span className="opacity-70 font-normal">
@@ -312,11 +475,12 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
             </span>
           )}
         </div>
-        {allSources.length > 0 && (
-          open
-            ? <ChevronUp size={11} className="text-muted shrink-0" />
-            : <ChevronDown size={11} className="text-muted shrink-0" />
-        )}
+        {allSources.length > 0 &&
+          (open ? (
+            <ChevronUp size={11} className="text-muted shrink-0" />
+          ) : (
+            <ChevronDown size={11} className="text-muted shrink-0" />
+          ))}
       </button>
 
       {/* Expanded sources */}
@@ -325,10 +489,15 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
           <p className="text-[9px] font-bold uppercase tracking-widest text-tertiary mb-1.5">
             Sources
           </p>
-          {allSources.slice(0, 10).map((src, i) => (
+          {allSources.slice(0, 10).map((src, i) =>
             src.isPseudo ? (
-              <div key={i} className="flex items-center justify-between gap-2 py-0.5">
-                <span className="text-[10px] font-mono text-muted/80 truncate">{src.path}</span>
+              <div
+                key={i}
+                className="flex items-center justify-between gap-2 py-0.5"
+              >
+                <span className="text-[10px] font-mono text-muted/80 truncate">
+                  {src.path}
+                </span>
                 {src.score != null && (
                   <span className="text-[9px] text-muted tabular-nums shrink-0">
                     {Math.round((src.score as number) * 100)}%
@@ -346,8 +515,13 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
                 className="flex items-center justify-between gap-2 py-0.5 group"
               >
                 <span className="text-[10px] font-mono text-info/70 hover:text-info truncate transition-colors flex items-center gap-1">
-                  <ExternalLink size={8} className="shrink-0 opacity-0 group-hover:opacity-100" />
-                  {src.line != null && src.line > 0 ? `${src.path}:${src.line}` : src.path}
+                  <ExternalLink
+                    size={8}
+                    className="shrink-0 opacity-0 group-hover:opacity-100"
+                  />
+                  {src.line != null && src.line > 0
+                    ? `${src.path}:${src.line}`
+                    : src.path}
                 </span>
                 {src.score != null && (
                   <span className="text-[9px] text-muted tabular-nums shrink-0">
@@ -356,11 +530,11 @@ function EvidencePanel({ msg, repoId, onRetry }: { msg: Message; repoId: string;
                 )}
               </a>
             )
-          ))}
+          )}
           {msg.brain_context_types && msg.brain_context_types.length > 0 && (
             <div className="pt-1.5 flex items-center gap-1.5 flex-wrap">
               <span className="text-[9px] text-muted">Repository Brain:</span>
-              {msg.brain_context_types.map(t => (
+              {msg.brain_context_types.map((t) => (
                 <span
                   key={t}
                   className="text-[9px] px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-400 border border-violet-500/20"
@@ -389,7 +563,9 @@ function escapeHtml(raw: string): string {
 
 function renderInlineMarkdown(raw: string, repoId?: string): string {
   // Strip accidental literal "[None]" placeholders before escaping
-  const cleaned = (raw || "").replace(/\s*\[None\]/g, "").replace(/\bNone\b(?=\s*$)/g, "");
+  const cleaned = (raw || "")
+    .replace(/\s*\[None\]/g, "")
+    .replace(/\bNone\b(?=\s*$)/g, "");
   return escapeHtml(cleaned)
     .replace(/`([^`]+)`/g, (_match, p1) => {
       const isFile =
@@ -398,7 +574,8 @@ function renderInlineMarkdown(raw: string, repoId?: string): string {
         !p1.includes("{") &&
         !p1.includes(" ") &&
         !p1.startsWith("/") &&
-        (/^[\w\-\.\/\[\]]+\.[a-zA-Z0-9]+(?::\d+)?$/.test(p1) || p1.includes("/"));
+        (/^[\w\-\.\/\[\]]+\.[a-zA-Z0-9]+(?::\d+)?$/.test(p1) ||
+          p1.includes("/"));
       if (isFile) {
         const [fp, ln] = p1.split(":");
         const href = ln
@@ -410,10 +587,19 @@ function renderInlineMarkdown(raw: string, repoId?: string): string {
     })
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, '<em class="opacity-80">$1</em>')
-    .replace(/(^|\s)_([^_]+)_(\s|$|[.,;:])/g, '$1<em class="opacity-80">$2</em>$3');
+    .replace(
+      /(^|\s)_([^_]+)_(\s|$|[.,;:])/g,
+      '$1<em class="opacity-80">$2</em>$3'
+    );
 }
 
-function ClaimsSection({ claims, repoId }: { claims: NonNullable<Message["claims"]>; repoId?: string }) {
+function ClaimsSection({
+  claims,
+  repoId,
+}: {
+  claims: NonNullable<Message["claims"]>;
+  repoId?: string;
+}) {
   // Filter out intro headings ending in ":" so they never render as verification cards
   const substantive = claims.filter((c) => {
     const t = (c.text || "").trim();
@@ -428,8 +614,8 @@ function ClaimsSection({ claims, repoId }: { claims: NonNullable<Message["claims
     inferredCount === 0
       ? "Static Evidence-Backed Claims"
       : verifiedCount === 0
-      ? "Inferred / Unverified Claims"
-      : "Claim Evidence Breakdown";
+        ? "Inferred / Unverified Claims"
+        : "Claim Evidence Breakdown";
 
   return (
     <div className="mt-3 border-t border-border/20 pt-2.5">
@@ -441,10 +627,16 @@ function ClaimsSection({ claims, repoId }: { claims: NonNullable<Message["claims
         <span className="text-[10px] font-bold uppercase tracking-widest text-tertiary">
           {heading}{" "}
           <span className="font-normal normal-case tracking-normal text-muted">
-            ({verifiedCount} supported{inferredCount > 0 ? ` · ${inferredCount} inferred/unverified` : ""})
+            ({verifiedCount} supported
+            {inferredCount > 0 ? ` · ${inferredCount} inferred/unverified` : ""}
+            )
           </span>
         </span>
-        {expanded ? <ChevronUp size={11} className="text-muted" /> : <ChevronDown size={11} className="text-muted" />}
+        {expanded ? (
+          <ChevronUp size={11} className="text-muted" />
+        ) : (
+          <ChevronDown size={11} className="text-muted" />
+        )}
       </button>
       {expanded && (
         <div className="mt-2 space-y-1.5">
@@ -457,27 +649,41 @@ function ClaimsSection({ claims, repoId }: { claims: NonNullable<Message["claims
               ).values()
             ).slice(0, 4);
             return (
-              <div key={idx} className="flex flex-col gap-1 rounded bg-black/15 px-2.5 py-2 border border-border/15">
+              <div
+                key={idx}
+                className="flex flex-col gap-1 rounded bg-black/15 px-2.5 py-2 border border-border/15"
+              >
                 <div className="flex items-start gap-2">
                   {claim.verified ? (
                     <Check size={12} className="text-success mt-0.5 shrink-0" />
                   ) : (
-                    <AlertCircle size={12} className="text-warning/80 mt-0.5 shrink-0" />
+                    <AlertCircle
+                      size={12}
+                      className="text-warning/80 mt-0.5 shrink-0"
+                    />
                   )}
                   <span
                     className="text-[11px] text-foreground/90 leading-snug break-words min-w-0"
-                    dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(claim.text, repoId) }}
+                    dangerouslySetInnerHTML={{
+                      __html: renderInlineMarkdown(claim.text, repoId),
+                    }}
                   />
                 </div>
                 {uniqueEvidence.length > 0 && (
                   <div className="pl-5 flex items-center gap-1.5 flex-wrap">
                     <span className="text-[9px] text-muted">Evidence:</span>
                     {uniqueEvidence.map((ev, eIdx) => {
-                      const isPseudo = ev.file.startsWith("[") && ev.file.endsWith("]");
-                      const label = ev.start_line ? `${ev.file}:${ev.start_line}` : ev.file;
+                      const isPseudo =
+                        ev.file.startsWith("[") && ev.file.endsWith("]");
+                      const label = ev.start_line
+                        ? `${ev.file}:${ev.start_line}`
+                        : ev.file;
                       if (isPseudo || !repoId) {
                         return (
-                          <span key={eIdx} className="text-[9px] font-mono bg-white/[0.04] px-1.5 py-0.5 rounded text-muted max-w-full truncate">
+                          <span
+                            key={eIdx}
+                            className="text-[9px] font-mono bg-white/[0.04] px-1.5 py-0.5 rounded text-muted max-w-full truncate"
+                          >
                             {label}
                           </span>
                         );
@@ -513,7 +719,10 @@ function EndpointTable({
   repoId?: string;
 }) {
   const backend = inventory.backend_routes || [];
-  const proxies = [...(inventory.frontend_proxy_routes || []), ...(inventory.frontend_api_routes || [])];
+  const proxies = [
+    ...(inventory.frontend_proxy_routes || []),
+    ...(inventory.frontend_api_routes || []),
+  ];
   if (backend.length === 0 && proxies.length === 0) return null;
   const counts = inventory.counts;
   return (
@@ -524,7 +733,10 @@ function EndpointTable({
         </p>
         {counts && (
           <span className="text-[10px] text-muted">
-            {counts.distinct_logical_operations} logical op{counts.distinct_logical_operations === 1 ? "" : "s"} · {counts.backend_routes} backend · {counts.frontend_proxy_routes} proxy
+            {counts.distinct_logical_operations} logical op
+            {counts.distinct_logical_operations === 1 ? "" : "s"} ·{" "}
+            {counts.backend_routes} backend · {counts.frontend_proxy_routes}{" "}
+            proxy
           </span>
         )}
       </div>
@@ -542,13 +754,24 @@ function EndpointTable({
           <tbody className="divide-y divide-border/15 font-mono">
             {backend.map((r, i) => (
               <tr key={`be-${i}`} className="hover:bg-white/[0.02]">
-                <td className="px-2 py-1.5 text-emerald-400 font-semibold whitespace-nowrap">{r.method}</td>
-                <td className="px-2 py-1.5 text-foreground break-all">{r.effective_path}</td>
-                <td className="px-2 py-1.5 font-sans text-muted whitespace-nowrap">Backend · {r.framework || "HTTP"}</td>
-                <td className="px-2 py-1.5 text-foreground/80 break-all">{r.handler || "Handler not resolved"}</td>
+                <td className="px-2 py-1.5 text-emerald-400 font-semibold whitespace-nowrap">
+                  {r.method}
+                </td>
+                <td className="px-2 py-1.5 text-foreground break-all">
+                  {r.effective_path}
+                </td>
+                <td className="px-2 py-1.5 font-sans text-muted whitespace-nowrap">
+                  Backend · {r.framework || "HTTP"}
+                </td>
+                <td className="px-2 py-1.5 text-foreground/80 break-all">
+                  {r.handler || "Handler not resolved"}
+                </td>
                 <td className="px-2 py-1.5 whitespace-nowrap">
                   {repoId ? (
-                    <a className="text-info hover:underline" href={`/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(r.file_path)}&line=${r.start_line}`}>
+                    <a
+                      className="text-info hover:underline"
+                      href={`/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(r.file_path)}&line=${r.start_line}`}
+                    >
                       {r.file_path}:{r.start_line}
                     </a>
                   ) : (
@@ -559,13 +782,26 @@ function EndpointTable({
             ))}
             {proxies.map((r, i) => (
               <tr key={`px-${i}`} className="hover:bg-white/[0.02]">
-                <td className="px-2 py-1.5 text-sky-400 font-semibold whitespace-nowrap">{r.method}</td>
-                <td className="px-2 py-1.5 text-foreground break-all">{r.effective_path}</td>
-                <td className="px-2 py-1.5 font-sans text-muted whitespace-nowrap">Proxy · {r.framework || "Frontend"}</td>
-                <td className="px-2 py-1.5 text-foreground/80 break-all">{"proxy_target" in r && r.proxy_target ? `→ ${r.proxy_target}` : "Frontend handler"}</td>
+                <td className="px-2 py-1.5 text-sky-400 font-semibold whitespace-nowrap">
+                  {r.method}
+                </td>
+                <td className="px-2 py-1.5 text-foreground break-all">
+                  {r.effective_path}
+                </td>
+                <td className="px-2 py-1.5 font-sans text-muted whitespace-nowrap">
+                  Proxy · {r.framework || "Frontend"}
+                </td>
+                <td className="px-2 py-1.5 text-foreground/80 break-all">
+                  {"proxy_target" in r && r.proxy_target
+                    ? `→ ${r.proxy_target}`
+                    : "Frontend handler"}
+                </td>
                 <td className="px-2 py-1.5 whitespace-nowrap">
                   {repoId ? (
-                    <a className="text-info hover:underline" href={`/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(r.file_path)}&line=${r.start_line}`}>
+                    <a
+                      className="text-info hover:underline"
+                      href={`/repos/${encodeURIComponent(repoId)}/files?path=${encodeURIComponent(r.file_path)}&line=${r.start_line}`}
+                    >
                       {r.file_path}:{r.start_line}
                     </a>
                   ) : (
@@ -637,7 +873,9 @@ function MessageBody({
             <span className="mt-1.5 h-1 w-1 rounded-full bg-muted/50 shrink-0" />
             <span
               className="text-[12px] leading-relaxed"
-              dangerouslySetInnerHTML={{ __html: rendered.replace(/^[-*•]\s/, "") }}
+              dangerouslySetInnerHTML={{
+                __html: rendered.replace(/^[-*•]\s/, ""),
+              }}
             />
           </div>
         );
@@ -683,10 +921,16 @@ function MessageBody({
                     ({sd.symbol_type}
                     {sd.is_overload ? ", overload" : ""}
                     {sd.is_generated_copy ? ", copy" : ""}
-                    {sd.inherited_from ? `, inherited from ${sd.inherited_from}` : ""})
+                    {sd.inherited_from
+                      ? `, inherited from ${sd.inherited_from}`
+                      : ""}
+                    )
                   </span>
                 </span>
-                <span className="font-mono text-[10px] text-info shrink-0 max-w-[46%] truncate" title={`${sd.file}:${sd.start_line}-${sd.end_line}`}>
+                <span
+                  className="font-mono text-[10px] text-info shrink-0 max-w-[46%] truncate"
+                  title={`${sd.file}:${sd.start_line}-${sd.end_line}`}
+                >
                   {sd.file}:{sd.start_line}-{sd.end_line}
                 </span>
               </a>
@@ -733,16 +977,26 @@ export function AskRepoChat({ repoId }: Props) {
       if (!q || loading) return;
 
       setInput("");
-      setMessages(prev => [...prev, { id: crypto.randomUUID(), role: "user", content: q }]);
+      setMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), role: "user", content: q },
+      ]);
       setLoading(true);
 
       try {
-        const result: AskRepoResponse = await askRepo(repoId, { question: q, top_k: 20 });
-        const responseState = (result as any).response_state ?? 
-          (result.mode === "error" ? "BACKEND_ERROR" : 
-           result.mode === "not_found" ? "UNKNOWN" : "SUCCESS");
-        
-        setMessages(prev => [
+        const result: AskRepoResponse = await askRepo(repoId, {
+          question: q,
+          top_k: 20,
+        });
+        const responseState =
+          (result as any).response_state ??
+          (result.mode === "error"
+            ? "BACKEND_ERROR"
+            : result.mode === "not_found"
+              ? "UNKNOWN"
+              : "SUCCESS");
+
+        setMessages((prev) => [
           ...prev,
           {
             id: crypto.randomUUID(),
@@ -753,24 +1007,39 @@ export function AskRepoChat({ repoId }: Props) {
             endpoint_inventory: (result as any).endpoint_inventory ?? null,
             ambiguous_symbol: Boolean((result as any).ambiguous_symbol),
             mode: result.mode,
-            confidence_label: responseState === "SUCCESS" ? result.confidence_label ?? null : "none",
+            confidence_label:
+              responseState === "SUCCESS"
+                ? (result.confidence_label ?? null)
+                : "none",
             response_state: responseState,
-            citations: responseState === "SUCCESS" ? result.citations ?? [] : [],
-            sources: responseState === "SUCCESS" ? result.sources ?? [] : [],
-            brain_used: responseState === "SUCCESS" ? result.brain_used ?? false : false,
-            brain_context_types: responseState === "SUCCESS" ? result.brain_context_types ?? [] : [],
+            citations:
+              responseState === "SUCCESS" ? (result.citations ?? []) : [],
+            sources: responseState === "SUCCESS" ? (result.sources ?? []) : [],
+            brain_used:
+              responseState === "SUCCESS"
+                ? (result.brain_used ?? false)
+                : false,
+            brain_context_types:
+              responseState === "SUCCESS"
+                ? (result.brain_context_types ?? [])
+                : [],
             debug: result.debug,
-            generation_source: responseState === "SUCCESS" ? result.generation_source ?? null : null,
-            llm_provider: responseState === "SUCCESS" ? result.provider ?? null : null,
-            llm_model: responseState === "SUCCESS" ? result.llm_model ?? null : null,
+            generation_source:
+              responseState === "SUCCESS"
+                ? (result.generation_source ?? null)
+                : null,
+            llm_provider:
+              responseState === "SUCCESS" ? (result.provider ?? null) : null,
+            llm_model:
+              responseState === "SUCCESS" ? (result.llm_model ?? null) : null,
           },
         ]);
       } catch {
-        setMessages(prev => [
+        setMessages((prev) => [
           ...prev,
-          { 
-            id: crypto.randomUUID(), 
-            role: "assistant", 
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
             content: "Something went wrong. Please try again.",
             mode: "error",
             confidence_label: "none",
@@ -800,9 +1069,12 @@ export function AskRepoChat({ repoId }: Props) {
         <div className="space-y-3">
           <div className="flex flex-col items-center gap-2 py-8 text-center">
             <Brain size={24} className="text-info/40" />
-            <p className="text-[13px] font-medium text-foreground">Ask the Repository Brain</p>
+            <p className="text-[13px] font-medium text-foreground">
+              Ask the Repository Brain
+            </p>
             <p className="text-[11px] text-muted/60">
-              Powered by canonical intelligence, Graph-RAG fusion, and claim-level evidence verification
+              Powered by canonical intelligence, Graph-RAG fusion, and
+              claim-level evidence verification
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -842,7 +1114,9 @@ export function AskRepoChat({ repoId }: Props) {
             </div>
 
             <div
-              data-testid={msg.role === "assistant" ? "ask-repo-response" : undefined}
+              data-testid={
+                msg.role === "assistant" ? "ask-repo-response" : undefined
+              }
               className={`max-w-[84%] rounded-[4px] px-4 py-3 ${
                 msg.role === "user"
                   ? "bg-white/[0.04] text-foreground"
@@ -884,7 +1158,9 @@ export function AskRepoChat({ repoId }: Props) {
             </div>
             <div className="rounded-[4px] px-4 py-3 bg-white/[0.02] border border-border/40 flex items-center gap-2">
               <Loader2 size={13} className="animate-spin text-muted" />
-              <span className="text-[11px] text-muted">Analyzing repository…</span>
+              <span className="text-[11px] text-muted">
+                Analyzing repository…
+              </span>
             </div>
           </div>
         )}
@@ -901,7 +1177,7 @@ export function AskRepoChat({ repoId }: Props) {
           data-testid="ask-repo-input"
           rows={1}
           value={input}
-          onChange={e => setInput(e.target.value)}
+          onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKey}
           placeholder="Ask anything about this codebase…"
           disabled={loading}

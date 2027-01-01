@@ -24,9 +24,9 @@ type Props = {
 // Raw confidence is 0.0–1.0 ratio from the backend.
 function confLabel(raw: number): { label: string; cls: string } {
   const pct = raw > 1 ? raw : raw * 100;
-  if (pct >= 80) return { label: "CONFIRMED",       cls: "text-[#22C55E]" };
+  if (pct >= 80) return { label: "CONFIRMED", cls: "text-[#22C55E]" };
   if (pct >= 50) return { label: "HIGH CONFIDENCE", cls: "text-[#3B82F6]" };
-  if (pct >= 25) return { label: "INFERRED",        cls: "text-[#F59E0B]" };
+  if (pct >= 25) return { label: "INFERRED", cls: "text-[#F59E0B]" };
   return { label: "LOW SIGNAL", cls: "text-[#71717A]" };
 }
 

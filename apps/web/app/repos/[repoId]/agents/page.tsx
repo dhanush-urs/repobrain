@@ -1,4 +1,9 @@
-import { getAgents, runAgents, getRepository, getOverviewInsights } from "@/lib/api";
+import {
+  getAgents,
+  runAgents,
+  getRepository,
+  getOverviewInsights,
+} from "@/lib/api";
 import AgentsCommandCenterV2 from "@/components/repo/AgentsCommandCenterV2";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Bot } from "lucide-react";
@@ -36,7 +41,8 @@ export default async function AgentsPage({ params }: Props) {
         repoTypeConfidence: insights.repoTypeConfidence ?? null,
         domainModules: insights.domainModules ?? [],
         architecturePattern: insights.architecturePattern ?? null,
-        architecturePatternConfidence: insights.architecturePatternConfidence ?? null,
+        architecturePatternConfidence:
+          insights.architecturePatternConfidence ?? null,
         architectureEvidence: insights.architectureEvidence ?? [],
         circularDeps: insights.circularDeps ?? [],
         godModules: insights.godModules ?? [],
@@ -61,7 +67,5 @@ export default async function AgentsPage({ params }: Props) {
     );
   }
 
-  return (
-    <AgentsCommandCenterV2 repoId={repoId} />
-  );
+  return <AgentsCommandCenterV2 repoId={repoId} />;
 }

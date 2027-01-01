@@ -31,7 +31,8 @@ export default async function RepoOverviewPage({ params }: Props) {
       : null;
 
   const repoName =
-    repo.repo_url?.split("/").pop()?.replace(".git", "") || "Unknown Repository";
+    repo.repo_url?.split("/").pop()?.replace(".git", "") ||
+    "Unknown Repository";
 
   // Strip protocol and .git suffix for a clean display URL
   const displayUrl = (repo.repo_url || "")

@@ -30,11 +30,28 @@ export default async function RepoFilesPage({ params }: Props) {
   );
 }
 
-function FilesContent({ repoId, data, repoStatus }: { repoId: string; data: any; repoStatus: string }) {
+function FilesContent({
+  repoId,
+  data,
+  repoStatus,
+}: {
+  repoId: string;
+  data: any;
+  repoStatus: string;
+}) {
   const hasData = data && Array.isArray(data.items);
   const isEmpty = !hasData || data.items.length === 0;
   const dataStatus = (data?.status || repoStatus || "unknown").toLowerCase();
-  const inProgressStates = ["connected", "pending", "queued", "running", "syncing", "indexing", "parsing", "embedding"];
+  const inProgressStates = [
+    "connected",
+    "pending",
+    "queued",
+    "running",
+    "syncing",
+    "indexing",
+    "parsing",
+    "embedding",
+  ];
   const isInProgress = inProgressStates.includes(dataStatus);
 
   if (isEmpty) {
@@ -73,9 +90,12 @@ function FilesContent({ repoId, data, repoStatus }: { repoId: string; data: any;
             <Clock size={14} className="animate-pulse" />
           </div>
           <div className="min-w-0">
-            <span className="font-bold text-indigo-400 uppercase tracking-wider">Analysis Active</span>
+            <span className="font-bold text-indigo-400 uppercase tracking-wider">
+              Analysis Active
+            </span>
             <span className="ml-2 text-slate-500 font-medium leading-relaxed hidden sm:inline">
-              Codebase metadata and structural inventory are currently being synthesized.
+              Codebase metadata and structural inventory are currently being
+              synthesized.
             </span>
           </div>
         </div>

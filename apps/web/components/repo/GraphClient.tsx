@@ -68,18 +68,18 @@ const GRAVITY = 0.02;
 const DAMPING = 0.85;
 
 const NODE_COLORS: Record<string, string> = {
-  entrypoint:    "#ef4444",
+  entrypoint: "#ef4444",
   route_handler: "#3b82f6",
-  service:       "#8b5cf6",
-  repository:    "#22c55e",
-  model:         "#22c55e",
-  middleware:    "#f59e0b",
-  utility:       "#64748b",
-  module:        "#3b82f6",
-  config:        "#64748b",
-  frontend:      "#f59e0b",
-  placeholder:   "#334155",  // muted slate — visually distinct from real nodes
-  default:       "#6366f1",
+  service: "#8b5cf6",
+  repository: "#22c55e",
+  model: "#22c55e",
+  middleware: "#f59e0b",
+  utility: "#64748b",
+  module: "#3b82f6",
+  config: "#64748b",
+  frontend: "#f59e0b",
+  placeholder: "#334155", // muted slate — visually distinct from real nodes
+  default: "#6366f1",
 };
 
 function nodeColor(type?: string): string {
@@ -119,23 +119,28 @@ function getNodeLayer(node: GraphNode): "compile" | "runtime" | "other" {
 // Force-directed layout (pure JS)
 // ---------------------------------------------------------------------------
 
-function runSimulation(
-  nodes: LayoutNode[],
-  edges: GraphEdge[]
-): LayoutNode[] {
+function runSimulation(nodes: LayoutNode[], edges: GraphEdge[]): LayoutNode[] {
   const degreeSet = new Set<string>();
   for (const e of edges) {
     degreeSet.add(e.source);
     degreeSet.add(e.target);
   }
 
-  const connected = nodes.filter((n) => degreeSet.has(n.id)).map((n) => ({ ...n }));
-  const isolated = nodes.filter((n) => !degreeSet.has(n.id)).map((n) => ({ ...n }));
+  const connected = nodes
+    .filter((n) => degreeSet.has(n.id))
+    .map((n) => ({ ...n }));
+  const isolated = nodes
+    .filter((n) => !degreeSet.has(n.id))
+    .map((n) => ({ ...n }));
 
   // Reserve a clean lower grid when there are isolated nodes so nothing piles into corners
   const hasIsolated = isolated.length > 0;
   const connTop = 48;
-  const connBottom = hasIsolated ? (isolated.length > 24 ? H * 0.56 : H * 0.68) : H - PADDING;
+  const connBottom = hasIsolated
+    ? isolated.length > 24
+      ? H * 0.56
+      : H * 0.68
+    : H - PADDING;
   const connLeft = PADDING;
   const connRight = W - PADDING;
   const cx = (connLeft + connRight) / 2;
@@ -155,7 +160,10 @@ function runSimulation(
       n.vy = 0;
     });
 
-    const repScale = Math.max(1200, 4000 / Math.sqrt(Math.max(1, connected.length)));
+    const repScale = Math.max(
+      1200,
+      4000 / Math.sqrt(Math.max(1, connected.length))
+    );
     const maxStep = 18;
 
     for (let iter = 0; iter < 140; iter++) {
@@ -232,7 +240,10 @@ function runSimulation(
     const availW = Math.max(100, gridRight - gridLeft);
     const availH = Math.max(60, gridBottom - gridTop);
     const aspect = availW / availH;
-    const cols = Math.max(1, Math.min(isolated.length, Math.ceil(Math.sqrt(isolated.length * aspect))));
+    const cols = Math.max(
+      1,
+      Math.min(isolated.length, Math.ceil(Math.sqrt(isolated.length * aspect)))
+    );
     const rows = Math.max(1, Math.ceil(isolated.length / cols));
     const stepX = cols > 1 ? availW / (cols - 1) : 0;
     const stepY = rows > 1 ? availH / (rows - 1) : 0;
@@ -255,28 +266,43 @@ function runSimulation(
 // ---------------------------------------------------------------------------
 
 type ConnectivityLevel = "low" | "medium" | "high";
-type ArchitecturalRole = "entrypoint" | "hub" | "service" | "leaf" | "utility" | "unknown";
+type ArchitecturalRole =
+  | "entrypoint"
+  | "hub"
+  | "service"
+  | "leaf"
+  | "utility"
+  | "unknown";
 
-function connectivityLevel(inbound: number, outbound: number): ConnectivityLevel {
+function connectivityLevel(
+  inbound: number,
+  outbound: number
+): ConnectivityLevel {
   const total = inbound + outbound;
   if (total >= 10) return "high";
-  if (total >= 4)  return "medium";
+  if (total >= 4) return "medium";
   return "low";
 }
 
 function connectivityLabel(level: ConnectivityLevel): string {
   switch (level) {
-    case "high":   return "High connectivity";
-    case "medium": return "Moderate connectivity";
-    case "low":    return "Low connectivity";
+    case "high":
+      return "High connectivity";
+    case "medium":
+      return "Moderate connectivity";
+    case "low":
+      return "Low connectivity";
   }
 }
 
 function connectivityColor(level: ConnectivityLevel): string {
   switch (level) {
-    case "high":   return "bg-critical/10 text-critical border border-critical/20";
-    case "medium": return "bg-warning/10 text-warning border border-warning/20";
-    case "low":    return "bg-white/[0.04] text-muted border border-border";
+    case "high":
+      return "bg-critical/10 text-critical border border-critical/20";
+    case "medium":
+      return "bg-warning/10 text-warning border border-warning/20";
+    case "low":
+      return "bg-white/[0.04] text-muted border border-border";
   }
 }
 
@@ -285,8 +311,9 @@ function connectivityBasis(inbound: number, outbound: number): string {
 }
 
 function architecturalRole(node: GraphNode): ArchitecturalRole {
-  if (node.is_entrypoint || node.node_type === "entrypoint") return "entrypoint";
-  const inbound  = node.inbound_count  ?? 0;
+  if (node.is_entrypoint || node.node_type === "entrypoint")
+    return "entrypoint";
+  const inbound = node.inbound_count ?? 0;
   const outbound = node.outbound_count ?? 0;
   if (inbound >= 5 && outbound >= 3) return "hub";
   if (inbound >= 3 && outbound <= 1) return "service";
@@ -297,7 +324,7 @@ function architecturalRole(node: GraphNode): ArchitecturalRole {
 
 /** One-line role label — tightened product-level phrasing. */
 function roleLabel(role: ArchitecturalRole, node: GraphNode): string {
-  const inbound  = node.inbound_count  ?? 0;
+  const inbound = node.inbound_count ?? 0;
   const outbound = node.outbound_count ?? 0;
   switch (role) {
     case "entrypoint":
@@ -334,7 +361,7 @@ function roleDescription(role: ArchitecturalRole, node: GraphNode): string {
 }
 
 function impactSummary(node: GraphNode): string {
-  const inbound  = node.inbound_count  ?? 0;
+  const inbound = node.inbound_count ?? 0;
   const outbound = node.outbound_count ?? 0;
   if (inbound === 0 && outbound === 0) {
     return "No dependencies detected — isolated component.";
@@ -343,14 +370,17 @@ function impactSummary(node: GraphNode): string {
     return `No dependents — changes here won't break callers. Uses ${outbound} code ${outbound !== 1 ? "dependencies" : "dependency"}.`;
   }
   // Merged: impact + execution paths estimate
-  const pathLow  = inbound;
+  const pathLow = inbound;
   const pathHigh = Math.round(inbound * 1.5);
   return `Affects ${inbound} module${inbound !== 1 ? "s" : ""} — appears in ~${pathLow} execution path${pathLow !== 1 ? "s" : ""} (estimated).`;
 }
 
 /** One-line classification — tight product-level phrasing. */
-function classificationLine(role: ArchitecturalRole, node: GraphNode): string | null {
-  const inbound  = node.inbound_count  ?? 0;
+function classificationLine(
+  role: ArchitecturalRole,
+  node: GraphNode
+): string | null {
+  const inbound = node.inbound_count ?? 0;
   const outbound = node.outbound_count ?? 0;
   switch (role) {
     case "entrypoint":
@@ -370,8 +400,6 @@ function classificationLine(role: ArchitecturalRole, node: GraphNode): string | 
   }
 }
 
-
-
 // ---------------------------------------------------------------------------
 // NodeDetailPanel
 // ---------------------------------------------------------------------------
@@ -386,16 +414,16 @@ function NodeDetailPanel({
   onClose: () => void;
 }) {
   const filename = node.path?.split("/").pop() ?? node.label ?? node.id;
-  const color    = nodeColor(node.node_type);
-  const inbound  = node.inbound_count  ?? 0;
+  const color = nodeColor(node.node_type);
+  const inbound = node.inbound_count ?? 0;
   const outbound = node.outbound_count ?? 0;
 
   const connLevel = connectivityLevel(inbound, outbound);
-  const role      = architecturalRole(node);
-  const roleDesc  = roleDescription(role, node);
-  const impact    = impactSummary(node);
+  const role = architecturalRole(node);
+  const roleDesc = roleDescription(role, node);
+  const impact = impactSummary(node);
   const connBasis = connectivityBasis(inbound, outbound);
-  const roleLbl   = roleLabel(role, node);
+  const roleLbl = roleLabel(role, node);
   const classLine = classificationLine(role, node);
 
   // Build enriched URL params for cross-page navigation
@@ -403,7 +431,9 @@ function NodeDetailPanel({
     `source=graph`,
     `from=${encodeURIComponent(filename)}`,
     node.path ? `file=${encodeURIComponent(node.path)}` : null,
-  ].filter(Boolean).join("&");
+  ]
+    .filter(Boolean)
+    .join("&");
 
   return (
     <aside className="w-72 shrink-0 border border-border rounded-[4px] bg-card flex flex-col overflow-y-auto max-h-full">
@@ -423,12 +453,15 @@ function NodeDetailPanel({
 
       {/* One-line impact summary — immediately visible without scrolling */}
       {inbound > 0 && (
-        <div className={cn(
-          "px-4 py-2 border-b border-border text-meta",
-          inbound >= 5 ? "bg-critical/[0.04] text-critical" : "bg-warning/[0.03] text-warning"
-        )}>
-          Changes here affect{" "}
-          <span className="font-semibold">{inbound}</span>{" "}
+        <div
+          className={cn(
+            "px-4 py-2 border-b border-border text-meta",
+            inbound >= 5
+              ? "bg-critical/[0.04] text-critical"
+              : "bg-warning/[0.03] text-warning"
+          )}
+        >
+          Changes here affect <span className="font-semibold">{inbound}</span>{" "}
           dependent module{inbound !== 1 ? "s" : ""}
         </div>
       )}
@@ -454,10 +487,11 @@ function NodeDetailPanel({
               entrypoint
             </span>
           )}
-          <span className={cn(
-            "inline-flex items-center px-2 py-0.5 rounded-[3px] text-[10px] font-medium uppercase tracking-wider",
-            connectivityColor(connLevel)
-          )}
+          <span
+            className={cn(
+              "inline-flex items-center px-2 py-0.5 rounded-[3px] text-[10px] font-medium uppercase tracking-wider",
+              connectivityColor(connLevel)
+            )}
             title={connBasis}
           >
             {connectivityLabel(connLevel)}
@@ -466,28 +500,44 @@ function NodeDetailPanel({
 
         {/* Filename */}
         <div>
-          <p className="text-[11px] text-muted uppercase tracking-widest mb-1">File</p>
-          <p className="text-body font-medium text-foreground font-mono truncate">{filename}</p>
+          <p className="text-[11px] text-muted uppercase tracking-widest mb-1">
+            File
+          </p>
+          <p className="text-body font-medium text-foreground font-mono truncate">
+            {filename}
+          </p>
         </div>
 
         {/* Full path */}
         {node.path && (
           <div>
-            <p className="text-[11px] text-muted uppercase tracking-widest mb-1">Path</p>
-            <p className="text-meta text-secondary font-mono break-all leading-relaxed">{node.path}</p>
+            <p className="text-[11px] text-muted uppercase tracking-widest mb-1">
+              Path
+            </p>
+            <p className="text-meta text-secondary font-mono break-all leading-relaxed">
+              {node.path}
+            </p>
           </div>
         )}
 
         {/* Stats row */}
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-[4px] border border-border bg-white/[0.02] p-2.5">
-            <p className="text-[10px] text-muted uppercase tracking-widest mb-1">Inbound</p>
-            <p className="text-section font-medium text-foreground">{inbound}</p>
+            <p className="text-[10px] text-muted uppercase tracking-widest mb-1">
+              Inbound
+            </p>
+            <p className="text-section font-medium text-foreground">
+              {inbound}
+            </p>
             <p className="text-meta text-muted">dependents</p>
           </div>
           <div className="rounded-[4px] border border-border bg-white/[0.02] p-2.5">
-            <p className="text-[10px] text-muted uppercase tracking-widest mb-1">Outbound</p>
-            <p className="text-section font-medium text-foreground">{outbound}</p>
+            <p className="text-[10px] text-muted uppercase tracking-widest mb-1">
+              Outbound
+            </p>
+            <p className="text-section font-medium text-foreground">
+              {outbound}
+            </p>
             <p className="text-meta text-muted">dependencies</p>
           </div>
         </div>
@@ -499,7 +549,9 @@ function NodeDetailPanel({
           <p className="text-[10px] text-muted uppercase tracking-widest">
             Why this node matters
           </p>
-          <p className="text-meta text-info/70 leading-snug italic">{roleLbl}</p>
+          <p className="text-meta text-info/70 leading-snug italic">
+            {roleLbl}
+          </p>
           <p className="text-meta text-secondary leading-snug">{roleDesc}</p>
         </div>
 
@@ -510,8 +562,6 @@ function NodeDetailPanel({
           </p>
           <p className="text-meta text-secondary leading-snug">{impact}</p>
         </div>
-
-
 
         {/* Language / line count */}
         {(node.language || node.line_count) && (
@@ -534,8 +584,15 @@ function NodeDetailPanel({
         {/* Action buttons — enriched with file + node context */}
         <div className="space-y-2 pt-1 border-t border-border">
           {node.file_id && (
-            <Link href={`/repos/${repoId}/files/${node.file_id}?${ctxParams}`} className="block">
-              <Button variant="secondary" size="sm" className="w-full justify-start gap-2">
+            <Link
+              href={`/repos/${repoId}/files/${node.file_id}?${ctxParams}`}
+              className="block"
+            >
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full justify-start gap-2"
+              >
                 <FileCode size={12} />
                 Open file
               </Button>
@@ -548,7 +605,11 @@ function NodeDetailPanel({
                 href={`/repos/${repoId}/flows?mode=file&query=${encodeURIComponent(node.path)}&${ctxParams}`}
                 className="block"
               >
-                <Button variant="secondary" size="sm" className="w-full justify-start gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="w-full justify-start gap-2"
+                >
                   <Workflow size={12} />
                   Trace execution from here
                 </Button>
@@ -558,7 +619,11 @@ function NodeDetailPanel({
                 href={`/repos/${repoId}/impact?target=${encodeURIComponent(node.path)}&${ctxParams}`}
                 className="block"
               >
-                <Button variant="secondary" size="sm" className="w-full justify-start gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="w-full justify-start gap-2"
+                >
                   <Zap size={12} />
                   Simulate change impact
                 </Button>
@@ -568,7 +633,11 @@ function NodeDetailPanel({
                 href={`/repos/${repoId}/ask?q=${encodeURIComponent("Explain " + node.path)}&${ctxParams}`}
                 className="block"
               >
-                <Button variant="secondary" size="sm" className="w-full justify-start gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="w-full justify-start gap-2"
+                >
                   <Search size={12} />
                   Ask about this file
                 </Button>
@@ -611,9 +680,7 @@ export function GraphClient({ repoId, initialData }: Props) {
     const edges = Array.isArray(initialData?.edges)
       ? initialData.edges.filter(
           (e: any) =>
-            e &&
-            typeof e.source === "string" &&
-            typeof e.target === "string"
+            e && typeof e.source === "string" && typeof e.target === "string"
         )
       : [];
 
@@ -640,8 +707,10 @@ export function GraphClient({ repoId, initialData }: Props) {
     // Step 3: Recalculate inbound/outbound counts based on normalized graph
     const finalNodes = dedupedNodes.map((n: any) => ({
       ...n,
-      inbound_count: normalizedEdges.filter((e: any) => e.target === n.id).length,
-      outbound_count: normalizedEdges.filter((e: any) => e.source === n.id).length,
+      inbound_count: normalizedEdges.filter((e: any) => e.target === n.id)
+        .length,
+      outbound_count: normalizedEdges.filter((e: any) => e.source === n.id)
+        .length,
     }));
 
     return { rawNodes: finalNodes, rawEdges: normalizedEdges };
@@ -654,11 +723,11 @@ export function GraphClient({ repoId, initialData }: Props) {
   useEffect(() => {
     if (rawNodes.length === 0) return;
     const resolvedEdges = initialData?.total_resolved_edges ?? rawEdges.length;
-    const isSparse      = initialData?.graph_stats?.sparse ?? rawNodes.length < 5;
-    const density       = initialData?.graph_stats?.density ?? null;
+    const isSparse = initialData?.graph_stats?.sparse ?? rawNodes.length < 5;
+    const density = initialData?.graph_stats?.density ?? null;
     recordSnapshot({
-      nodeCount:     rawNodes.length,
-      edgeCount:     rawEdges.length,
+      nodeCount: rawNodes.length,
+      edgeCount: rawEdges.length,
       resolvedEdges,
       isSparse,
       density,
@@ -678,7 +747,11 @@ export function GraphClient({ repoId, initialData }: Props) {
   const panOrigin = useRef({ x: 0, y: 0 });
 
   // Tooltip
-  const [tooltip, setTooltip] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [tooltip, setTooltip] = useState<{
+    x: number;
+    y: number;
+    text: string;
+  } | null>(null);
 
   // Layout nodes (after simulation)
   const [layoutNodes, setLayoutNodes] = useState<LayoutNode[]>([]);
@@ -711,7 +784,8 @@ export function GraphClient({ repoId, initialData }: Props) {
   const filteredEdges = useMemo<GraphEdge[]>(
     () =>
       rawEdges.filter(
-        (e: any) => filteredNodeIds.has(e.source) && filteredNodeIds.has(e.target)
+        (e: any) =>
+          filteredNodeIds.has(e.source) && filteredNodeIds.has(e.target)
       ),
     [rawEdges, filteredNodeIds]
   );
@@ -760,12 +834,9 @@ export function GraphClient({ repoId, initialData }: Props) {
   // Interaction handlers
   // ---------------------------------------------------------------------------
 
-  const handleNodeClick = useCallback(
-    (node: GraphNode) => {
-      setSelectedNode((prev) => (prev?.id === node.id ? null : node));
-    },
-    []
-  );
+  const handleNodeClick = useCallback((node: GraphNode) => {
+    setSelectedNode((prev) => (prev?.id === node.id ? null : node));
+  }, []);
 
   const handleCanvasMouseDown = useCallback(
     (e: React.MouseEvent<SVGSVGElement>) => {
@@ -846,12 +917,16 @@ export function GraphClient({ repoId, initialData }: Props) {
           title="No dependency graph available"
           description="The graph is built automatically when your repository is analyzed. Trigger an analysis to generate the dependency map."
           steps={[
-            { text: "Go to the repository overview and check analysis status." },
+            {
+              text: "Go to the repository overview and check analysis status.",
+            },
             {
               text: "Run a full analysis from the repository settings.",
               href: `/repos/${repoId}`,
             },
-            { text: "Return here once analysis completes to explore the graph." },
+            {
+              text: "Return here once analysis completes to explore the graph.",
+            },
           ]}
           icon={<Network size={18} className="opacity-40" />}
         />
@@ -889,7 +964,10 @@ export function GraphClient({ repoId, initialData }: Props) {
 
         {/* Search */}
         <div className="relative flex items-center">
-          <Search size={12} className="absolute left-2.5 text-muted pointer-events-none" />
+          <Search
+            size={12}
+            className="absolute left-2.5 text-muted pointer-events-none"
+          />
           <input
             type="text"
             value={searchQuery}
@@ -911,33 +989,44 @@ export function GraphClient({ repoId, initialData }: Props) {
         {/* Stats + delta */}
         <div className="ml-auto flex items-center gap-4 text-meta text-muted">
           <span>
-            <span className="text-foreground font-medium">{filteredNodes.length}</span> nodes
+            <span className="text-foreground font-medium">
+              {filteredNodes.length}
+            </span>{" "}
+            nodes
           </span>
           <span>
-            <span className="text-foreground font-medium">{filteredEdges.length}</span> edges
+            <span className="text-foreground font-medium">
+              {filteredEdges.length}
+            </span>{" "}
+            edges
           </span>
           {inferredCount > 0 && (
             <span>
-              <span className="text-foreground font-medium">{inferredCount}</span> inferred
+              <span className="text-foreground font-medium">
+                {inferredCount}
+              </span>{" "}
+              inferred
             </span>
           )}
           {/* Delta badge — shows change over time when available */}
           {delta && (
-            <span className={cn(
-              "px-2 py-0.5 rounded-[3px] text-[10px] font-medium border",
-              delta.isRegression
-                ? "bg-critical/[0.06] border-critical/20 text-critical"
-                : delta.isStable
-                ? "bg-white/[0.03] border-border text-muted"
-                : "bg-success/[0.06] border-success/20 text-success"
-            )}>
+            <span
+              className={cn(
+                "px-2 py-0.5 rounded-[3px] text-[10px] font-medium border",
+                delta.isRegression
+                  ? "bg-critical/[0.06] border-critical/20 text-critical"
+                  : delta.isStable
+                    ? "bg-white/[0.03] border-border text-muted"
+                    : "bg-success/[0.06] border-success/20 text-success"
+              )}
+            >
               {delta.isStable
                 ? "Stable — no changes detected across runs"
                 : delta.isRegression
-                ? delta.summary
-                : delta.edgesDiff > 0
-                ? `+${delta.edgesDiff} edge${delta.edgesDiff !== 1 ? "s" : ""} detected`
-                : delta.summary}
+                  ? delta.summary
+                  : delta.edgesDiff > 0
+                    ? `+${delta.edgesDiff} edge${delta.edgesDiff !== 1 ? "s" : ""} detected`
+                    : delta.summary}
             </span>
           )}
         </div>
@@ -997,43 +1086,113 @@ export function GraphClient({ repoId, initialData }: Props) {
                     y1={pts.y1}
                     x2={pts.x2}
                     y2={pts.y2}
-                    stroke={highlighted ? "rgba(99,102,241,0.85)" : selectedNode ? "rgba(99,102,241,0.08)" : "rgba(99,102,241,0.28)"}
+                    stroke={
+                      highlighted
+                        ? "rgba(99,102,241,0.85)"
+                        : selectedNode
+                          ? "rgba(99,102,241,0.08)"
+                          : "rgba(99,102,241,0.28)"
+                    }
                     strokeWidth={highlighted ? 2 : 1}
-                    markerEnd={highlighted ? "url(#arrow-highlight)" : "url(#arrow)"}
-                    style={{ transition: "stroke 0.15s ease, stroke-width 0.15s ease" }}
+                    markerEnd={
+                      highlighted ? "url(#arrow-highlight)" : "url(#arrow)"
+                    }
+                    style={{
+                      transition: "stroke 0.15s ease, stroke-width 0.15s ease",
+                    }}
                   />
                 );
               })}
 
               {/* Nodes (with screen-space bounding-box label collision culling) */}
               {(() => {
-                const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+                const placedBoxes: Array<{
+                  x1: number;
+                  y1: number;
+                  x2: number;
+                  y2: number;
+                }> = [];
                 const visibleLabelIds = new Set<string>();
                 const prioritized = [...layoutNodes].sort((a, b) => {
-                  const pa = selectedNode?.id === a.id ? 3 : connectedIds.has(a.id) ? 2 : a.is_entrypoint ? 1 : 0;
-                  const pb = selectedNode?.id === b.id ? 3 : connectedIds.has(b.id) ? 2 : b.is_entrypoint ? 1 : 0;
+                  const pa =
+                    selectedNode?.id === a.id
+                      ? 3
+                      : connectedIds.has(a.id)
+                        ? 2
+                        : a.is_entrypoint
+                          ? 1
+                          : 0;
+                  const pb =
+                    selectedNode?.id === b.id
+                      ? 3
+                      : connectedIds.has(b.id)
+                        ? 2
+                        : b.is_entrypoint
+                          ? 1
+                          : 0;
                   if (pa !== pb) return pb - pa;
-                  return ((b.inbound_count ?? 0) + (b.outbound_count ?? 0)) - ((a.inbound_count ?? 0) + (a.outbound_count ?? 0));
+                  return (
+                    (b.inbound_count ?? 0) +
+                    (b.outbound_count ?? 0) -
+                    ((a.inbound_count ?? 0) + (a.outbound_count ?? 0))
+                  );
                 });
-                const maxLabels = layoutNodes.length <= 25 ? 25 : Math.min(48, Math.max(18, Math.round(24 * zoom)));
+                const maxLabels =
+                  layoutNodes.length <= 25
+                    ? 25
+                    : Math.min(48, Math.max(18, Math.round(24 * zoom)));
                 for (const node of prioritized) {
                   const isSelected = selectedNode?.id === node.id;
                   const isConnected = connectedIds.has(node.id);
-                  const isIsolated = (node.inbound_count ?? 0) + (node.outbound_count ?? 0) === 0;
-                  if (!isSelected && !isConnected && isIsolated && layoutNodes.length > 30) continue;
-                  if (!isSelected && !isConnected && visibleLabelIds.size >= maxLabels) continue;
+                  const isIsolated =
+                    (node.inbound_count ?? 0) + (node.outbound_count ?? 0) ===
+                    0;
+                  if (
+                    !isSelected &&
+                    !isConnected &&
+                    isIsolated &&
+                    layoutNodes.length > 30
+                  )
+                    continue;
+                  if (
+                    !isSelected &&
+                    !isConnected &&
+                    visibleLabelIds.size >= maxLabels
+                  )
+                    continue;
 
-                  const r = isIsolated && layoutNodes.length > 30 ? 8 : nodeRadius(node);
-                  const fname = node.path?.split("/").pop() ?? node.label ?? node.id;
-                  const display = fname.length > 18 ? fname.slice(0, 16) + "…" : fname;
-                  const halfW = Math.max(24, (display.length * 3.1) / Math.max(0.5, zoom));
+                  const r =
+                    isIsolated && layoutNodes.length > 30
+                      ? 8
+                      : nodeRadius(node);
+                  const fname =
+                    node.path?.split("/").pop() ?? node.label ?? node.id;
+                  const display =
+                    fname.length > 18 ? fname.slice(0, 16) + "…" : fname;
+                  const halfW = Math.max(
+                    24,
+                    (display.length * 3.1) / Math.max(0.5, zoom)
+                  );
                   const padY = 9 / Math.max(0.5, zoom);
                   const sx = node.x;
                   const sy = node.y + r + 10;
-                  const box = { x1: sx - halfW, y1: sy - padY, x2: sx + halfW, y2: sy + padY };
-                  const overlaps = !isSelected && placedBoxes.some(
-                    (b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2)
-                  );
+                  const box = {
+                    x1: sx - halfW,
+                    y1: sy - padY,
+                    x2: sx + halfW,
+                    y2: sy + padY,
+                  };
+                  const overlaps =
+                    !isSelected &&
+                    placedBoxes.some(
+                      (b) =>
+                        !(
+                          box.x2 < b.x1 ||
+                          box.x1 > b.x2 ||
+                          box.y2 < b.y1 ||
+                          box.y1 > b.y2
+                        )
+                    );
                   if (!overlaps) {
                     visibleLabelIds.add(node.id);
                     placedBoxes.push(box);
@@ -1041,16 +1200,26 @@ export function GraphClient({ repoId, initialData }: Props) {
                 }
 
                 return layoutNodes.map((node, nodeIdx) => {
-                  const isIsolated = (node.inbound_count ?? 0) + (node.outbound_count ?? 0) === 0;
-                  const r = isIsolated && layoutNodes.length > 30 ? 8 : nodeRadius(node);
+                  const isIsolated =
+                    (node.inbound_count ?? 0) + (node.outbound_count ?? 0) ===
+                    0;
+                  const r =
+                    isIsolated && layoutNodes.length > 30
+                      ? 8
+                      : nodeRadius(node);
                   const color = nodeColor(node.node_type);
                   const isSelected = selectedNode?.id === node.id;
                   const isConnected = connectedIds.has(node.id);
-                  const filename = node.path?.split("/").pop() ?? node.label ?? node.id;
+                  const filename =
+                    node.path?.split("/").pop() ?? node.label ?? node.id;
                   const dimmed =
                     selectedNode !== null && !isSelected && !isConnected;
                   const showLabel = visibleLabelIds.has(node.id);
-                  const showTypeBadge = showLabel && (isSelected || isConnected || (layoutNodes.length <= 24 && zoom >= 0.85));
+                  const showTypeBadge =
+                    showLabel &&
+                    (isSelected ||
+                      isConnected ||
+                      (layoutNodes.length <= 24 && zoom >= 0.85));
 
                   return (
                     <g
@@ -1108,7 +1277,9 @@ export function GraphClient({ repoId, initialData }: Props) {
                           fill="rgba(255,255,255,0.78)"
                           style={{ pointerEvents: "none" }}
                         >
-                          {filename.length > 18 ? filename.slice(0, 16) + "…" : filename}
+                          {filename.length > 18
+                            ? filename.slice(0, 16) + "…"
+                            : filename}
                         </text>
                       )}
                     </g>
@@ -1129,43 +1300,53 @@ export function GraphClient({ repoId, initialData }: Props) {
           )}
 
           {/* Placeholder message — shown when only the fallback node is present */}
-          {layoutNodes.length === 1 && layoutNodes[0]?.node_type === "placeholder" && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
-              <div className="text-center space-y-1 px-6">
-                <p className="text-body font-medium text-foreground">
-                  No relationships identified
-                </p>
-                <p className="text-meta text-muted">
-                  Re-index to build the dependency graph
-                </p>
+          {layoutNodes.length === 1 &&
+            layoutNodes[0]?.node_type === "placeholder" && (
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+                <div className="text-center space-y-1 px-6">
+                  <p className="text-body font-medium text-foreground">
+                    No relationships identified
+                  </p>
+                  <p className="text-meta text-muted">
+                    Re-index to build the dependency graph
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
           {/* Workflow hint — reactive to selection state */}
-          {layoutNodes.length > 0 && layoutNodes[0]?.node_type !== "placeholder" && (
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 pointer-events-none z-10">
-              <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] bg-card/80 border border-border text-meta backdrop-blur-sm whitespace-nowrap">
-                <span className={cn(
-                  "transition-colors",
-                  !selectedNode ? "text-foreground font-medium" : "text-muted"
-                )}>
-                  Click a node
+          {layoutNodes.length > 0 &&
+            layoutNodes[0]?.node_type !== "placeholder" && (
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 pointer-events-none z-10">
+                <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] bg-card/80 border border-border text-meta backdrop-blur-sm whitespace-nowrap">
+                  <span
+                    className={cn(
+                      "transition-colors",
+                      !selectedNode
+                        ? "text-foreground font-medium"
+                        : "text-muted"
+                    )}
+                  >
+                    Click a node
+                  </span>
+                  <span className="text-border mx-0.5">→</span>
+                  <span
+                    className={cn(
+                      "transition-colors",
+                      selectedNode
+                        ? "text-foreground font-medium"
+                        : "text-muted"
+                    )}
+                  >
+                    inspect dependencies
+                  </span>
+                  <span className="text-border mx-0.5">→</span>
+                  <span className="text-muted">trace execution</span>
+                  <span className="text-border mx-0.5">→</span>
+                  <span className="text-muted">simulate impact</span>
                 </span>
-                <span className="text-border mx-0.5">→</span>
-                <span className={cn(
-                  "transition-colors",
-                  selectedNode ? "text-foreground font-medium" : "text-muted"
-                )}>
-                  inspect dependencies
-                </span>
-                <span className="text-border mx-0.5">→</span>
-                <span className="text-muted">trace execution</span>
-                <span className="text-border mx-0.5">→</span>
-                <span className="text-muted">simulate impact</span>
-              </span>
-            </div>
-          )}
+              </div>
+            )}
         </div>
 
         {/* Right panel: node detail — suppressed for placeholder node */}

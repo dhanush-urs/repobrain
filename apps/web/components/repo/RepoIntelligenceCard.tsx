@@ -16,9 +16,21 @@ function confidenceLabel(raw: number | null | undefined): {
   if (raw == null) return null;
   // Normalise: values ≤ 1.0 are ratios, values > 1 are already 0–100
   const pct = raw > 1 ? raw : raw * 100;
-  if (pct >= 80) return { label: "CONFIRMED",       cls: "text-[#22C55E] bg-[#22C55E]/5 border-[#22C55E]/20" };
-  if (pct >= 50) return { label: "HIGH CONFIDENCE", cls: "text-[#3B82F6] bg-[#3B82F6]/5 border-[#3B82F6]/20" };
-  if (pct >= 30) return { label: "INFERRED",        cls: "text-[#F59E0B] bg-[#F59E0B]/5 border-[#F59E0B]/20" };
+  if (pct >= 80)
+    return {
+      label: "CONFIRMED",
+      cls: "text-[#22C55E] bg-[#22C55E]/5 border-[#22C55E]/20",
+    };
+  if (pct >= 50)
+    return {
+      label: "HIGH CONFIDENCE",
+      cls: "text-[#3B82F6] bg-[#3B82F6]/5 border-[#3B82F6]/20",
+    };
+  if (pct >= 30)
+    return {
+      label: "INFERRED",
+      cls: "text-[#F59E0B] bg-[#F59E0B]/5 border-[#F59E0B]/20",
+    };
   return null; // < 30% — not worth showing
 }
 
@@ -33,7 +45,8 @@ export function RepoIntelligenceCard({ insights, isLoading }: Props) {
 
   const copyText = [
     insights.repoType && `Repository Type: ${insights.repoType}`,
-    insights.architecturePattern && `Architecture: ${insights.architecturePattern}`,
+    insights.architecturePattern &&
+      `Architecture: ${insights.architecturePattern}`,
     insights.domainModules?.length &&
       `Domain Modules: ${insights.domainModules.map((m) => m.name).join(", ")}`,
     insights.circularDeps?.length &&
@@ -44,8 +57,8 @@ export function RepoIntelligenceCard({ insights, isLoading }: Props) {
     .filter(Boolean)
     .join("\n");
 
-  const repoTypeConf  = confidenceLabel(insights.repoTypeConfidence);
-  const archConf      = confidenceLabel(insights.architecturePatternConfidence);
+  const repoTypeConf = confidenceLabel(insights.repoTypeConfidence);
+  const archConf = confidenceLabel(insights.architecturePatternConfidence);
 
   return (
     <div className="surface-flat rounded-lg p-4 space-y-3 h-full">
@@ -145,7 +158,9 @@ export function RepoIntelligenceCard({ insights, isLoading }: Props) {
               <span className="text-[8px] font-bold px-1 py-0.5 rounded bg-[#EF4444]/15 text-[#EF4444] shrink-0 mt-0.5">
                 CYCLE
               </span>
-              <p className="text-[10px] font-mono text-[#71717A] truncate">{cd.cycle}</p>
+              <p className="text-[10px] font-mono text-[#71717A] truncate">
+                {cd.cycle}
+              </p>
             </div>
           ))}
           {insights.godModules?.slice(0, 2).map((gm, i) => (
@@ -156,7 +171,9 @@ export function RepoIntelligenceCard({ insights, isLoading }: Props) {
               <p className="text-[10px] font-mono text-[#71717A] truncate">
                 {gm.file.split("/").pop()}
               </p>
-              <p className="text-[10px] text-[#71717A]/50 shrink-0">{gm.inbound_deps} deps</p>
+              <p className="text-[10px] text-[#71717A]/50 shrink-0">
+                {gm.inbound_deps} deps
+              </p>
             </div>
           ))}
         </div>

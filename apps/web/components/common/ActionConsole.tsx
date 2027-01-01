@@ -10,7 +10,9 @@ export function ActionConsole({ message }: Props) {
       <div className="mb-3 text-meta font-bold uppercase tracking-widest text-success">
         Action Console
       </div>
-      <pre className="text-[11px] text-muted-foreground whitespace-pre-wrap">{message}</pre>
+      <pre className="text-[11px] text-muted-foreground whitespace-pre-wrap">
+        {message}
+      </pre>
     </div>
   );
 }

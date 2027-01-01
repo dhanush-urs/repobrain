@@ -14,7 +14,9 @@ export default async function ParsersHealthPage() {
         </div>
         <div>
           <h1 className="text-title">Language Parsers Health</h1>
-          <p className="text-body mt-1">Validation of AST parser support for various programming languages.</p>
+          <p className="text-body mt-1">
+            Validation of AST parser support for various programming languages.
+          </p>
         </div>
       </div>
 
@@ -27,8 +29,12 @@ export default async function ParsersHealthPage() {
         <>
           <div className="surface-flat p-4 flex items-center justify-between">
             <div>
-              <p className="text-meta font-bold uppercase tracking-widest text-muted">Active Parsers</p>
-              <p className="text-2xl font-bold font-mono tracking-tight mt-1">{data.count}</p>
+              <p className="text-meta font-bold uppercase tracking-widest text-muted">
+                Active Parsers
+              </p>
+              <p className="text-2xl font-bold font-mono tracking-tight mt-1">
+                {data.count}
+              </p>
             </div>
             <div className="flex items-center gap-2 text-success font-medium">
               <CheckCircle2 size={16} />
@@ -38,7 +44,10 @@ export default async function ParsersHealthPage() {
 
           <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
             {data.parsers?.map((p, i) => (
-              <div key={i} className="surface-flat p-4 flex items-center justify-between">
+              <div
+                key={i}
+                className="surface-flat p-4 flex items-center justify-between"
+              >
                 <div className="flex items-center gap-3">
                   <Box size={16} className="text-muted-foreground" />
                   <span className="font-mono text-sm">{p.language}</span>

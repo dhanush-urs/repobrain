@@ -57,7 +57,9 @@ export const ContributionHistoryChart = React.memo(
 
       try {
         // Use our Next.js proxy to avoid CORS issues
-        const res = await fetch(`/api/github-stats/${parsed.owner}/${parsed.repo}`);
+        const res = await fetch(
+          `/api/github-stats/${parsed.owner}/${parsed.repo}`
+        );
 
         // 202 = GitHub is computing stats — retry after 2s
         if (res.status === 202) {
@@ -70,8 +72,9 @@ export const ContributionHistoryChart = React.memo(
           return;
         }
 
-        const data: Array<{ week: number; total: number; days: number[] }> = await res.json();
-        
+        const data: Array<{ week: number; total: number; days: number[] }> =
+          await res.json();
+
         // Handle computing response
         if (data && typeof data === "object" && "computing" in data) {
           setTimeout(load, 5000);
@@ -124,7 +127,10 @@ export const ContributionHistoryChart = React.memo(
                 key={i}
                 className="flex flex-col items-center gap-2 flex-1 animate-pulse"
               >
-                <div className="w-full flex items-end justify-center" style={{ height: "80px" }}>
+                <div
+                  className="w-full flex items-end justify-center"
+                  style={{ height: "80px" }}
+                >
                   <div
                     className="w-full rounded-t-[3px] bg-white/5"
                     style={{ height: `${30 + ((i * 17) % 50)}%` }}

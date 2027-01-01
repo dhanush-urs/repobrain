@@ -53,7 +53,9 @@ export function RefreshJobsList({ repoId, initialJobs }: Props) {
       <div className="px-5 py-3 border-b border-white/5 bg-white/[0.01] flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Clock size={14} className="text-indigo-400" />
-          <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Operational Queue</h3>
+          <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            Operational Queue
+          </h3>
         </div>
         <PollingStatus active={hasActiveJobs} />
       </div>
@@ -62,17 +64,30 @@ export function RefreshJobsList({ repoId, initialJobs }: Props) {
         <table className="w-full text-left">
           <thead>
             <tr className="border-b border-white/5 bg-white/[0.01]">
-              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider">Status</th>
-              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider">Event</th>
-              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider hidden md:table-cell">Branch</th>
-              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider hidden sm:table-cell">Files</th>
-              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider">Timestamp</th>
+              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider">
+                Status
+              </th>
+              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider">
+                Event
+              </th>
+              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider hidden md:table-cell">
+                Branch
+              </th>
+              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider hidden sm:table-cell">
+                Files
+              </th>
+              <th className="px-5 py-2.5 text-[9px] font-bold text-slate-600 uppercase tracking-wider">
+                Timestamp
+              </th>
               <th className="px-5 py-2.5 text-right"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.02]">
             {jobs.map((job) => (
-              <tr key={job.id} className="group hover:bg-white/[0.01] transition-colors">
+              <tr
+                key={job.id}
+                className="group hover:bg-white/[0.01] transition-colors"
+              >
                 <td className="px-5 py-2.5">
                   <RefreshJobStatusBadge status={job.status} />
                 </td>
@@ -84,7 +99,9 @@ export function RefreshJobsList({ repoId, initialJobs }: Props) {
                 <td className="px-5 py-2.5 hidden md:table-cell">
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
                     <GitBranch size={11} className="text-slate-700" />
-                    <span className="truncate max-w-[120px] font-mono">{job.branch || "main"}</span>
+                    <span className="truncate max-w-[120px] font-mono">
+                      {job.branch || "main"}
+                    </span>
                   </div>
                 </td>
                 <td className="px-5 py-2.5 hidden sm:table-cell">
@@ -95,15 +112,25 @@ export function RefreshJobsList({ repoId, initialJobs }: Props) {
                 </td>
                 <td className="px-5 py-2.5">
                   <div className="text-[11px] text-slate-400 font-medium tabular-nums">
-                    {new Date(job.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {new Date(job.created_at).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
                   </div>
                   <div className="text-[9px] text-slate-700 font-medium tabular-nums uppercase">
-                    {new Date(job.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                    {new Date(job.created_at).toLocaleDateString([], {
+                      month: "short",
+                      day: "numeric",
+                    })}
                   </div>
                 </td>
                 <td className="px-5 py-2.5 text-right">
                   <Link href={`/repos/${repoId}/refresh-jobs/${job.id}`}>
-                    <Button variant="ghost" size="sm" className="h-6 px-2 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity hover:bg-indigo-500/10 hover:text-indigo-400">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity hover:bg-indigo-500/10 hover:text-indigo-400"
+                    >
                       Details
                       <ChevronRight size={10} className="ml-1" />
                     </Button>

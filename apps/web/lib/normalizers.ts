@@ -21,7 +21,9 @@ export function normalizeRepository(repo: any): Repository {
     created_at: repo?.created_at || new Date().toISOString(),
     primary_language: repo?.primary_language || null,
     framework: repo?.framework || null,
-    languages_used: Array.isArray(repo?.languages_used) ? repo.languages_used : [],
+    languages_used: Array.isArray(repo?.languages_used)
+      ? repo.languages_used
+      : [],
     last_error: repo?.last_error || repo?.failure_reason || null,
     failure_reason: repo?.failure_reason || null,
     failure_stage: repo?.failure_stage || null,
@@ -57,7 +59,9 @@ export function normalizeRefreshJob(job: any): RefreshJob {
  */
 export function normalizeRepositories(data: any): Repository[] {
   if (!data) return [];
-  const items = Array.isArray(data) ? data : (data.items || data.repositories || []);
+  const items = Array.isArray(data)
+    ? data
+    : data.items || data.repositories || [];
   return items.map(normalizeRepository);
 }
 
@@ -69,16 +73,21 @@ export function normalizeAskRepoResponse(data: any): AskRepoResponse {
     question: data?.question || "",
     answer: data?.answer || "No answer provided.",
     claims: Array.isArray(data?.claims) ? data.claims : [],
-    citations: (Array.isArray(data?.citations) ? data.citations : []).map((item: any) =>
-      typeof item === "string"
-        ? { file: item, path: item, matched_lines: [] }
-        : { ...item, matched_lines: item?.matched_lines || [] }
+    citations: (Array.isArray(data?.citations) ? data.citations : []).map(
+      (item: any) =>
+        typeof item === "string"
+          ? { file: item, path: item, matched_lines: [] }
+          : { ...item, matched_lines: item?.matched_lines || [] }
     ),
     mode: data?.mode || "general",
     llm_model: data?.llm_model || null,
     confidence: data?.confidence ?? null,
     confidence_label: data?.confidence_label ?? null,
-    notes: Array.isArray(data?.notes) ? data.notes : (Array.isArray(data?.resolution_steps) ? data.resolution_steps : []),
+    notes: Array.isArray(data?.notes)
+      ? data.notes
+      : Array.isArray(data?.resolution_steps)
+        ? data.resolution_steps
+        : [],
     query_type: data?.query_type || null,
     resolved_file: data?.resolved_file || null,
     resolved_line_number: data?.resolved_line_number || null,
@@ -92,7 +101,9 @@ export function normalizeAskRepoResponse(data: any): AskRepoResponse {
     sources: Array.isArray(data?.sources) ? data.sources : [],
     evidence: Array.isArray(data?.evidence) ? data.evidence : [],
     brain_used: data?.brain_used ?? false,
-    brain_context_types: Array.isArray(data?.brain_context_types) ? data.brain_context_types : [],
+    brain_context_types: Array.isArray(data?.brain_context_types)
+      ? data.brain_context_types
+      : [],
     debug: data?.debug ?? null,
     generation_source: data?.generation_source ?? null,
     provider: data?.provider ?? null,
@@ -122,7 +133,9 @@ export function normalizeSearchResponse(data: any): SemanticSearchResponse {
     chunk_type: r.chunk_type ?? "code",
     start_line: typeof r.start_line === "number" ? r.start_line : null,
     end_line: typeof r.end_line === "number" ? r.end_line : null,
-    matched_lines: Array.isArray(r.matched_lines) ? r.matched_lines.filter((n: any) => typeof n === "number") : [],
+    matched_lines: Array.isArray(r.matched_lines)
+      ? r.matched_lines.filter((n: any) => typeof n === "number")
+      : [],
     snippet: r.snippet ?? r.content ?? "",
     match_type: r.match_type ?? null,
   }));
@@ -133,7 +146,6 @@ export function normalizeSearchResponse(data: any): SemanticSearchResponse {
     items,
   };
 }
-
 
 /**
  * Normalizes a file list response.
@@ -165,7 +177,9 @@ export function normalizePRImpactResponse(data: any): PRImpactResponse {
   return {
     repository_id: data?.repository_id || "",
     changed_files: Array.isArray(data?.changed_files) ? data.changed_files : [],
-    changed_symbols: Array.isArray(data?.changed_symbols) ? data.changed_symbols : [],
+    changed_symbols: Array.isArray(data?.changed_symbols)
+      ? data.changed_symbols
+      : [],
     impacted_count: data?.impacted_count || 0,
     risk_level: data?.risk_level || "low",
     total_impact_score: data?.total_impact_score || 0,

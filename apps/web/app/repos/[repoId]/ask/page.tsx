@@ -18,7 +18,8 @@ export default async function AskRepoPage({ params }: Props) {
           <div>
             <h1 className="text-title">Ask Repo</h1>
             <p className="text-body">
-              Ask any question about this codebase. Powered by repository knowledge and AI.
+              Ask any question about this codebase. Powered by repository
+              knowledge and AI.
             </p>
           </div>
         </div>

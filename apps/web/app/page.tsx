@@ -20,7 +20,9 @@ export default async function HomePage() {
       {/* Badge */}
       <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 mb-8 backdrop-blur-sm shadow-sm">
         <div className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
-        <span className="text-xs font-medium text-slate-300 tracking-wide">AI indexing system online</span>
+        <span className="text-xs font-medium text-slate-300 tracking-wide">
+          AI indexing system online
+        </span>
       </div>
 
       {/* Hero Title and Subtitle */}
@@ -28,7 +30,7 @@ export default async function HomePage() {
         Repository Intelligence
       </h1>
       <p className="text-slate-400 text-center max-w-2xl mb-12 text-lg md:text-xl leading-relaxed">
-        Index any GitHub repository and explore it with semantic search, 
+        Index any GitHub repository and explore it with semantic search,
         dependency graphs, and AI-powered analysis.
       </p>
 
@@ -43,12 +45,14 @@ export default async function HomePage() {
           RECENT REPOSITORIES
         </h3>
 
-        {(!repos || repos.length === 0) ? (
+        {!repos || repos.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center rounded-2xl border border-white/10 bg-transparent">
             <div className="mb-4 text-slate-400/80">
               <Database className="h-8 w-8 stroke-[1.5]" />
             </div>
-            <h3 className="text-base font-medium text-slate-200 mb-1">No repositories yet.</h3>
+            <h3 className="text-base font-medium text-slate-200 mb-1">
+              No repositories yet.
+            </h3>
             <p className="text-sm text-slate-500">
               Add your first repository above to get started.
             </p>
@@ -56,7 +60,12 @@ export default async function HomePage() {
         ) : (
           <div className="grid gap-3">
             {repos.map((repo: any) => (
-              <Link key={repo.id} href={`/repos/${repo.id}`} prefetch={false} className="block">
+              <Link
+                key={repo.id}
+                href={`/repos/${repo.id}`}
+                prefetch={false}
+                className="block"
+              >
                 <div className="rounded-xl border border-white/10 bg-transparent p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between hover:bg-white/5 transition-colors">
                   <div className="flex items-center gap-4 min-w-0">
                     <div className="h-10 w-10 rounded bg-white/5 flex items-center justify-center text-slate-300 shrink-0 border border-white/10">
@@ -64,7 +73,9 @@ export default async function HomePage() {
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-sm font-medium text-slate-200 truncate">
-                        {repo.repo_url ? repo.repo_url.split("/").pop() : "Unnamed Repository"}
+                        {repo.repo_url
+                          ? repo.repo_url.split("/").pop()
+                          : "Unnamed Repository"}
                       </h3>
                       <div className="flex items-center gap-2 mt-1 text-xs text-slate-500">
                         <span className="truncate max-w-[200px] sm:max-w-[300px]">

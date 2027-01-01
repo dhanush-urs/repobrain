@@ -50,17 +50,36 @@ export default async function RepoHotspotsPage({ params }: Props) {
             <Card key={item.file_id} className="py-4 px-5">
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-white truncate">{item.path || "Unknown path"}</div>
-                  <div className="mt-1 text-xs text-slate-500">{item.language || "unknown"} · {item.file_kind || "file"}</div>
+                  <div className="text-sm font-semibold text-white truncate">
+                    {item.path || "Unknown path"}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">
+                    {item.language || "unknown"} · {item.file_kind || "file"}
+                  </div>
                 </div>
-                <Badge label={`${item.risk_level || "low"} · ${item.risk_score || 0}`} tone={riskTone(item.risk_level || "low")} />
+                <Badge
+                  label={`${item.risk_level || "low"} · ${item.risk_score || 0}`}
+                  tone={riskTone(item.risk_level || "low")}
+                />
               </div>
 
               <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4 border-t border-white/5 pt-4">
-                <StatCell label="Complexity" value={item.complexity_score || 0} />
-                <StatCell label="Dependency" value={item.dependency_score || 0} />
-                <StatCell label="Inbound" value={item.inbound_dependencies || 0} />
-                <StatCell label="Outbound" value={item.outbound_dependencies || 0} />
+                <StatCell
+                  label="Complexity"
+                  value={item.complexity_score || 0}
+                />
+                <StatCell
+                  label="Dependency"
+                  value={item.dependency_score || 0}
+                />
+                <StatCell
+                  label="Inbound"
+                  value={item.inbound_dependencies || 0}
+                />
+                <StatCell
+                  label="Outbound"
+                  value={item.outbound_dependencies || 0}
+                />
               </div>
             </Card>
           ))}
@@ -73,7 +92,9 @@ export default async function RepoHotspotsPage({ params }: Props) {
 function StatCell({ label, value }: { label: string; value: number }) {
   return (
     <div className="space-y-0.5">
-      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{label}</div>
+      <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+        {label}
+      </div>
       <div className="text-sm font-semibold text-slate-200">{value}</div>
     </div>
   );

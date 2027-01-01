@@ -8,7 +8,13 @@ import { Zap } from "lucide-react";
 
 type Props = {
   params: Promise<{ repoId: string }>;
-  searchParams: Promise<{ target?: string; source?: string; from?: string; file?: string; node?: string }>;
+  searchParams: Promise<{
+    target?: string;
+    source?: string;
+    from?: string;
+    file?: string;
+    node?: string;
+  }>;
 };
 
 export const dynamic = "force-dynamic";
@@ -18,8 +24,8 @@ export default async function RepoImpactPage({ params, searchParams }: Props) {
   const sp = await searchParams;
 
   const initialTarget = sp.target ?? sp.file ?? "";
-  const contextFile   = sp.file ?? sp.from ?? null;
-  const contextNode   = sp.node ?? null;
+  const contextFile = sp.file ?? sp.from ?? null;
+  const contextNode = sp.node ?? null;
   const contextSource = sp.source ?? null;
 
   const subtitle = contextFile
@@ -28,34 +34,88 @@ export default async function RepoImpactPage({ params, searchParams }: Props) {
       : `Impact analysis for ${contextFile.split("/").pop()} (from ${contextSource ?? "graph"})`
     : "Change impact and risk prediction";
 
-
-
   let graphData: any = null;
   let flowData: any = null;
   let repoInfo: any = null;
-  try { graphData = await getKnowledgeGraph(repoId, { view: "clusters", max_nodes: 20 }); } catch { /* graceful */ }
-  try { flowData = await getExecutionFlow(repoId, { mode: "primary", depth: 3 }); } catch { /* graceful */ }
-  try { repoInfo = await getRepository(repoId); } catch { /* graceful */ }
+  try {
+    graphData = await getKnowledgeGraph(repoId, {
+      view: "clusters",
+      max_nodes: 20,
+    });
+  } catch {
+    /* graceful */
+  }
+  try {
+    flowData = await getExecutionFlow(repoId, { mode: "primary", depth: 3 });
+  } catch {
+    /* graceful */
+  }
+  try {
+    repoInfo = await getRepository(repoId);
+  } catch {
+    /* graceful */
+  }
 
-  const isSparse           = graphData?.graph_stats?.sparse ?? (graphData?.total_resolved_edges ?? 0) < 5;
-  const nodeCount          = Array.isArray(graphData?.nodes) ? graphData.nodes.length : 0;
+  const isSparse =
+    graphData?.graph_stats?.sparse ??
+    (graphData?.total_resolved_edges ?? 0) < 5;
+  const nodeCount = Array.isArray(graphData?.nodes)
+    ? graphData.nodes.length
+    : 0;
   const selectedEntrypoint = flowData?.selected_entrypoint ?? null;
-  const flowNodes          = flowData?.paths?.[0]?.nodes ?? [];
-  const repoStatus         = repoInfo?.status ?? "unknown";
-  const repoStage          = repoInfo?.current_stage ?? "";
+  const flowNodes = flowData?.paths?.[0]?.nodes ?? [];
+  const repoStatus = repoInfo?.status ?? "unknown";
+  const repoStage = repoInfo?.current_stage ?? "";
 
   const signals: SystemSignal[] = [
-    { label: "Graph coverage", value: nodeCount > 0 ? (isSparse ? "Sparse" : `${nodeCount} nodes`) : "Indexing…", tone: nodeCount === 0 ? "critical" : isSparse ? "warning" : "success" },
-    ...(selectedEntrypoint ? [{ label: "Entrypoint", value: typeof selectedEntrypoint === 'string' ? selectedEntrypoint.split("/").pop() ?? selectedEntrypoint : selectedEntrypoint, tone: "normal" as const, href: `/repos/${repoId}/flows?source=impact` }] : []),
-    ...(flowNodes.length > 0 ? [{ label: "Flow depth", value: `${flowNodes.length} nodes`, tone: "normal" as const, href: `/repos/${repoId}/flows?source=impact` }] : []),
+    {
+      label: "Graph coverage",
+      value:
+        nodeCount > 0
+          ? isSparse
+            ? "Sparse"
+            : `${nodeCount} nodes`
+          : "Indexing…",
+      tone: nodeCount === 0 ? "critical" : isSparse ? "warning" : "success",
+    },
+    ...(selectedEntrypoint
+      ? [
+          {
+            label: "Entrypoint",
+            value:
+              typeof selectedEntrypoint === "string"
+                ? (selectedEntrypoint.split("/").pop() ?? selectedEntrypoint)
+                : selectedEntrypoint,
+            tone: "normal" as const,
+            href: `/repos/${repoId}/flows?source=impact`,
+          },
+        ]
+      : []),
+    ...(flowNodes.length > 0
+      ? [
+          {
+            label: "Flow depth",
+            value: `${flowNodes.length} nodes`,
+            tone: "normal" as const,
+            href: `/repos/${repoId}/flows?source=impact`,
+          },
+        ]
+      : []),
   ];
 
-  const signalHint     = nodeCount === 0 ? "Re-index → unlock impact analysis" : isSparse ? "Re-index → improve analysis accuracy" : undefined;
+  const signalHint =
+    nodeCount === 0
+      ? "Re-index → unlock impact analysis"
+      : isSparse
+        ? "Re-index → improve analysis accuracy"
+        : undefined;
   const signalHintHref = signalHint ? `/repos/${repoId}` : undefined;
 
   return (
     <>
-      <Suspense><ContextStrip repoId={repoId} /></Suspense>
+      <Suspense>
+        <ContextStrip repoId={repoId} />
+      </Suspense>
 
       {contextFile && (
         <header className="secondary-focus mb-4">

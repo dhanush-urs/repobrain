@@ -55,7 +55,7 @@ export function SidebarNav() {
         <div className="pt-6 border-t border-border/40">
           <RepoSubnav
             repoId={repoId}
-            repoStatus={repoStatus}   // null while loading → treated as "unknown"
+            repoStatus={repoStatus} // null while loading → treated as "unknown"
             variant="vertical"
           />
         </div>

@@ -2,10 +2,27 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
-  Bot, Play, RefreshCw, Cpu, Shield, GitBranch, Workflow,
-  Activity, Layers, Target, MessageSquare, Brain, CheckCircle2,
-  XCircle, Clock, Zap, ChevronRight, Loader2, AlertTriangle,
-  BarChart3, Network,
+  Bot,
+  Play,
+  RefreshCw,
+  Cpu,
+  Shield,
+  GitBranch,
+  Workflow,
+  Activity,
+  Layers,
+  Target,
+  MessageSquare,
+  Brain,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Zap,
+  ChevronRight,
+  Loader2,
+  AlertTriangle,
+  BarChart3,
+  Network,
 } from "lucide-react";
 import { getAgents, runAgents, askRepo } from "@/lib/api";
 import type { AgentAnalysisResult } from "@/lib/types";
@@ -18,7 +35,9 @@ type AgentCardDef = {
   name: string;
   purpose: string;
   icon: React.ReactNode;
-  getStatus: (data: AgentAnalysisResult | null) => "completed" | "running" | "idle" | "error";
+  getStatus: (
+    data: AgentAnalysisResult | null
+  ) => "completed" | "running" | "idle" | "error";
   getConfidence: (data: AgentAnalysisResult | null) => number | null;
   getSummary: (data: AgentAnalysisResult | null) => string | null;
   getFindings: (data: AgentAnalysisResult | null) => string[];
@@ -76,7 +95,9 @@ function buildAgentCards(): AgentCardDef[] {
         return (layers as any[])
           .slice(0, 3)
           .map((l: any) =>
-            l.name ? `${l.name} layer${l.file_count ? ` (${l.file_count} files)` : ""}` : ""
+            l.name
+              ? `${l.name} layer${l.file_count ? ` (${l.file_count} files)` : ""}`
+              : ""
           )
           .filter(Boolean);
       },
@@ -106,7 +127,8 @@ function buildAgentCards(): AgentCardDef[] {
         return "idle";
       },
       getConfidence: (d) => {
-        const issues = (d?.agents?.architecture as any)?.coupling_issues?.length ?? 0;
+        const issues =
+          (d?.agents?.architecture as any)?.coupling_issues?.length ?? 0;
         return issues === 0 ? 95 : Math.max(30, 90 - issues * 10);
       },
       getSummary: (d) => {
@@ -115,7 +137,10 @@ function buildAgentCards(): AgentCardDef[] {
         return `${issues.length} coupling issue${issues.length > 1 ? "s" : ""} detected.`;
       },
       getFindings: (d) =>
-        ((d?.agents?.architecture as any)?.coupling_issues ?? []).slice(0, 3) as string[],
+        ((d?.agents?.architecture as any)?.coupling_issues ?? []).slice(
+          0,
+          3
+        ) as string[],
     },
     {
       key: "flow",
@@ -134,7 +159,8 @@ function buildAgentCards(): AgentCardDef[] {
       getSummary: (d) => {
         const ep = d?.agents?.flow?.entrypoints?.[0];
         if (!ep) return null;
-        const name = (ep as any).name ?? (ep as any).path?.split("/").pop() ?? "unknown";
+        const name =
+          (ep as any).name ?? (ep as any).path?.split("/").pop() ?? "unknown";
         const conf = Math.round(((ep as any).confidence ?? 0) * 100);
         return `Entrypoint: ${name} (${conf}% confidence)`;
       },
@@ -161,7 +187,10 @@ function buildAgentCards(): AgentCardDef[] {
         if (!overall) return null;
         return overall === "low" ? 90 : overall === "medium" ? 65 : 40;
       },
-      getSummary: (d) => (d?.agents?.risk as any)?.risk_insight ?? d?.agents?.risk?.summary ?? null,
+      getSummary: (d) =>
+        (d?.agents?.risk as any)?.risk_insight ??
+        d?.agents?.risk?.summary ??
+        null,
       getFindings: (d) =>
         (d?.agents?.risk?.top_risks ?? []).slice(0, 3).map((r: any) => {
           const name =
@@ -189,8 +218,7 @@ function buildAgentCards(): AgentCardDef[] {
         if (score == null) return null;
         return `Health Score: ${Math.round(score)}/100${label ? ` — ${label}` : ""}`;
       },
-      getFindings: (d) =>
-        (d?.coordinator?.recommendations ?? []).slice(0, 3),
+      getFindings: (d) => (d?.coordinator?.recommendations ?? []).slice(0, 3),
     },
     {
       key: "critic",
@@ -216,11 +244,14 @@ function buildAgentCards(): AgentCardDef[] {
           : `${ch} finding${ch > 1 ? "s" : ""} challenged in debate.`;
       },
       getFindings: (d) => {
-        const challenges = (d?.coordinator as any)?.debate_log?.challenges ?? [];
-        return (challenges as any[]).slice(0, 3).map(
-          (c: any) =>
-            `${c.challenger} challenged ${c.challenged}: ${(c.claim ?? "").slice(0, 70)}…`
-        );
+        const challenges =
+          (d?.coordinator as any)?.debate_log?.challenges ?? [];
+        return (challenges as any[])
+          .slice(0, 3)
+          .map(
+            (c: any) =>
+              `${c.challenger} challenged ${c.challenged}: ${(c.claim ?? "").slice(0, 70)}…`
+          );
       },
     },
   ];
@@ -234,10 +265,19 @@ function StatusBadge({
   status: "completed" | "running" | "idle" | "error";
 }) {
   const map = {
-    completed: { label: "DONE", cls: "bg-success/10 text-success border-success/20" },
-    running: { label: "RUNNING", cls: "bg-info/10 text-info border-info/20 animate-pulse" },
+    completed: {
+      label: "DONE",
+      cls: "bg-success/10 text-success border-success/20",
+    },
+    running: {
+      label: "RUNNING",
+      cls: "bg-info/10 text-info border-info/20 animate-pulse",
+    },
     idle: { label: "IDLE", cls: "bg-white/[0.04] text-muted border-border/20" },
-    error: { label: "ERROR", cls: "bg-critical/10 text-critical border-critical/20" },
+    error: {
+      label: "ERROR",
+      cls: "bg-critical/10 text-critical border-critical/20",
+    },
   };
   const { label, cls } = map[status] ?? map.idle;
   return (
@@ -271,17 +311,17 @@ function AgentCardUI({
         ? "completed"
         : "idle"
       : card.key === "domain"
-      ? classifierData?.domainModules?.length > 0
-        ? "completed"
-        : card.getStatus(data)
-      : card.getStatus(data);
+        ? classifierData?.domainModules?.length > 0
+          ? "completed"
+          : card.getStatus(data)
+        : card.getStatus(data);
 
   const confidence =
     card.key === "classifier"
-      ? classifierData?.repoTypeConfidence ?? null
+      ? (classifierData?.repoTypeConfidence ?? null)
       : card.key === "domain"
-      ? null
-      : card.getConfidence(data);
+        ? null
+        : card.getConfidence(data);
 
   const summary =
     card.key === "classifier"
@@ -289,19 +329,21 @@ function AgentCardUI({
         ? `${classifierData.repoType}${classifierData.repoTypeConfidence != null ? ` (${classifierData.repoTypeConfidence}% confidence)` : ""}`
         : null
       : card.key === "domain"
-      ? classifierData?.architecturePattern
-        ? `Architecture: ${classifierData.architecturePattern}${classifierData.architecturePatternConfidence != null ? ` (${classifierData.architecturePatternConfidence}%)` : ""}`
-        : null
-      : card.getSummary(data);
+        ? classifierData?.architecturePattern
+          ? `Architecture: ${classifierData.architecturePattern}${classifierData.architecturePatternConfidence != null ? ` (${classifierData.architecturePatternConfidence}%)` : ""}`
+          : null
+        : card.getSummary(data);
 
   const findings =
     card.key === "classifier"
-      ? (classifierData?.domainModules ?? []).slice(0, 4).map((m: any) => m.name)
-      : card.key === "domain"
       ? (classifierData?.domainModules ?? [])
           .slice(0, 4)
-          .map((m: any) => `${m.name} (${m.confidence ?? 0}% confidence)`)
-      : card.getFindings(data);
+          .map((m: any) => m.name)
+      : card.key === "domain"
+        ? (classifierData?.domainModules ?? [])
+            .slice(0, 4)
+            .map((m: any) => `${m.name} (${m.confidence ?? 0}% confidence)`)
+        : card.getFindings(data);
 
   const isRunningCard = status === "running";
 
@@ -331,13 +373,17 @@ function AgentCardUI({
             )}
           </div>
           <div className="min-w-0">
-            <p className="text-[13px] font-medium text-foreground truncate">{card.name}</p>
+            <p className="text-[13px] font-medium text-foreground truncate">
+              {card.name}
+            </p>
             <p className="text-[10px] text-muted truncate">{card.purpose}</p>
           </div>
         </div>
         <div className="flex items-center gap-3 shrink-0 ml-3">
           {confidence !== null && (
-            <span className="text-[11px] text-muted tabular-nums">{confidence}%</span>
+            <span className="text-[11px] text-muted tabular-nums">
+              {confidence}%
+            </span>
           )}
           <StatusBadge status={status} />
           <ChevronRight
@@ -357,8 +403,8 @@ function AgentCardUI({
                     confidence >= 80
                       ? "bg-success"
                       : confidence >= 55
-                      ? "bg-warning"
-                      : "bg-critical"
+                        ? "bg-warning"
+                        : "bg-critical"
                   }`}
                   style={{ width: `${confidence}%` }}
                 />
@@ -368,8 +414,8 @@ function AgentCardUI({
                   confidence >= 80
                     ? "text-success"
                     : confidence >= 55
-                    ? "text-warning"
-                    : "text-critical"
+                      ? "text-warning"
+                      : "text-critical"
                 }`}
               >
                 {confidence}% confidence
@@ -382,8 +428,13 @@ function AgentCardUI({
           {findings.length > 0 && (
             <ul className="space-y-1.5">
               {findings.map((f: string, i: number) => (
-                <li key={i} className="flex items-start gap-2 text-[11px] text-muted/80">
-                  <span className="text-muted/50 shrink-0 mt-0.5 select-none">·</span>
+                <li
+                  key={i}
+                  className="flex items-start gap-2 text-[11px] text-muted/80"
+                >
+                  <span className="text-muted/50 shrink-0 mt-0.5 select-none">
+                    ·
+                  </span>
                   <span className="leading-relaxed">{f}</span>
                 </li>
               ))}
@@ -396,7 +447,6 @@ function AgentCardUI({
           )}
         </div>
       )}
-
     </div>
   );
 }
@@ -406,11 +456,11 @@ function AgentCardUI({
 type Tab = "agents" | "reasoning" | "ask" | "memory" | "marketplace";
 
 const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
-  { key: "agents",      label: "AI Team",    icon: <Bot size={12} /> },
-  { key: "reasoning",  label: "Reasoning",  icon: <Brain size={12} /> },
-  { key: "ask",        label: "Ask Agents", icon: <MessageSquare size={12} /> },
-  { key: "memory",     label: "Memory",     icon: <Cpu size={12} /> },
-  { key: "marketplace",label: "Configure",  icon: <BarChart3 size={12} /> },
+  { key: "agents", label: "AI Team", icon: <Bot size={12} /> },
+  { key: "reasoning", label: "Reasoning", icon: <Brain size={12} /> },
+  { key: "ask", label: "Ask Agents", icon: <MessageSquare size={12} /> },
+  { key: "memory", label: "Memory", icon: <Cpu size={12} /> },
+  { key: "marketplace", label: "Configure", icon: <BarChart3 size={12} /> },
 ];
 
 const SUGGESTED_QUESTIONS = [
@@ -465,7 +515,8 @@ export function AgentsCommandCenter({
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [isChatLoading, setIsChatLoading] = useState(false);
-  const [marketplace, setMarketplace] = useState<Record<string, boolean>>(DEFAULT_MARKETPLACE);
+  const [marketplace, setMarketplace] =
+    useState<Record<string, boolean>>(DEFAULT_MARKETPLACE);
   const chatBottomRef = useRef<HTMLDivElement>(null);
 
   const agentCards = React.useMemo(buildAgentCards, []);
@@ -516,17 +567,34 @@ export function AgentsCommandCenter({
       // Derive which agents contributed based on question keywords
       const ql = q.toLowerCase();
       const agentSources: string[] = [];
-      if (ql.includes("architect") || ql.includes("layer") || ql.includes("struct"))
+      if (
+        ql.includes("architect") ||
+        ql.includes("layer") ||
+        ql.includes("struct")
+      )
         agentSources.push("Architecture Agent");
-      if (ql.includes("risk") || ql.includes("vulnerab") || ql.includes("secur"))
+      if (
+        ql.includes("risk") ||
+        ql.includes("vulnerab") ||
+        ql.includes("secur")
+      )
         agentSources.push("Risk Agent");
-      if (ql.includes("flow") || ql.includes("execut") || ql.includes("request"))
+      if (
+        ql.includes("flow") ||
+        ql.includes("execut") ||
+        ql.includes("request")
+      )
         agentSources.push("Flow Agent");
       if (ql.includes("test") || ql.includes("cover") || ql.includes("health"))
         agentSources.push("Health Agent");
-      if (ql.includes("depend") || ql.includes("import") || ql.includes("module"))
+      if (
+        ql.includes("depend") ||
+        ql.includes("import") ||
+        ql.includes("module")
+      )
         agentSources.push("Dependency Agent");
-      if (agentSources.length === 0) agentSources.push("Architecture Agent", "Flow Agent");
+      if (agentSources.length === 0)
+        agentSources.push("Architecture Agent", "Flow Agent");
 
       setChatMessages((prev) => [
         ...prev,
@@ -543,7 +611,10 @@ export function AgentsCommandCenter({
     } catch {
       setChatMessages((prev) => [
         ...prev,
-        { role: "assistant", content: "Something went wrong. Please try again." },
+        {
+          role: "assistant",
+          content: "Something went wrong. Please try again.",
+        },
       ]);
     } finally {
       setIsChatLoading(false);
@@ -564,7 +635,13 @@ export function AgentsCommandCenter({
       offsetSec: number
     ) => {
       const t = new Date(base - offsetSec * 1000);
-      entries.push({ ts: t.toLocaleTimeString(), agent, finding, confidence, accepted });
+      entries.push({
+        ts: t.toLocaleTimeString(),
+        agent,
+        finding,
+        confidence,
+        accepted,
+      });
     };
 
     if (classifierData?.repoType) {
@@ -577,8 +654,7 @@ export function AgentsCommandCenter({
       );
     }
 
-    const arch =
-      data.refined_agents?.architecture ?? data.agents?.architecture;
+    const arch = data.refined_agents?.architecture ?? data.agents?.architecture;
     if (arch?.summary) {
       push(
         "Architecture Agent",
@@ -651,12 +727,17 @@ export function AgentsCommandCenter({
     const items: { label: string; value: string }[] = [];
     if (!data) return items;
 
-    const arch =
-      data.refined_agents?.architecture ?? data.agents?.architecture;
+    const arch = data.refined_agents?.architecture ?? data.agents?.architecture;
     if (arch?.summary)
-      items.push({ label: "Architecture Summary", value: arch.summary as string });
+      items.push({
+        label: "Architecture Summary",
+        value: arch.summary as string,
+      });
     if (data.coordinator?.summary)
-      items.push({ label: "Repository Summary", value: data.coordinator.summary });
+      items.push({
+        label: "Repository Summary",
+        value: data.coordinator.summary,
+      });
     if (classifierData?.repoType)
       items.push({
         label: "Repository Type",
@@ -675,8 +756,7 @@ export function AgentsCommandCenter({
     const domainMods = (classifierData?.domainModules ?? [])
       .map((m: any) => m.name)
       .join(", ");
-    if (domainMods)
-      items.push({ label: "Domain Modules", value: domainMods });
+    if (domainMods) items.push({ label: "Domain Modules", value: domainMods });
 
     return items;
   }, [data, classifierData]);
@@ -684,17 +764,18 @@ export function AgentsCommandCenter({
   // ── Derived counts ─────────────────────────────────────────────────────────
   const completedCount = agentCards.filter((c) => {
     if (c.key === "classifier") return !!classifierData?.repoType;
-    if (c.key === "domain") return (classifierData?.domainModules?.length ?? 0) > 0;
+    if (c.key === "domain")
+      return (classifierData?.domainModules?.length ?? 0) > 0;
     return c.getStatus(data) === "completed";
   }).length;
 
   const overallStatus: "completed" | "running" | "idle" | "error" = isRunning
     ? "running"
     : data?.status === "completed"
-    ? "completed"
-    : data?.status === "failed"
-    ? "error"
-    : "idle";
+      ? "completed"
+      : data?.status === "failed"
+        ? "error"
+        : "idle";
 
   // ── Timing strip text ──────────────────────────────────────────────────────
   const timing = data?.timing;
@@ -703,7 +784,6 @@ export function AgentsCommandCenter({
 
   return (
     <div className="space-y-6 pb-16">
-
       {/* ── Hero header ───────────────────────────────────────────────────── */}
       <div className="rounded-[4px] border border-border/30 bg-white/[0.02] p-6">
         <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -720,7 +800,9 @@ export function AgentsCommandCenter({
                 <>
                   {" "}
                   ·{" "}
-                  <span className="text-info/70">{classifierData.repoType}</span>
+                  <span className="text-info/70">
+                    {classifierData.repoType}
+                  </span>
                 </>
               )}
             </p>
@@ -729,7 +811,9 @@ export function AgentsCommandCenter({
           <div className="flex items-center gap-6">
             {/* Agent count */}
             <div className="text-right hidden sm:block">
-              <p className="text-[10px] text-muted uppercase tracking-widest">Agents</p>
+              <p className="text-[10px] text-muted uppercase tracking-widest">
+                Agents
+              </p>
               <p className="text-[18px] font-semibold text-foreground tabular-nums">
                 {completedCount}
                 <span className="text-muted text-[12px] font-normal">
@@ -740,7 +824,9 @@ export function AgentsCommandCenter({
 
             {/* Overall status */}
             <div className="text-right hidden sm:block">
-              <p className="text-[10px] text-muted uppercase tracking-widest">Status</p>
+              <p className="text-[10px] text-muted uppercase tracking-widest">
+                Status
+              </p>
               <div className="mt-1">
                 <StatusBadge status={overallStatus} />
               </div>
@@ -805,8 +891,8 @@ export function AgentsCommandCenter({
               data.confidence_evolution.trend === "improved"
                 ? "bg-success/5 text-success border-success/20"
                 : data.confidence_evolution.trend === "declined"
-                ? "bg-warning/5 text-warning border-warning/20"
-                : "bg-white/[0.02] text-muted border-border/20"
+                  ? "bg-warning/5 text-warning border-warning/20"
+                  : "bg-white/[0.02] text-muted border-border/20"
             }`}
           >
             <Activity size={10} />
@@ -869,7 +955,8 @@ export function AgentsCommandCenter({
           </div>
 
           {/* Critic debate panel */}
-          {((data?.coordinator as any)?.debate_log?.challenges?.length ?? 0) > 0 && (
+          {((data?.coordinator as any)?.debate_log?.challenges?.length ?? 0) >
+            0 && (
             <div className="rounded-[4px] border border-warning/20 bg-warning/[0.03] p-4 space-y-3">
               <div className="flex items-center gap-2">
                 <AlertTriangle size={13} className="text-warning" />
@@ -892,8 +979,8 @@ export function AgentsCommandCenter({
                             ch.severity === "high"
                               ? "bg-critical/20 text-critical"
                               : ch.severity === "medium"
-                              ? "bg-warning/20 text-warning"
-                              : "bg-muted/20 text-muted"
+                                ? "bg-warning/20 text-warning"
+                                : "bg-muted/20 text-muted"
                           }`}
                         >
                           {ch.severity}
@@ -946,7 +1033,9 @@ export function AgentsCommandCenter({
                   ) : (
                     <XCircle size={12} className="text-warning" />
                   )}
-                  <span className="text-[8px] text-muted tabular-nums">{entry.ts}</span>
+                  <span className="text-[8px] text-muted tabular-nums">
+                    {entry.ts}
+                  </span>
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-[10px] font-bold text-muted uppercase tracking-widest">
@@ -1055,7 +1144,8 @@ export function AgentsCommandCenter({
 
                   {/* Copy button for assistant messages */}
                   {msg.role === "assistant" &&
-                    msg.content !== "Something went wrong. Please try again." && (
+                    msg.content !==
+                      "Something went wrong. Please try again." && (
                       <div className="mt-2 flex justify-end">
                         <CopyButton text={msg.content} />
                       </div>
@@ -1122,7 +1212,10 @@ export function AgentsCommandCenter({
               disabled={isRunning}
               className="flex items-center gap-1.5 text-[10px] text-muted hover:text-foreground transition-colors disabled:opacity-40"
             >
-              <RefreshCw size={10} className={isRunning ? "animate-spin" : ""} />
+              <RefreshCw
+                size={10}
+                className={isRunning ? "animate-spin" : ""}
+              />
               Rebuild Memory
             </button>
           </div>
@@ -1143,7 +1236,9 @@ export function AgentsCommandCenter({
                   </p>
                   <CopyButton text={obj.value} />
                 </div>
-                <p className="text-[12px] text-foreground leading-relaxed">{obj.value}</p>
+                <p className="text-[12px] text-foreground leading-relaxed">
+                  {obj.value}
+                </p>
               </div>
             ))
           )}
@@ -1173,7 +1268,9 @@ export function AgentsCommandCenter({
                   setMarketplace((prev) => ({ ...prev, [key]: !prev[key] }))
                 }
                 className={`h-5 w-9 rounded-full transition-colors flex items-center px-0.5 ${
-                  enabled ? "bg-success justify-end" : "bg-white/[0.08] justify-start"
+                  enabled
+                    ? "bg-success justify-end"
+                    : "bg-white/[0.08] justify-start"
                 }`}
               >
                 <div className="h-4 w-4 rounded-full bg-white shadow-sm" />

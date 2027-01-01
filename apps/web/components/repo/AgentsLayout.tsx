@@ -2,7 +2,16 @@
 
 import React from "react";
 import { cn } from "@/lib/utils";
-import { Bot, Layers, Workflow, ShieldAlert, TestTube2, BookOpen, Wrench, Compass } from "lucide-react";
+import {
+  Bot,
+  Layers,
+  Workflow,
+  ShieldAlert,
+  TestTube2,
+  BookOpen,
+  Wrench,
+  Compass,
+} from "lucide-react";
 import { Card } from "@/components/common/Card";
 import { EmptyState } from "@/components/common/EmptyState";
 import { SystemSignals } from "@/components/repo/SystemSignals";
@@ -16,26 +25,36 @@ type Props = {
   signalHintHref?: string;
 };
 
-export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref }: Props) {
+export function AgentsLayout({
+  repoId,
+  data,
+  signals,
+  signalHint,
+  signalHintHref,
+}: Props) {
   // Derive all values from real API data — never hardcode
   const health = data?.health_score ?? data?.system_health ?? null;
   const healthPct = typeof health === "number" ? Math.round(health) : null;
 
-  const breakdown: { label: string; value: number; tone: "success" | "warning" | "critical" }[] =
-    data?.health_breakdown
-      ? Object.entries(data.health_breakdown).map(([label, value]) => ({
-          label: label.charAt(0).toUpperCase() + label.slice(1),
-          value: Math.round(value as number),
-          tone:
-            (value as number) >= 70
-              ? "success"
-              : (value as number) >= 40
+  const breakdown: {
+    label: string;
+    value: number;
+    tone: "success" | "warning" | "critical";
+  }[] = data?.health_breakdown
+    ? Object.entries(data.health_breakdown).map(([label, value]) => ({
+        label: label.charAt(0).toUpperCase() + label.slice(1),
+        value: Math.round(value as number),
+        tone:
+          (value as number) >= 70
+            ? "success"
+            : (value as number) >= 40
               ? "warning"
               : "critical",
-        }))
-      : [];
+      }))
+    : [];
 
-  const modules: string[] = data?.modules?.map((m: any) => m.name || m.path) ?? [];
+  const modules: string[] =
+    data?.modules?.map((m: any) => m.name || m.path) ?? [];
   const flows: { label: string; confidence: string; basis: string }[] =
     data?.flows?.map((f: any) => ({
       label: f.name || f.label,
@@ -43,7 +62,11 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
       basis: f.basis || "static_analysis",
     })) ?? [];
 
-  const riskFiles: { file: string; risk: string; tone: "critical" | "warning" }[] =
+  const riskFiles: {
+    file: string;
+    risk: string;
+    tone: "critical" | "warning";
+  }[] =
     data?.risk_files?.map((r: any) => ({
       file: r.path?.split("/").pop() || r.file,
       risk: r.risk_level || r.risk,
@@ -82,13 +105,19 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
           <h1 className="text-title">Agents</h1>
           <p className="text-body">System analysis and module diagnostics</p>
           {riskInsight && (
-            <p className="mt-1 text-meta text-warning font-medium">{riskInsight}</p>
+            <p className="mt-1 text-meta text-warning font-medium">
+              {riskInsight}
+            </p>
           )}
         </header>
 
         {/* System signals */}
         {signals && signals.length > 0 && (
-          <SystemSignals signals={signals} hint={signalHint} hintHref={signalHintHref} />
+          <SystemSignals
+            signals={signals}
+            hint={signalHint}
+            hintHref={signalHintHref}
+          />
         )}
 
         {/* SYSTEM HEALTH — only shown when real data is available */}
@@ -96,7 +125,7 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
           <Card className="flex items-center justify-between p-8 primary-focus bg-transparent mb-6 shadow-none">
             {healthPct !== null && (
               <>
-              <div className="flex flex-col items-center gap-2">
+                <div className="flex flex-col items-center gap-2">
                   <span className="text-meta font-medium uppercase tracking-widest text-muted">
                     System Health
                   </span>
@@ -126,8 +155,8 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
                           item.tone === "success"
                             ? "text-success"
                             : item.tone === "warning"
-                            ? "text-warning"
-                            : "text-critical"
+                              ? "text-warning"
+                              : "text-critical"
                         )}
                       >
                         {item.value}%
@@ -140,8 +169,8 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
                           item.tone === "success"
                             ? "bg-success"
                             : item.tone === "warning"
-                            ? "bg-warning"
-                            : "bg-critical"
+                              ? "bg-warning"
+                              : "bg-critical"
                         )}
                         style={{ width: `${item.value}%` }}
                       />
@@ -177,37 +206,53 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
             ) : (
               <div className="flex items-center justify-center py-6 text-center">
                 <p className="text-[12px] text-muted">
-                  {data?.status === "running" ? "Architecture analysis in progress…" : "No module data yet. Run a full analysis to generate architecture insights."}
+                  {data?.status === "running"
+                    ? "Architecture analysis in progress…"
+                    : "No module data yet. Run a full analysis to generate architecture insights."}
                 </p>
               </div>
             )}
 
             {/* Architecture quality score — shown when real data is present (blueprint addition) */}
-            {data?.architecture_score !== null && data?.architecture_score !== undefined && (
-              <div className="mt-4 pt-4 border-t border-border/20 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-muted">Architecture Quality</span>
-                  <span className={cn(
-                    "text-[12px] font-bold",
-                    data.architecture_score >= 85 ? "text-success" :
-                    data.architecture_score >= 70 ? "text-info" :
-                    data.architecture_score >= 50 ? "text-warning" : "text-critical"
-                  )}>
-                    {data.architecture_score}/100 — {data.architecture_label}
-                  </span>
+            {data?.architecture_score !== null &&
+              data?.architecture_score !== undefined && (
+                <div className="mt-4 pt-4 border-t border-border/20 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-widest text-muted">
+                      Architecture Quality
+                    </span>
+                    <span
+                      className={cn(
+                        "text-[12px] font-bold",
+                        data.architecture_score >= 85
+                          ? "text-success"
+                          : data.architecture_score >= 70
+                            ? "text-info"
+                            : data.architecture_score >= 50
+                              ? "text-warning"
+                              : "text-critical"
+                      )}
+                    >
+                      {data.architecture_score}/100 — {data.architecture_label}
+                    </span>
+                  </div>
+                  {data.coupling_issues?.length > 0 && (
+                    <ul className="space-y-0.5">
+                      {(data.coupling_issues as string[])
+                        .slice(0, 3)
+                        .map((issue: string, i: number) => (
+                          <li
+                            key={`coup-${i}`}
+                            className="text-[10px] text-warning/80 flex items-start gap-1"
+                          >
+                            <span className="shrink-0 mt-0.5">·</span>
+                            <span>{issue}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  )}
                 </div>
-                {data.coupling_issues?.length > 0 && (
-                  <ul className="space-y-0.5">
-                    {(data.coupling_issues as string[]).slice(0, 3).map((issue: string, i: number) => (
-                      <li key={`coup-${i}`} className="text-[10px] text-warning/80 flex items-start gap-1">
-                        <span className="shrink-0 mt-0.5">·</span>
-                        <span>{issue}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
+              )}
           </SectionCard>
 
           {/* Flow */}
@@ -236,7 +281,9 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
             ) : (
               <div className="flex items-center justify-center py-6 text-center">
                 <p className="text-[12px] text-muted">
-                  {data?.status === "running" ? "Execution flow analysis in progress…" : "No flow data yet. Run a full analysis to map execution paths."}
+                  {data?.status === "running"
+                    ? "Execution flow analysis in progress…"
+                    : "No flow data yet. Run a full analysis to map execution paths."}
                 </p>
               </div>
             )}
@@ -252,13 +299,17 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
               <>
                 {riskInsight && (
                   <div className="mb-3 px-2 py-1 rounded-[4px] bg-critical/5 border border-critical/10">
-                    <p className="text-[11px] font-medium text-critical">{riskInsight}</p>
+                    <p className="text-[11px] font-medium text-critical">
+                      {riskInsight}
+                    </p>
                   </div>
                 )}
                 <ul className="space-y-2">
                   {riskFiles.slice(0, 4).map((item, i) => (
                     <li key={i} className="flex items-center justify-between">
-                      <span className="text-meta font-mono text-secondary">{item.file}</span>
+                      <span className="text-meta font-mono text-secondary">
+                        {item.file}
+                      </span>
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] text-muted/60 uppercase font-medium">
                           Identified
@@ -281,7 +332,9 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
             ) : (
               <div className="flex items-center justify-center py-6 text-center">
                 <p className="text-[12px] text-muted">
-                  {data?.status === "running" ? "Risk analysis in progress…" : "No risk signals detected. Run a full analysis to surface hotspots."}
+                  {data?.status === "running"
+                    ? "Risk analysis in progress…"
+                    : "No risk signals detected. Run a full analysis to surface hotspots."}
                 </p>
               </div>
             )}
@@ -296,15 +349,21 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
               <ul className="space-y-2">
                 {testGaps.slice(0, 4).map((item, i) => (
                   <li key={i} className="flex items-center justify-between">
-                    <span className="text-meta font-mono text-secondary">{item.file}</span>
-                    <span className="text-meta font-medium text-muted">{item.priority}</span>
+                    <span className="text-meta font-mono text-secondary">
+                      {item.file}
+                    </span>
+                    <span className="text-meta font-medium text-muted">
+                      {item.priority}
+                    </span>
                   </li>
                 ))}
               </ul>
             ) : (
               <div className="flex items-center justify-center py-6 text-center">
                 <p className="text-[12px] text-muted">
-                  {data?.status === "running" ? "Test gap analysis in progress…" : "No test gaps identified. Run a full analysis to find untested areas."}
+                  {data?.status === "running"
+                    ? "Test gap analysis in progress…"
+                    : "No test gaps identified. Run a full analysis to find untested areas."}
                 </p>
               </div>
             )}
@@ -315,30 +374,50 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
             title="Documentation"
             icon={<BookOpen size={14} className="text-info" />}
           >
-            {(data?.doc_coverage_pct !== null && data?.doc_coverage_pct !== undefined) ? (
+            {data?.doc_coverage_pct !== null &&
+            data?.doc_coverage_pct !== undefined ? (
               <div className="space-y-3">
                 <p className="text-[12px] text-muted">{data.doc_summary}</p>
                 <div className="flex gap-4 text-[11px]">
-                  <span className={data.has_readme ? "text-success" : "text-critical"}>
+                  <span
+                    className={
+                      data.has_readme ? "text-success" : "text-critical"
+                    }
+                  >
                     README {data.has_readme ? "✓" : "✗"}
                   </span>
-                  <span className={data.has_changelog ? "text-success" : "text-muted"}>
+                  <span
+                    className={
+                      data.has_changelog ? "text-success" : "text-muted"
+                    }
+                  >
                     CHANGELOG {data.has_changelog ? "✓" : "✗"}
                   </span>
                 </div>
                 {data.undocumented_modules?.length > 0 && (
                   <div className="space-y-1">
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary">Missing Docs</p>
-                    {(data.undocumented_modules as string[]).slice(0, 4).map((mod, i) => (
-                      <p key={`doc-gap-${i}`} className="text-[11px] font-mono text-muted truncate">{mod}/</p>
-                    ))}
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-tertiary">
+                      Missing Docs
+                    </p>
+                    {(data.undocumented_modules as string[])
+                      .slice(0, 4)
+                      .map((mod, i) => (
+                        <p
+                          key={`doc-gap-${i}`}
+                          className="text-[11px] font-mono text-muted truncate"
+                        >
+                          {mod}/
+                        </p>
+                      ))}
                   </div>
                 )}
               </div>
             ) : (
               <div className="flex items-center justify-center py-6 text-center">
                 <p className="text-[12px] text-muted">
-                  {data?.status === "running" ? "Documentation analysis in progress…" : "No documentation data yet."}
+                  {data?.status === "running"
+                    ? "Documentation analysis in progress…"
+                    : "No documentation data yet."}
                 </p>
               </div>
             )}
@@ -351,23 +430,42 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
           >
             {data?.refactor_opportunities?.length > 0 ? (
               <div className="space-y-2">
-                {(data.refactor_opportunities as any[]).slice(0, 4).map((opp, i) => (
-                  <div key={`refactor-${i}`} className="flex items-start gap-2">
-                    <span className={cn(
-                      "text-[9px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 mt-0.5",
-                      opp.priority === "high" ? "bg-critical/20 text-critical" : "bg-warning/20 text-warning"
-                    )}>{opp.priority}</span>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-mono text-muted truncate">{String(opp.file ?? "").split("/").pop()}</p>
-                      <p className="text-[11px] text-muted/70 leading-relaxed">{opp.detail}</p>
+                {(data.refactor_opportunities as any[])
+                  .slice(0, 4)
+                  .map((opp, i) => (
+                    <div
+                      key={`refactor-${i}`}
+                      className="flex items-start gap-2"
+                    >
+                      <span
+                        className={cn(
+                          "text-[9px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 mt-0.5",
+                          opp.priority === "high"
+                            ? "bg-critical/20 text-critical"
+                            : "bg-warning/20 text-warning"
+                        )}
+                      >
+                        {opp.priority}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-mono text-muted truncate">
+                          {String(opp.file ?? "")
+                            .split("/")
+                            .pop()}
+                        </p>
+                        <p className="text-[11px] text-muted/70 leading-relaxed">
+                          {opp.detail}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
               </div>
             ) : (
               <div className="flex items-center justify-center py-6 text-center">
                 <p className="text-[12px] text-muted">
-                  {data?.status === "running" ? "Refactor analysis in progress…" : "No refactoring opportunities detected."}
+                  {data?.status === "running"
+                    ? "Refactor analysis in progress…"
+                    : "No refactoring opportunities detected."}
                 </p>
               </div>
             )}
@@ -382,11 +480,22 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
               <div className="space-y-2">
                 {(data.onboarding_path as any[]).slice(0, 5).map((s, i) => (
                   <div key={`onboard-${i}`} className="flex items-start gap-2">
-                    <span className="text-[10px] font-bold text-tertiary shrink-0 mt-0.5 w-4 text-right">{s.step}.</span>
+                    <span className="text-[10px] font-bold text-tertiary shrink-0 mt-0.5 w-4 text-right">
+                      {s.step}.
+                    </span>
                     <div className="min-w-0">
-                      <p className="text-[9px] font-bold uppercase tracking-widest text-tertiary">{s.label}</p>
-                      <p className="text-[11px] font-mono text-foreground truncate">{String(s.file ?? "").split("/").slice(-2).join("/")}</p>
-                      <p className="text-[10px] text-muted/70 leading-relaxed line-clamp-2">{s.reason}</p>
+                      <p className="text-[9px] font-bold uppercase tracking-widest text-tertiary">
+                        {s.label}
+                      </p>
+                      <p className="text-[11px] font-mono text-foreground truncate">
+                        {String(s.file ?? "")
+                          .split("/")
+                          .slice(-2)
+                          .join("/")}
+                      </p>
+                      <p className="text-[10px] text-muted/70 leading-relaxed line-clamp-2">
+                        {s.reason}
+                      </p>
                     </div>
                   </div>
                 ))}
@@ -394,7 +503,9 @@ export function AgentsLayout({ repoId, data, signals, signalHint, signalHintHref
             ) : (
               <div className="flex items-center justify-center py-6 text-center">
                 <p className="text-[12px] text-muted">
-                  {data?.status === "running" ? "Onboarding path analysis in progress…" : "No onboarding path generated yet."}
+                  {data?.status === "running"
+                    ? "Onboarding path analysis in progress…"
+                    : "No onboarding path generated yet."}
                 </p>
               </div>
             )}

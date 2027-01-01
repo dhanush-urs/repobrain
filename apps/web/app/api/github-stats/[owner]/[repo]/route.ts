@@ -11,7 +11,7 @@ export async function GET(
 ) {
   const { owner, repo } = await params;
   const cacheKey = `${owner}/${repo}`;
-  
+
   // Check cache
   const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_DURATION) {
@@ -28,7 +28,7 @@ export async function GET(
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
     };
-    
+
     if (githubToken) {
       headers["Authorization"] = `Bearer ${githubToken}`;
     }
@@ -41,7 +41,11 @@ export async function GET(
     if (response.status === 202) {
       // GitHub is computing stats - return empty data with retry hint
       return NextResponse.json(
-        { computing: true, message: "GitHub is computing statistics. Please retry in a few seconds." },
+        {
+          computing: true,
+          message:
+            "GitHub is computing statistics. Please retry in a few seconds.",
+        },
         { status: 202 }
       );
     }
@@ -62,7 +66,8 @@ export async function GET(
       throw new Error(`GitHub API error: ${response.status}`);
     }
 
-    const data: Array<{ week: number; total: number; days: number[] }> = await response.json();
+    const data: Array<{ week: number; total: number; days: number[] }> =
+      await response.json();
 
     // Cache the result
     cache.set(cacheKey, { data, timestamp: Date.now() });

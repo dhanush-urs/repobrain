@@ -5,7 +5,15 @@ import { ContextStrip } from "@/components/common/ContextStrip";
 
 type Props = {
   params: Promise<{ repoId: string }>;
-  searchParams: Promise<{ mode?: string; query?: string; changed?: string; source?: string; from?: string; file?: string; node?: string }>;
+  searchParams: Promise<{
+    mode?: string;
+    query?: string;
+    changed?: string;
+    source?: string;
+    from?: string;
+    file?: string;
+    node?: string;
+  }>;
 };
 
 export const dynamic = "force-dynamic";
@@ -14,8 +22,8 @@ export default async function FlowsPage({ params, searchParams }: Props) {
   const { repoId } = await params;
   const sp = await searchParams;
 
-  const contextFile   = sp.file ?? sp.from ?? null;
-  const contextNode   = sp.node ?? null;
+  const contextFile = sp.file ?? sp.from ?? null;
+  const contextNode = sp.node ?? null;
 
   const subtitle = contextFile
     ? contextNode
@@ -25,7 +33,9 @@ export default async function FlowsPage({ params, searchParams }: Props) {
 
   return (
     <div className="space-y-6 pb-8">
-      <Suspense><ContextStrip repoId={repoId} /></Suspense>
+      <Suspense>
+        <ContextStrip repoId={repoId} />
+      </Suspense>
 
       <header className="secondary-focus">
         <div className="flex items-center gap-3">
